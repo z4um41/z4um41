@@ -1,0 +1,58 @@
+{
+  "being": "skywatch",
+  "homeserver": "https://matrix.example.invalid",
+  "being_api": "https://being.example.invalid",
+  "model_api": "https://model.example.invalid",
+  "memory_api": "https://memory.example.invalid",
+  "outside": "skywatch-planes",
+  "initial_matrix_cursor": "REPLACE_WITH_ADMITTED_CURSOR",
+  "dialogue": {
+    "room_id": "!dialogue:skywatch.zaum",
+    "inside_id": "@skywatch:example.invalid",
+    "outside_id": "@skywatch-outside:example.invalid",
+    "allowed_members": [
+      "@skywatch:example.invalid",
+      "@skywatch-outside:example.invalid",
+      "@owner:example.invalid"
+    ],
+    "transport": "store"
+  },
+  "max_output_tokens": {
+    "chat": 1024,
+    "summary": 256
+  },
+  "matrix_id": "@skywatch:example.invalid",
+  "outside_host": "poiesis",
+  "outside_about": "outsides.planes.inside_about",
+  "store_about": "",
+  "repo_dir": "/opt/zaum/zaum",
+  "installation_file": "/etc/zaum/installation.json",
+  "origin_file": "/etc/zaum/skywatch-origin.md",
+  "self_file": "/var/lib/zaum/skywatch-reference/inside-self.json",
+  "tool_grants": [
+    "update_self",
+    "ask_outside",
+    "schedule",
+    "cancel_schedule",
+    "search_memory",
+    "send_matrix",
+    "read_work_result"
+  ],
+  "self_room": {
+    "room_id": "!skywatch-self:example.invalid",
+    "allowed_members": [
+      "@skywatch:example.invalid",
+      "@owner:example.invalid"
+    ]
+  },
+  "context_conversations": [],
+  "passive_memory": {
+    "query_chars": 2000,
+    "count": 4,
+    "scopes": [
+      {
+        "room_id": "!skywatch-owner:example.invalid"
+      }
+    ]
+  }
+}

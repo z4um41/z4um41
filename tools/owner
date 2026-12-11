@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""The owner's host surface (#97): run on the database host as the owner's own account, without Prime.
+
+  tools/owner <binding.json> <verb> <args...>     e.g. tools/owner /etc/zaum/owner_binding.json inspect-stop skywatch inside
+
+Authority is this host account, identified by its effective uid (not LOGNAME or USER); every effect records it. Allowance verbs connect with MODEL_API_DSN as zaum_models; work and grant verbs connect to the being's store named in
+the binding's being_stores, as <being>_owner. Memory inspection also needs the binding's optional memory_store DSN,
+which connects as the separate read-only zaum_memory_owner role.
+Lifecycle verbs use the same model database; apply-plan refuses here until release work supplies a real
+provisioning provider.
+"""
+import asyncio
+import uuid
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import runtime_config  # noqa: E402
+from lifecycle import owner_binding, owner_commands  # noqa: E402
+
+
+async def main(argv):
+    if len(argv) < 2:
+        raise SystemExit(__doc__)
+    installation = runtime_config.installation()
+    binding = owner_binding.load(argv[0], installation)
+    command = owner_commands.from_host(argv[1:], owner_commands.host_identity(), str(uuid.uuid4()))
+    conn = None
+    memory_conn = None
+    try:
+        if command.verb in owner_commands.MODEL_DB_VERBS:
+            import asyncpg
+            conn = await asyncpg.connect(os.environ["MODEL_API_DSN"])
+            if command.verb in owner_commands.MEMORY_DB_VERBS:
+                memory_conn = await asyncpg.connect(binding.memory_store_dsn())
+        print(json.dumps(await owner_commands.execute(
+            command, binding=binding, installation=installation, conn=conn,
+            being_conn=lambda being: owner_commands.connect_being_store(binding, being), memory_conn=memory_conn),
+                         indent=2, default=str, ensure_ascii=False))
+    finally:
+        if memory_conn is not None:
+            await memory_conn.close()
+        if conn is not None:
+            await conn.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1:]))

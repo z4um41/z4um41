@@ -1,0 +1,7 @@
+- [x] 1 Record Owner's approval of collapsing reply into send_matrix and silent closing text.
+- [x] 2 Remove reply and automatic closing-text delivery, keeping ask_outside unchanged, while preserving historical work loading.
+- [x] 3 Update turn facts, tool lists, rehearsal and mock scripts; preserve send_matrix's exact definition.
+- [x] 4 Test unchanged definition hash, silent closing/recovery, incoming identifiers and pair membership.
+- [x] 5 Update deploy e2e to prove an explicit send_matrix answer through the outside stream.
+- [ ] 6 Compare the full host suite with main and verify all reference startups; obtain exact-head review before merge.
+- [ ] 7 Apply the e2e send grant before merge; retain the deploy's live explicit-send acceptance evidence.

@@ -1,0 +1,52 @@
+{
+  "being": "skywatch",
+  "rooms": {
+    "!skywatch-owner:example.invalid": {
+      "label": "John",
+      "members": [
+        "@skywatch:example.invalid",
+        "@owner:example.invalid"
+      ],
+      "events": [
+        {
+          "type": "m.room.message",
+          "sender": "@owner:example.invalid",
+          "event_id": "$john-asks-about-overhead",
+          "origin_server_ts": 1794942000000,
+          "content": {
+            "msgtype": "m.text",
+            "body": "Is anything worth discussing overhead right now?"
+          }
+        }
+      ]
+    },
+    "!skywatch-self:example.invalid": {
+      "label": "Skywatch self",
+      "members": [
+        "@skywatch:example.invalid",
+        "@owner:example.invalid"
+      ],
+      "events": []
+    }
+  },
+  "store": [],
+  "summaries": [],
+  "repo": {},
+  "memory": [
+    {
+      "query": "[{\"body\": \"Is anything worth discussing overhead right now?\", \"event_id\": \"$john-asks-about-overhead\", \"kind\": \"matrix\", \"room_id\": \"!skywatch-owner:example.invalid\", \"sender\": \"@owner:example.invalid\", \"source_key\": \"matrix:$john-asks-about-overhead\"}]",
+      "scope": {
+        "room_id": "!skywatch-owner:example.invalid"
+      },
+      "found": []
+    },
+    {
+      "query": "[{\"body\": \"The receiver's newest snapshot is from 19:00 UTC, and it was already 60 minutes old when read at 20:00 UTC. No fresh data for 60 minutes. That stale snapshot showed no aircraft; I can't report current traffic.\", \"event_id\": \"$dialogue-2\", \"kind\": \"dialogue\", \"room_id\": \"!dialogue:skywatch.zaum\", \"sender\": \"@skywatch-outside:example.invalid\", \"source_key\": \"dialogue:2\"}]",
+      "scope": {
+        "room_id": "!skywatch-owner:example.invalid"
+      },
+      "found": []
+    }
+  ],
+  "recall": []
+}

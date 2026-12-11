@@ -1,0 +1,35 @@
+{
+  "repositories": {
+    "owner/repository": {
+      "id": 123
+    }
+  },
+  "members": {
+    "example": {
+      "repositories": [
+        "owner/repository"
+      ],
+      "app_id": 123,
+      "installation_id": 456,
+      "github_login": "your-member-app[bot]",
+      "credential": "example-app-key",
+      "publication_grants": {},
+      "standing_publication_grants": {}
+    }
+  },
+  "limits": {
+    "page_size": 20,
+    "file_bytes": 200000,
+    "body_chars": 20000,
+    "max_review_pages": 10,
+    "max_watches": 100,
+    "timeout_s": 30,
+    "request_bytes": 100000,
+    "watch_refresh_s": 900,
+    "watches_per_poll": 5,
+    "requests_per_hour": 1000,
+    "watch_failure_threshold": 3,
+    "unknown_release_wait_s": 3600,
+    "max_pending_publications": 100
+  }
+}

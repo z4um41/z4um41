@@ -1,0 +1,44 @@
+{
+  "being": "prime",
+  "homeserver": "http://synapse:8008",
+  "zaum_api": "http://zaum-api:8000",
+  "outside": "prime-outside",
+  "dialogue": {
+    "transport": "matrix"
+  },
+  "max_output_tokens": {
+    "chat": 1024,
+    "summary": 2048
+  },
+  "matrix_id": "@prime:zaum.local",
+  "outside_about": "beings.prime.outside_about",
+  "store_about": "Shared inside records in the Zaum API.",
+  "tool_grants": [
+    "update_self",
+    "schedule",
+    "cancel_schedule",
+    "search_memory",
+    "send_matrix",
+    "read_work_result",
+    "update_gate",
+    "birth_being"
+  ],
+  "self_room": {
+    "room_id": "!prime-self:zaum.local",
+    "allowed_members": [
+      "@prime:zaum.local",
+      "@owner:zaum.local"
+    ]
+  },
+  "context_conversations": [],
+  "passive_memory": {
+    "query_chars": 2000,
+    "count": 4,
+    "scopes": []
+  },
+  "notebook": {
+    "room": "#zaum-notebook-prime:zaum.local",
+    "indexer": "@memory:zaum.local",
+    "join_timeout_s": 60
+  }
+}

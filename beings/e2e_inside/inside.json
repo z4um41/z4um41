@@ -1,0 +1,44 @@
+{
+  "being": "e2e_inside",
+  "homeserver": "http://synapse:8008",
+  "zaum_api": "http://zaum-api:8000",
+  "outside": "acceptance fixture",
+  "dialogue": {
+    "transport": "matrix"
+  },
+  "max_output_tokens": {
+    "chat": 1024,
+    "summary": 2048
+  },
+  "matrix_id": "@zaum-e2e-inside:zaum.local",
+  "outside_about": "tools.e2e.about",
+  "store_about": "",
+  "tool_grants": [
+    "search_memory",
+    "send_matrix",
+    "birth_being",
+    "update_gate"
+  ],
+  "self_room": {
+    "room_id": "!e2e-self:zaum.local",
+    "allowed_members": [
+      "@zaum-e2e-inside:zaum.local",
+      "@zaum-e2e-person:zaum.local"
+    ]
+  },
+  "context_conversations": [],
+  "passive_memory": {
+    "query_chars": 2000,
+    "count": 4,
+    "scopes": [
+      {
+        "room_id": "!e2e-self:zaum.local"
+      }
+    ]
+  },
+  "notebook": {
+    "room": "#zaum-notebook-e2e_inside:zaum.local",
+    "indexer": "@memory:zaum.local",
+    "join_timeout_s": 60
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "issuer": "spiffe://zaum.local",
+  "parent_id": "spiffe://zaum.local/agent/host",
+  "audience": "zaum-api",
+  "jwt_ttl_s": 300,
+  "timeout_s": 10,
+  "workloads": {
+    "prime": {
+      "subject": "spiffe://zaum.local/outside/prime",
+      "user": "zaum_prime_outside"
+    },
+    "e2e_inside": {
+      "subject": "spiffe://zaum.local/outside/e2e_inside",
+      "user": "zaum_e2e_outside"
+    }
+  }
+}

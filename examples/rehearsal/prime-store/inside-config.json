@@ -1,0 +1,58 @@
+{
+  "being": "prime",
+  "homeserver": "https://matrix.example.invalid",
+  "being_api": "https://being.example.invalid",
+  "model_api": "https://model.example.invalid",
+  "memory_api": "https://memory.example.invalid",
+  "outside": "prime-lifecycle",
+  "initial_matrix_cursor": "REPLACE_WITH_ADMITTED_CURSOR",
+  "dialogue": {
+    "room_id": "!dialogue:prime.zaum",
+    "inside_id": "@prime:example.invalid",
+    "outside_id": "@prime-outside:example.invalid",
+    "allowed_members": [
+      "@prime:example.invalid",
+      "@prime-outside:example.invalid",
+      "@owner:example.invalid"
+    ],
+    "transport": "store"
+  },
+  "max_output_tokens": {
+    "chat": 1024,
+    "summary": 256
+  },
+  "matrix_id": "@prime:example.invalid",
+  "outside_host": "this installation",
+  "outside_about": "outsides.prime.inside_about",
+  "store_about": "",
+  "repo_dir": "/opt/zaum/zaum",
+  "installation_file": "/etc/zaum/installation.json",
+  "origin_file": "/etc/zaum/prime-origin.md",
+  "self_file": "/var/lib/zaum/prime-reference/inside-self.json",
+  "tool_grants": [
+    "update_self",
+    "ask_outside",
+    "schedule",
+    "cancel_schedule",
+    "search_memory",
+    "send_matrix",
+    "read_work_result"
+  ],
+  "self_room": {
+    "room_id": "!prime-self:example.invalid",
+    "allowed_members": [
+      "@prime:example.invalid",
+      "@owner:example.invalid"
+    ]
+  },
+  "context_conversations": [],
+  "passive_memory": {
+    "query_chars": 2000,
+    "count": 4,
+    "scopes": [
+      {
+        "room_id": "!prime-owner:example.invalid"
+      }
+    ]
+  }
+}

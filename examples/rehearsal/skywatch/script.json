@@ -1,0 +1,89 @@
+{
+  "being": "skywatch",
+  "about": "John asks about current aircraft. The outside finds an hour-old receiver snapshot and clearly tells the inside that current data is unavailable. The inside tells John what is stale and what the snapshot did show.",
+  "sides": {
+    "inside": [
+      {
+        "expect": {
+          "contains": ["Is anything worth discussing overhead right now?"],
+          "offers": ["ask_outside"],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "ask_outside",
+            "arguments": {
+              "request": "Check the newest receiver snapshot. Tell me its source time and age, what it shows, and whether it is fresh."
+            }
+          }
+        ]
+      },
+      {
+        "expect": {
+          "contains": ["Check the newest receiver snapshot"],
+          "last_role": "user"
+        },
+        "say": "Waiting for the outside's answer before saying anything to John."
+      },
+      {
+        "expect": {
+          "contains": ["newest snapshot is from 19:00 UTC", "No fresh data for 60 minutes"],
+          "offers": ["send_matrix"],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "send_matrix",
+            "arguments": {
+              "room_id": "!skywatch-owner:example.invalid",
+              "reply_to": "$john-asks-about-overhead",
+              "text": "I couldn't get fresh aircraft data for about an hour. The last receiver snapshot was at 19:00 UTC and showed no aircraft, so I can't say what's overhead now."
+            }
+          }
+        ]
+      },
+      {
+        "expect": {
+          "contains": ["I couldn't get fresh aircraft data for about an hour", "19:00 UTC",
+                       "what's overhead now"],
+          "last_role": "user"
+        },
+        "say": "John has the report; nothing more to say."
+      }
+    ],
+    "outside": [
+      {
+        "expect": {
+          "contains": ["Check the newest receiver snapshot"],
+          "offers": ["sky_now"],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "sky_now",
+            "arguments": {}
+          }
+        ]
+      },
+      {
+        "expect": {
+          "contains": ["Snapshot age at read: 3600.0 s.", "0 aircraft heard"],
+          "offers": ["message_inside"],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "message_inside",
+            "arguments": {
+              "reply_to": "$rehearsal-inside-0",
+              "text": "The receiver's newest snapshot is from 19:00 UTC, and it was already 60 minutes old when read at 20:00 UTC. No fresh data for 60 minutes. That stale snapshot showed no aircraft; I can't report current traffic."
+            }
+          }
+        ]
+      },
+      {
+        "say": "I gave the inside the snapshot time, age and contents, and made clear that current traffic is unknown."
+      }
+    ]
+  }
+}

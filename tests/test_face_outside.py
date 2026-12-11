@@ -1,0 +1,121 @@
+"""Tests for the Unified Voice & Web Face outside."""
+import asyncio
+import base64
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from outsides.common import ZaumOutsideClient
+from outsides.face import create_face_app, create_pipeline
+from outsides.face.twilio import send_sms
+
+
+def test_face_pipeline_validation_refuses_unknown_mode():
+    with pytest.raises(ValueError, match="Unsupported ZAUM_VOICE_PIPELINE"):
+        create_pipeline("silently-broken-provider")
+
+
+def test_face_web_ws_speaks_first_twilio_twiml_media_and_handoff():
+    app = create_face_app(greeting="Hello from ZAUM")
+    with TestClient(app) as client:
+        html = client.get("/")
+        assert html.status_code == 200
+        assert "ZAUM // VOICE &amp; CHAT FACE" in html.text
+
+        # Browser WebSocket speaks first immediately upon connect
+        with client.websocket_connect("/ws/voice") as ws:
+            first = ws.receive_json()
+            assert first["type"] == "greeting"
+            assert first["text"] == "Hello from ZAUM"
+
+            ws.send_json({"type": "text", "text": "What is my schedule?"})
+            reply = ws.receive_json()
+            assert reply["type"] == "reply"
+            assert "What is my schedule?" in reply["text"]
+            assert reply["audio_b64"]
+
+            ws.send_json({"type": "interrupt"})
+            cleared = ws.receive_json()
+            assert cleared["type"] == "clear"
+
+        # Twilio Voice webhook returns TwiML Connect/Stream
+        twiml = client.post("/twilio/voice", headers={"Host": "voice.zaum.local"})
+        assert twiml.status_code == 200
+        assert "<Connect><Stream url=\"ws://voice.zaum.local/twilio/media-stream\"/></Connect>" in twiml.text
+
+        # Twilio Media Streams WS handles start, media mulaw chunks, barge-in, stop
+        with client.websocket_connect("/twilio/media-stream") as tws:
+            tws.send_json({"event": "connected"})
+            assert tws.receive_json()["event"] == "session"
+            tws.send_json({"event": "start", "start": {"streamSid": "MZ123"}})
+            assert tws.receive_json()["event"] == "greeting"
+            tws.send_json({
+                "event": "media",
+                "media": {"payload": base64.b64encode(b"hello phone").decode("ascii")},
+            })
+            out_media = tws.receive_json()
+            assert out_media["event"] == "media"
+            assert out_media["streamSid"] == "MZ123"
+            tws.send_json({"event": "barge_in"})
+            assert tws.receive_json()["event"] == "clear"
+            tws.send_json({"event": "stop"})
+
+        # Standalone handoff returns explicit 501
+        h = client.post("/v1/face/handoff", json={"caller_name": "Alex", "caller_phone": "+15551234", "invited_by": "John"})
+        assert h.status_code == 501
+
+
+def test_face_turn_audio_realtime_and_gated_sms():
+    model_calls = []
+    sms_sent = []
+    decision = "pending"
+
+    def api_handler(request: httpx.Request):
+        if request.url.path == "/v1/model-calls":
+            body = json.loads(request.content)
+            model_calls.append(body["kind"])
+            if body["kind"] == "realtime_session":
+                return httpx.Response(200, json={"call_id": 1, "client_secret": {"value": "ek_test"}})
+            if body["kind"] == "audio_transcribe":
+                return httpx.Response(200, json={"call_id": 2, "text": "please text alice"})
+            if body["kind"] == "audio_speak":
+                return httpx.Response(200, json={"call_id": 3, "audio_b64": "AQID", "mime_type": "audio/mpeg"})
+        if request.url.path == "/v1/dialogue":
+            return httpx.Response(200, json={"event_id": "$face-1"})
+        if request.url.path == "/v1/credentials/twilio/releases":
+            return httpx.Response(200, json={"version": 1, "value": {"account_sid": "AC1", "auth_token": "tok-sec", "from": "+1000"}})
+        if request.url.path == "/v1/outside/action-requests":
+            return httpx.Response(200, json={"request_id": "req-sms-1", "decision": decision})
+        if request.url.path == "/v1/outside/actions":
+            return httpx.Response(200, json={"receipt_id": 2})
+        raise AssertionError(request.url.path)
+
+    async def fake_twilio_send(secret, to, body):
+        sms_sent.append((secret["account_sid"], to, body))
+        return {"sid": "SM123"}
+
+    async def run():
+        nonlocal decision
+        async with httpx.AsyncClient(transport=httpx.MockTransport(api_handler)) as http:
+            client = ZaumOutsideClient("http://zaum-api", token_supplier=lambda: "face-tok", http=http)
+
+            turn_pipe = create_pipeline("turn_audio", client=client)
+            turn_res = await turn_pipe.handle_audio(b"raw-pcm", mime_type="audio/wav")
+            assert turn_res.user_text == "please text alice"
+            assert turn_res.audio_b64 == "AQID"
+            assert model_calls == ["audio_transcribe", "audio_speak"]
+
+            rt_pipe = create_pipeline("realtime", client=client)
+            sess = await rt_pipe.start_session()
+            assert sess["realtime_session"]["client_secret"]["value"] == "ek_test"
+
+            r1 = await send_sms(client, request_event_id="$req-sms", to="+15559999", body="Hi", transport_send=fake_twilio_send)
+            assert r1["status"] == "pending" and sms_sent == []
+
+            decision = "allow"
+            r2 = await send_sms(client, request_event_id="$req-sms", to="+15559999", body="Hi", transport_send=fake_twilio_send)
+            assert r2["status"] == "executed" and len(sms_sent) == 1
+
+    asyncio.run(run())

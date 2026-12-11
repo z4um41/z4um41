@@ -1,0 +1,95 @@
+# ZAUM Open — Unified Sovereign Personal AI
+
+**ZAUM** is an open-source, self-sovereign Personal AI architecture built around strict structural separation between reasoning (**Insides**), external agency & interfaces (**Outsides**), and cryptographic accountability (**Held History Witness**).
+
+Rather than trusting one cloud vendor's opaque assistant with your keys, mail, voice, and memory, ZAUM puts **you** in control: every external credential stays encrypted in custody, every world-changing action requires an explicit exact-action gate bound to Matrix dialogue, every model call is explicitly routed & metered without silent fallbacks, and your entire history can be inspected, selectively edited, wiped, exported, and cryptographically verified offline.
+
+---
+
+## Core Architectural Invariants
+
+1. **Insides & Outsides**:
+   - **Insides** (`inside/`) reason inside a bounded context window (`inside/gate.py` + `inside/context.py`) using facts and durable dialogue/work stores.
+   - **Outsides** (`outsides/`) hold external interfaces (Voice/Web Face, Gmail/Calendar, read-only IMAP, Prime supervisor) and communicate **only** over Zaum API HTTP (`outsides/common/`), never importing `api.*` or `inside.*`.
+2. **Matrix as Sole Pair Record**:
+   - Every inside/outside pair speaks in one private Matrix room with durable idempotent receipts (`api/dialogue.py` + `api.dialogue_idempotency`).
+3. **Zero Silent Fallbacks & Metered Execution**:
+   - Explicit routing across OpenAI, Anthropic, Google Gemini, OpenRouter, HuggingFace, Ollama/local chat, Whisper/OpenAI STT, and ElevenLabs/OpenAI/Piper TTS (`apis/model/providers.py`). Missing or failing routes fail loudly with RFC 9457 `application/problem+json`.
+4. **Outside Credential Custody & Exact-Action Gates (`api/custody.py`)**:
+   - Secrets (`AES-256-GCM` with `(being, name, version)` AAD) are never exposed in list APIs and only released on audited calls with `Cache-Control: no-store`.
+   - External side effects (`gmail.send`, `calendar.create_event`, `twilio.send_sms`, `prime.*`) require `/v1/outside/action-requests` bound to a verified pair-room `$event_id`, with owner/Prime approval (`Allow Once`, `Approve Standing`, or `Deny`) and `awake`/`asleep` kill-switches.
+5. **Held History Witness (`witness/`)**:
+   - Constant-size power-of-two salted Merkle slots padded with indistinguishable fillers, Ed25519 commit signatures, Merkle Mountain Range peaks, optional OpenTimestamps (2+ Bitcoin calendars), selective disclosure bundles, and offline verification CLI (`python -m witness.verify`).
+6. **Owner Sovereignty (`api/owner_ops.py` & `api/ui.py`)**:
+   - First-Screen Console UI at `/` and `/v1/console`: live SVG Being Network + Sleep/Wake toggles, Always-Visible Spend Bar, Declared Credentials metadata, Pending Exact-Action Approvals, Witness status, 1-click Sovereignty Kit Export, and Voice Face drawer.
+   - Factory Reset (`POST /v1/owner/factory-reset`), selective summary/grant/runtime edits (`/v1/owner/memory/{kind}`), and fail-closed offline-verified Sovereignty Kit import (`/v1/owner/import`).
+
+---
+
+## Quickstart (`docker compose up`)
+
+Start the complete local stack (PostgreSQL + pgvector, idempotent bootstrap, Synapse Matrix homeserver, Zaum API, Witness daemon, Prime, and Voice/Web Face):
+
+```bash
+docker compose up --build
+```
+
+- **Owner Console UI**: `http://localhost:8000/` (authenticate with Bearer token generated in `.zaum-data/credentials/owner-token`)
+- **Voice & Chat Face UI**: `http://localhost:8090/` (speaks first on WebSocket connect; supports browser audio/text + Twilio `/twilio/voice` & `/twilio/sms`)
+- **Matrix Homeserver**: `http://localhost:8008`
+
+Optional Docker Compose profiles:
+- `--profile local-models`: runs `ollama` + `whisper` locally
+- `--profile google`: custody-backed Gmail/Calendar outside
+- `--profile imap`: read-only IMAP mail watcher (passes mail inward unjudged)
+- `--profile mock`: local mock chat server for offline testing
+
+Generate or inspect local keys & configs standalone:
+
+```bash
+python -m scripts.bootstrap --data-dir ./.zaum-data
+```
+
+Verify a selective disclosure bundle completely offline:
+
+```bash
+python -m witness.verify path/to/disclosure.json
+```
+
+---
+
+## Project Layout
+
+- `api/` — Stateless FastAPI gateway, pluggable owner/outside auth (`auth.py`, `outside_identity.py`, `local_identity.py`), credential custody (`custody.py`), owner sovereignty (`owner_ops.py`), First-Screen Console (`ui.py`), DB migrations (`api/db/001`–`017`).
+- `apis/` — Metered multi-provider model adapter (`apis/model/`) and standard shared inside store (`apis/being/`).
+- `inside/` — Inside runtime, gate adapter (`inside/gate.py`), and context assembly.
+- `outsides/` — Strictly severable outsides: `common/`, `null/`, `prime/`, `google/`, `imap/`, `face/`.
+- `witness/` — Held History cryptographic commit store, OTS client, selective disclosure exporter, offline verifier, and daemon.
+- `scripts/` — Turnkey idempotent bootstrap (`scripts/bootstrap.py`).
+- `docs/` & `openspec/` — Architecture notes, build plan, and OpenSpec change proposals.
+
+---
+
+## Running Tests
+
+Install dependencies into `.venv` and run the suite (Postgres tests require local PostgreSQL 14+/17 binaries such as Homebrew `postgresql@17` + `pgvector` in `PATH`):
+
+```bash
+.venv/bin/python -m pytest tests -q
+```
+
+
+---
+
+## Hosted Multi-Person Isolation & Live Phone-to-Phone Onboarding
+
+- **Isolated Host Control Plane (`host/`)**: Provisions one dedicated PostgreSQL DB pair (`synapse_<person_id>` + `zaum_<person_id>`), dedicated DB roles, dedicated Ed25519/custody/Synapse/owner keys, and an isolated Docker Compose stack & bridge network per person (`ZAUM_HOST_CONTROL_URL` + `ZAUM_HOST_ADMIN_TOKEN` on `outsides/face/`).
+- **Phone-to-Phone Voice Handoff (`POST /v1/face/handoff`)**: During a live call with someone else's ZAUM, Owner A's Face triggers `POST /v1/host/onboarding/sessions` to spin up Friend B's isolated stack immediately and returns TwiML transfer + single-use claim token (`POST /v1/host/onboarding/sessions/{id}/claim`).
+- **1-Click Self-Host Export (`POST /v1/host/people/{id}/export-bundle`)**: Downloads a standalone `.tar.gz` bundle containing only that person's `compose.yaml`, `postgres/init-dbs.sql`, `synapse/`, `credentials/`, `witness/`, and `README-SELFHOST.md` to move off hosted infrastructure in one command (`docker compose up -d`).
+- **Cloud Deployment Skeletons**: See `deploy/gcp/` (Cloud SQL Postgres 17 + GCS + Secret Manager + Compute Engine) and `deploy/aws/` (RDS Postgres 17 + S3 + Secrets Manager + EC2).
+
+---
+
+## License
+
+Licensed under [0BSD](LICENSE) by `заумь`. Reuse, modify, and deploy freely with zero strings attached, provided as-is with no warranty or liability.

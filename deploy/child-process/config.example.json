@@ -1,0 +1,11 @@
+{
+  "socket": "/run/zaum-provisioner/birth.sock",
+  "state_directory": "/var/lib/zaum-provisioner",
+  "registration_token_file": "/etc/zaum/provisioner/registration-token",
+  "homeserver": "http://synapse:8008",
+  "server_name": "zaum.local",
+  "zaum_api": "http://zaum-api:8000",
+  "request_timeout_s": 60,
+  "api_uid": null,
+  "api_gid": null
+}

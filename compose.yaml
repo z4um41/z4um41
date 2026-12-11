@@ -1,0 +1,168 @@
+name: z4um41
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ${ZAUM_DATA_DIR:-./.zaum-data}/postgres/init-dbs.sql:/docker-entrypoint-initdb.d/01-init-dbs.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  bootstrap:
+    build: .
+    entrypoint: ["python", "-m", "scripts.bootstrap"]
+    environment:
+      ZAUM_DATA_DIR: /data
+      ZAUM_POSTGRES_HOST: postgres
+      ZAUM_HOMESERVER_URL: http://synapse:8008
+      ZAUM_API_ORIGIN: http://localhost:8000
+      ZAUM_SERVER_NAME: zaum.local
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
+
+  synapse:
+    image: matrixdotorg/synapse:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    environment:
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}/synapse:/data
+    ports:
+      - "8008:8008"
+
+  zaum-api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      synapse:
+        condition: service_started
+    entrypoint: ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
+    environment:
+      ZAUM_API_CONFIG: /data/zaum-api-config.json
+      ZAUM_INSTALLATION_CONFIG: /data/installation.json
+      CREDENTIALS_DIRECTORY: /data/credentials
+      ZAUM_WITNESS_DIR: /data/witness
+      ZAUM_FACE_URL: http://localhost:8090
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
+    ports:
+      - "8000:8000"
+
+  witness:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["python", "-m", "witness.daemon"]
+    environment:
+      ZAUM_MODELS_DSN: postgresql://zaum_api@postgres:5432/zaum
+      ZAUM_WITNESS_DIR: /data/witness
+      ZAUM_WITNESS_TICK_S: ${ZAUM_WITNESS_TICK_S:-600}
+      ZAUM_WITNESS_SLOTS: ${ZAUM_WITNESS_SLOTS:-16}
+      ZAUM_OTS_CALENDARS: ${ZAUM_OTS_CALENDARS:-}
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
+
+  prime-inside:
+    build: .
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-c", "import time; print('prime-inside ready', flush=True); time.sleep(3600)"]
+    environment:
+      ZAUM_API_URL: http://zaum-api:8000
+      ZAUM_BEING: prime
+
+  prime-outside:
+    build: .
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-c", "from outsides.prime import PrimeOutside; print('prime-outside ready', flush=True)"]
+    environment:
+      ZAUM_API_URL: http://zaum-api:8000
+
+  face-inside:
+    build: .
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-c", "import time; print('face-inside ready', flush=True); time.sleep(3600)"]
+    environment:
+      ZAUM_API_URL: http://zaum-api:8000
+      ZAUM_BEING: face
+
+  face-outside:
+    build: .
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["uvicorn", "outsides.face.app:create_face_app", "--factory", "--host", "0.0.0.0", "--port", "8090"]
+    environment:
+      ZAUM_VOICE_PIPELINE: ${ZAUM_VOICE_PIPELINE:-mock}
+      ZAUM_API_URL: http://zaum-api:8000
+    ports:
+      - "8090:8090"
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-models"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
+  whisper:
+    image: fedirz/faster-whisper-server:latest-cpu
+    profiles: ["local-models"]
+    ports:
+      - "8770:8000"
+
+  mock-chat:
+    build: .
+    profiles: ["mock"]
+    entrypoint: ["uvicorn", "services.mock_chat.app:app", "--host", "0.0.0.0", "--port", "8791"]
+    ports:
+      - "8791:8791"
+
+  google-outside:
+    build: .
+    profiles: ["google"]
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-c", "from outsides.google import GoogleOutside; print('google-outside ready', flush=True)"]
+
+  imap-outside:
+    build: .
+    profiles: ["imap"]
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-c", "from outsides.imap import ImapOutside; print('imap-outside ready', flush=True)"]
+
+  harness-outside:
+    build: .
+    profiles: ["harness"]
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-c", "from outsides.harness import HarnessOutside; print('harness-outside ready', flush=True)"]
+
+volumes:
+  pgdata:
+  ollama_data:

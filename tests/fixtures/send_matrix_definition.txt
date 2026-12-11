@@ -1,0 +1,9 @@
+{"type": "function", "function": {
+        "name": "send_matrix",
+        "description": "Send composed text to an explicitly chosen joined Matrix room, including after a private "
+                       "schedule or outside event. By room id, optionally as a "
+                       "reply to a message (`reply_to`, its id) or in a thread (`thread`, its first message's id). "
+                       "A reply to a message in a thread goes into that thread.",
+        "parameters": {"type": "object", "properties": {
+            "room_id": {"type": "string"}, "text": {"type": "string"}, "reply_to": {"type": "string"},
+            "thread": {"type": "string"}}, "required": ["room_id", "text"]}}}

@@ -1,0 +1,13 @@
+{
+  "being": "prime",
+  "reads": [
+    {
+      "tool": "read_lifecycle",
+      "arguments": {
+        "what": "beings",
+        "being": "skywatch"
+      },
+      "result": "{\"what\": \"beings\", \"items\": [{\"being\": \"skywatch\", \"role\": \"being\", \"operation_id\": 7, \"state\": \"done\"}, {\"being\": \"prime\", \"role\": \"prime\", \"operation_id\": 1, \"state\": \"done\"}], \"earlier\": null}"
+    }
+  ]
+}

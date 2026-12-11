@@ -1,0 +1,85 @@
+{
+  "being": "skywatch",
+  "outside": "skywatch-planes",
+  "host": "poiesis",
+  "being_api": "https://being.example.invalid",
+  "model_api": "https://model.example.invalid",
+  "planes_config": "/etc/planes.json",
+  "spool_dir": "/var/lib/zaum/skywatch-reference/spool",
+  "cache_days": 30,
+  "cache_gb": 2,
+  "watch_check_s": 900,
+  "query_rows": 200,
+  "planes_code": "/opt/planes",
+  "watch_rows": 20,
+  "receiver_units": [
+    "dump1090-mutability",
+    "planes-log",
+    "planes-routes",
+    "planes-opensky",
+    "planes-feed-adsblol",
+    "opensky-feeder",
+    "lighttpd"
+  ],
+  "memory_api": "https://memory.example.invalid",
+  "homeserver": "https://matrix.example.invalid",
+  "matrix_id": "@skywatch-outside:example.invalid",
+  "worker_id": "skywatch-reference-outside",
+  "self_file": "/var/lib/zaum/skywatch-reference/outside-self.json",
+  "initial_matrix_cursor": "REPLACE_WITH_ADMITTED_CURSOR",
+  "dialogue": {
+    "room_id": "!skywatch-dialogue:example.invalid",
+    "inside_id": "@skywatch:example.invalid",
+    "outside_id": "@skywatch-outside:example.invalid",
+    "allowed_members": [
+      "@skywatch:example.invalid",
+      "@skywatch-outside:example.invalid",
+      "@owner:example.invalid"
+    ]
+  },
+  "max_output_tokens": {
+    "chat": 1024,
+    "summary": 256
+  },
+  "budget_report_chars": 1000,
+  "passive_memory": {
+    "query_chars": 2000,
+    "count": 4,
+    "scopes": [
+      {
+        "room_id": "!skywatch-dialogue:example.invalid"
+      }
+    ]
+  },
+  "runner_settings": {
+    "matrix_sync_timeout_ms": 1000,
+    "claim_wait_s": 0,
+    "retry_delays_s": [
+      30,
+      120,
+      300
+    ]
+  },
+  "loop_delay_s": 1,
+  "spool_sync_s": 60,
+  "shown_chars": 12000,
+  "database_limits": {
+    "max_vm_steps": 1000000,
+    "busy_timeout_s": 1
+  },
+  "spool_limits": {
+    "max_items": 1000,
+    "max_metadata_bytes": 6000000,
+    "max_item_bytes": 5000000,
+    "sync_batch_items": 10,
+    "max_scan_entries": 3000
+  },
+  "specialty_tool_seconds": {
+    "web_search": 30,
+    "read_page": 30,
+    "search_images": 30,
+    "sqlite_query": 30,
+    "receiver_read": 30,
+    "archive": 30
+  }
+}

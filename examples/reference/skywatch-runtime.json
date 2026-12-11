@@ -1,0 +1,29 @@
+{
+  "comment": "Illustrative reference runtime settings. Lifecycle/release must approve actual values; this file is not loaded by the deployed service.",
+  "retry_delays_s": [
+    30,
+    120,
+    300,
+    600
+  ],
+  "work_lease_s": 900,
+  "claim_wait_s": 60,
+  "api_max_wait_s": 300,
+  "schedule_check_s": 15,
+  "after_failure_s": 10,
+  "matrix_sync_timeout_ms": 30000,
+  "history_block": 10,
+  "shown_chars": 12000,
+  "archive_passage_chars": 400,
+  "recall_items": 20,
+  "context_budget_tokens": {
+    "inside": 32000,
+    "outside": 64000
+  },
+  "verbatim_tool_results": 8,
+  "archive_read_limits": {
+    "statement_timeout_ms": 1000,
+    "page_items": 50,
+    "metadata_bytes": 65536
+  }
+}

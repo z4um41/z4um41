@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Read-only socket and Tailscale exposure check for private-api-edge 1.4."""
+import argparse
+from datetime import datetime, timezone
+import ipaddress
+import json
+from pathlib import Path
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(*command):
+    return subprocess.run(command, check=True, capture_output=True, text=True, timeout=30).stdout
+
+
+def address_port(value):
+    host, port = value.rsplit(':', 1)
+    host = host.split('%', 1)[0].strip('[]')
+    number = int(port)
+    if not 1 <= number <= 65535:
+        raise ValueError('invalid port')
+    return host, number
+
+
+def proxy_port(value):
+    if value.startswith('unix:'):
+        raise ValueError('Unix-socket Serve proxy needs an explicit exposure audit')
+    url = urlsplit(value if '://' in value else 'http://' + value)
+    if not url.hostname:
+        raise ValueError('Serve proxy lacks a host')
+    if url.port:
+        return url.port
+    if url.scheme in ('http', 'https', 'https+insecure'):
+        return 80 if url.scheme == 'http' else 443
+    raise ValueError('unsupported Serve proxy scheme')
+
+
+def mappings(config):
+    """Collect remapped ports and Funnel entries, including foreground sessions."""
+    if not isinstance(config, dict):
+        raise ValueError('Serve/Funnel status must be an object')
+    if set(config) - {'TCP', 'Web', 'AllowFunnel', 'Foreground', 'Services', 'Tun'}:
+        raise ValueError('unknown Serve/Funnel configuration fields')
+    if config.get('Tun'):
+        raise ValueError('Tailscale L3 service forwarding needs an explicit exposure audit')
+    edges, funnels = {}, set()
+    for port, handler in config.get('TCP', {}).items():
+        _, port = address_port('localhost:' + port)
+        if target := handler.get('TCPForward'):
+            edges.setdefault(port, set()).add(proxy_port(target))
+    for endpoint, web in config.get('Web', {}).items():
+        _, port = address_port(endpoint)
+        for handler in web['Handlers'].values():
+            if target := handler.get('Proxy'):
+                edges.setdefault(port, set()).add(proxy_port(target))
+    for endpoint, allowed in config.get('AllowFunnel', {}).items():
+        if type(allowed) is not bool:
+            raise ValueError('AllowFunnel values must be booleans')
+        if allowed:
+            funnels.add(address_port(endpoint)[1])
+    for group in ('Foreground', 'Services'):
+        for child in config.get(group, {}).values():
+            child_edges, child_funnels = mappings(child)
+            for port, targets in child_edges.items():
+                edges.setdefault(port, set()).update(targets)
+            funnels.update(child_funnels)
+    return edges, funnels
+
+
+def check(inventory, status, sockets, serve, funnel):
+    if status['BackendState'] != 'Running' or status['Self']['HostName'] != inventory['host']:
+        raise ValueError('Tailscale is not running on the inventory host')
+    local = {ipaddress.ip_address(ip) for ip in status['Self']['TailscaleIPs']}
+    if not local:
+        raise ValueError('Tailscale returned no local addresses')
+    ports = {int(port): name for port, name in inventory['api_ports'].items()}
+    if not ports or any(not 1 <= p <= 65535 for p in ports):
+        raise ValueError('invalid API port inventory')
+    errors, listeners = [], {p: [] for p in ports}
+    if not sockets.strip():
+        raise ValueError('ss returned no listening sockets')
+    for line in sockets.splitlines():
+        fields = line.split()
+        if len(fields) < 6 or fields[0] not in ('tcp', 'udp'):
+            raise ValueError('unexpected ss -H -lntu output')
+        host, port = address_port(fields[4])
+        if port not in ports:
+            continue
+        listeners[port].append({'protocol': fields[0], 'address': host})
+        address = None if host == '*' else ipaddress.ip_address(host)
+        if address is None or not (address.is_loopback or address in local):
+            errors.append(f'{ports[port]} port {port} listens on non-private address {host}')
+    edges, public = {}, set()
+    for config in (serve, funnel):
+        more, enabled = mappings(config)
+        public.update(enabled)
+        for port, targets in more.items():
+            edges.setdefault(port, set()).update(targets)
+    for port in sorted(public):
+        reached, pending = set(), [port]
+        while pending:
+            target = pending.pop()
+            if target in reached:
+                continue
+            reached.add(target)
+            pending.extend(edges.get(target, ()))
+        for target in sorted(reached & ports.keys()):
+            errors.append(f'Funnel port {port} exposes API {ports[target]} port {target}')
+    return {'ok': not errors, 'host': inventory['host'], 'errors': errors,
+            'listeners': {str(p): {'service': ports[p], 'sockets': rows,
+                                   'listening': bool(rows)} for p, rows in listeners.items()},
+            'serve_forwarding': {str(p): sorted(v) for p, v in edges.items()},
+            'funnel_ports': sorted(public)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--inventory', type=Path,
+                        default=ROOT/'infrastructure/tailscale/exposure.json')
+    args = parser.parse_args()
+    try:
+        inventory = json.loads(args.inventory.read_text())
+        status = json.loads(run('tailscale', 'status', '--json'))
+        sockets = run('ss', '-H', '-lntu')
+        serve = json.loads(run('tailscale', 'serve', 'status', '--json'))
+        funnel = json.loads(run('tailscale', 'funnel', 'status', '--json'))
+        result = check(inventory, status, sockets, serve, funnel)
+        result.update(checked_at=datetime.now(timezone.utc).isoformat(), inventory=str(args.inventory))
+        print(json.dumps(result, indent=2))
+        return 0 if result['ok'] else 1
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        print(f'exposure check failed: {type(error).__name__}: {error}', file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())
