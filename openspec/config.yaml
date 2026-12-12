@@ -1,0 +1,31 @@
+schema: spec-driven
+context: |
+  Zaum is a deployable swarm around one principal person per installation.
+  Canonical product repository: z4um41/zaum (this repository).
+  Current code: Python inside runtime, heterogeneous outsides, signed APIs,
+  PostgreSQL records, Matrix communications, and site-specific deployment.
+  How a being's inside and outside talk, and what an outside can reach of Zaum, is pending Owner's ratification
+  (change internal-dialogue). Proposed: outsides have no Matrix account and reach Zaum only through its API with
+  short-lived workload-identity tokens. Insides speak with people and other beings over Matrix.
+  Owner approves concepts before implementation (approved change owner-approved-specs).
+  Interactive codex-maker and claude-maker each have their own inside, distinct from Gemel.
+  Gemel remains the coding member's implementation in z4um41/gemel.
+  Current voice/Twilio implementation lives in z4um41/zaumai.
+  Changes land through PRs and peer review. Owner approves releases.
+  A merge to main currently triggers live deployment; spec work does not authorize it.
+  Fail loudly. Store service times in UTC. State sources for visible limits.
+  The initial system proposal records Owner's November 12, 2026 direction.
+  It is intended behavior, not evidence that the implementation satisfies it.
+rules:
+  proposal:
+    - Identify affected capabilities, repositories, authority changes, and migration impact.
+  specs:
+    - Use SHALL requirements and observable scenarios, including denied access where relevant.
+    - Distinguish a member's private memory, relationship memory, and shared-room memory.
+    - Do not infer permission to disclose from permission to read.
+  design:
+    - Cite current implementation evidence and identify gaps and unresolved decisions.
+    - Preserve existing member identities and records during migration.
+  tasks:
+    - Keep implementation slices bounded and link scenarios to tests or explicit live evidence.
+    - Separate local preparation from owner-approved release and infrastructure actions.

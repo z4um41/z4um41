@@ -1,0 +1,5 @@
+- [x] Add an OpenSpec change for explicit Hugging Face provider pins and route-specific pricing.
+- [x] Quote a pinned route using the base model and exact serving provider; refuse if its active price/context row is missing.
+- [x] Test the exact forwarded provider-pinned model id and one-call failure behavior with a local HTTP fixture.
+- [x] Verify unpinned quote behavior is unchanged and run the focused model-accounting tests.
+- [x] Link the change and exact verification to #99; do not change production pointers or allowances. [PR #158](https://github.com/z4um41/zaum/pull/158), [#99 evidence](https://github.com/z4um41/zaum/issues/99#issuecomment-6971079389).

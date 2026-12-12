@@ -1,0 +1,62 @@
+{
+  "being": "skywatch",
+  "rooms": {
+    "!skywatch-dialogue:example.invalid": {
+      "label": "Skywatch dialogue",
+      "members": ["@skywatch:example.invalid", "@skywatch-outside:example.invalid", "@owner:example.invalid"],
+      "events": []
+    },
+    "!skywatch-owner:example.invalid": {
+      "label": "the human",
+      "members": ["@skywatch:example.invalid", "@owner:example.invalid"],
+      "events": [
+        {
+          "type": "m.room.message",
+          "sender": "@owner:example.invalid",
+          "event_id": "$human-asks-about-overhead",
+          "origin_server_ts": 1794942000000,
+          "content": {
+            "msgtype": "m.text",
+            "body": "Is anything worth discussing overhead right now?"
+          }
+        }
+      ]
+    },
+    "!skywatch-self:example.invalid": {
+      "label": "Skywatch self",
+      "members": ["@skywatch:example.invalid", "@owner:example.invalid"],
+      "events": []
+    }
+  },
+  "store": [],
+  "summaries": [],
+  "repo": {},
+  "memory": [
+    {
+      "query": "[{\"body\": \"Is anything worth discussing overhead right now?\", \"event_id\": \"$human-asks-about-overhead\", \"kind\": \"matrix\", \"room_id\": \"!skywatch-owner:example.invalid\", \"sender\": \"@owner:example.invalid\", \"source_key\": \"matrix:$human-asks-about-overhead\"}]",
+      "scope": {"room_id": "!skywatch-dialogue:example.invalid"},
+      "found": []
+    },
+    {
+      "query": "[{\"body\": \"Is anything worth discussing overhead right now?\", \"event_id\": \"$human-asks-about-overhead\", \"kind\": \"matrix\", \"room_id\": \"!skywatch-owner:example.invalid\", \"sender\": \"@owner:example.invalid\", \"source_key\": \"matrix:$human-asks-about-overhead\"}]",
+      "scope": {"room_id": "!skywatch-owner:example.invalid"},
+      "found": []
+    },
+    {
+      "query": "[{\"body\": \"Check the newest receiver snapshot. Tell me its source time and age, what it shows, and whether it is fresh.\", \"event_id\": \"$rehearsal-inside-0\", \"kind\": \"dialogue\", \"room_id\": \"!skywatch-dialogue:example.invalid\", \"sender\": \"@skywatch:example.invalid\", \"source_key\": \"matrix:$rehearsal-inside-0\"}]",
+      "scope": {"room_id": "!skywatch-dialogue:example.invalid"},
+      "found": []
+    },
+    {
+      "query": "[{\"body\": \"The receiver's newest snapshot is from 19:00 UTC, and it was already 60 minutes old when read at 20:00 UTC. No fresh data for 60 minutes. That stale snapshot showed no aircraft; I can't report current traffic.\", \"event_id\": \"$rehearsal-outside-0\", \"kind\": \"dialogue\", \"room_id\": \"!skywatch-dialogue:example.invalid\", \"sender\": \"@skywatch-outside:example.invalid\", \"source_key\": \"matrix:$rehearsal-outside-0\"}]",
+      "scope": {"room_id": "!skywatch-dialogue:example.invalid"},
+      "found": []
+    },
+    {
+      "query": "[{\"body\": \"The receiver's newest snapshot is from 19:00 UTC, and it was already 60 minutes old when read at 20:00 UTC. No fresh data for 60 minutes. That stale snapshot showed no aircraft; I can't report current traffic.\", \"event_id\": \"$rehearsal-outside-0\", \"kind\": \"dialogue\", \"room_id\": \"!skywatch-dialogue:example.invalid\", \"sender\": \"@skywatch-outside:example.invalid\", \"source_key\": \"matrix:$rehearsal-outside-0\"}]",
+      "scope": {"room_id": "!skywatch-owner:example.invalid"},
+      "found": []
+    }
+  ],
+  "recall": []
+}

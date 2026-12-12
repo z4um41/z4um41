@@ -1,0 +1,25 @@
+{
+  "comment": "How prime's processes pace themselves: its inside, its outside and its being API read these; nothing here is in the code. Times in seconds unless named otherwise. context_budget_tokens: the tokens each side's context is composed to (issue #30); today it sizes the summaries of older history, each told its room. verbatim_tool_results: how many of the newest tool results an outside's call shows whole; older ones whose whole text is archived show their first line and archive IDs (issue #30).",
+  "retry_delays_s": [
+    30,
+    120,
+    300,
+    600
+  ],
+  "work_lease_s": 900,
+  "claim_wait_s": 60,
+  "api_max_wait_s": 300,
+  "schedule_check_s": 15,
+  "after_failure_s": 10,
+  "matrix_sync_timeout_ms": 30000,
+  "history_block": 10,
+  "shown_chars": 12000,
+  "archive_passage_chars": 400,
+  "recall_items": 20,
+  "context_budget_tokens": {
+    "inside": 32000,
+    "outside": 64000
+  },
+  "verbatim_tool_results": 8,
+  "send_matrix_limit": 16
+}

@@ -1,0 +1,21 @@
+[Unit]
+Description=ZAUM child birth provisioner (register, store, start)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+UMask=0077
+RuntimeDirectory=zaum-provisioner
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0755
+StateDirectory=zaum-provisioner
+StateDirectoryMode=0700
+WorkingDirectory=/opt/zaum/provisioner
+ExecStart=/opt/zaum/zaum/venv/bin/python -m provisioner.main /etc/zaum/provisioner/config.json
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

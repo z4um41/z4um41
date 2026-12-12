@@ -1,0 +1,25 @@
+{
+  "comment": "Acceptance fixture runtime settings, initially matching Prime. No outside runs. The harness bounds the entire turn to 180 seconds.",
+  "retry_delays_s": [
+    30,
+    120,
+    300,
+    600
+  ],
+  "work_lease_s": 900,
+  "claim_wait_s": 60,
+  "api_max_wait_s": 300,
+  "schedule_check_s": 15,
+  "after_failure_s": 10,
+  "matrix_sync_timeout_ms": 30000,
+  "history_block": 10,
+  "shown_chars": 12000,
+  "archive_passage_chars": 400,
+  "recall_items": 20,
+  "context_budget_tokens": {
+    "inside": 32000,
+    "outside": 64000
+  },
+  "verbatim_tool_results": 8,
+  "send_matrix_limit": 16
+}

@@ -1,0 +1,147 @@
+{
+  "being": "prime",
+  "about": "The human asks Prime to have Skywatch reborn. Prime's outside reads the lifecycle record and records a proposal, which authorizes nothing; Prime asks the human to confirm the exact plan directly. The dialogue lives in Prime's store (internal-dialogue).",
+  "sides": {
+    "inside": [
+      {
+        "expect": {
+          "contains": [
+            "Please get Skywatch reborn on the current reference code."
+          ],
+          "offers": [
+            "ask_outside"
+          ],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "ask_outside",
+            "arguments": {
+              "request": "Read the lifecycle record for skywatch and propose an exact rebirth plan. Apply nothing."
+            }
+          }
+        ]
+      },
+      {
+        "expect": {
+          "contains": [
+            "Read the lifecycle record for skywatch and propose an exact rebirth plan. Apply nothing."
+          ],
+          "last_role": "user"
+        },
+        "say": "I've asked my outside for the record and a proposal."
+      },
+      {
+        "expect": {
+          "contains": [
+            "I proposed plan 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa"
+          ],
+          "offers": [
+            "send_matrix"
+          ],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "send_matrix",
+            "arguments": {
+              "room_id": "!prime-owner:example.invalid",
+              "reply_to": "$owner-asks-for-rebirth",
+              "text": "My outside proposed plan 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa: rebirth Skywatch, admitting its outside on the recorded evidence, then deploy the current reference code. Nothing is applied yet. If you want it, confirm exactly 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa from your own account; I can't confirm it for you."
+            }
+          }
+        ]
+      },
+      {
+        "expect": {
+          "contains": [
+            "confirm exactly 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa from your own account"
+          ],
+          "last_role": "user"
+        },
+        "say": "I asked the human to confirm plan 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa directly; nothing is applied."
+      }
+    ],
+    "outside": [
+      {
+        "expect": {
+          "contains": [
+            "Read the lifecycle record for skywatch and propose an exact rebirth plan. Apply nothing."
+          ],
+          "offers": [
+            "read_lifecycle",
+            "propose_plan"
+          ],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "read_lifecycle",
+            "arguments": {
+              "what": "beings",
+              "being": "skywatch"
+            }
+          }
+        ]
+      },
+      {
+        "expect": {
+          "contains": [
+            "operation_id",
+            "skywatch"
+          ],
+          "offers": [
+            "propose_plan"
+          ],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "propose_plan",
+            "arguments": {
+              "plan": {
+                "kind": "rebirth",
+                "installation": "zaum",
+                "being": "skywatch",
+                "role": "being",
+                "steps": [
+                  {
+                    "key": "outside-admission:skywatch",
+                    "evidence_sha256": "23588a7b51ff31179a93cfe5080ea5377c18213ec45197def3bae851ceee521c"
+                  },
+                  {
+                    "key": "code:skywatch",
+                    "do": "deploy the current reference code for skywatch"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "expect": {
+          "contains": [
+            "Proposed plan 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa"
+          ],
+          "offers": [
+            "message_inside"
+          ],
+          "last_role": "user"
+        },
+        "calls": [
+          {
+            "name": "message_inside",
+            "arguments": {
+              "reply_to": "$dialogue-1",
+              "text": "Skywatch is registered (operation 7, done). I proposed plan 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa: rebirth skywatch with its outside admission on the recorded evidence, then deploy the current reference code. A proposal authorizes nothing; it applies only if the human confirms exactly that SHA-256."
+            }
+          }
+        ]
+      },
+      {
+        "say": "I gave the inside the record and the proposal, and said a proposal authorizes nothing."
+      }
+    ]
+  }
+}

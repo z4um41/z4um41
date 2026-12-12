@@ -1,0 +1,36 @@
+[project]
+name = "zaum"
+version = "0.2.0"
+description = "Sovereign, voice-first personal intelligence built on Matrix, Postgres, and verifiable Held History."
+readme = "README.md"
+license = { text = "0BSD" }
+authors = [{ name = "заумь" }]
+requires-python = ">=3.12"
+dependencies = [
+    "asyncpg==0.30.0",
+    "cryptography==46.0.3",
+    "fastapi==0.115.12",
+    "google-auth==2.38.0",
+    "httpx==0.28.1",
+    "Jinja2==3.1.6",
+    "pydantic==2.11.5",
+    "PyJWT==2.10.1",
+    "requests==2.32.3",
+    "spiffe==0.4.0",
+    "starlette==0.46.2",
+    "tokenizers==0.22.2",
+    "transformers==4.57.1",
+    "uvicorn[standard]==0.34.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+synapse = [
+    "matrix-synapse",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

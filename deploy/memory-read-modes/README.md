@@ -1,0 +1,7 @@
+# Release memory read modes
+
+Back up prime and e2e_inside with pg_dump, SHA-256 verification and pg_restore -l as separate commands. Apply grant_prime.sql to prime and grant_e2e_inside.sql to e2e_inside before merging the reviewed code. There is no schema migration. The new search_memory definition digest is `aba32c6e069d976df9956412b5180e7efcf3083120cd272395577e3bff63c15f`. The old grant remains intact so the running old code can finish its work until deployment. Query-only saved calls keep their meaning-search behavior on the new code.
+
+The existing e2e child holds send_matrix only and needs no new grant. New children still inherit only that basic tool; this slice grants no additional child capability. Stopped reference beings remain stopped: before enabling search_memory on the new code, issue an owner grant for this definition in that being's store. No other tool definition changes and no old tool is retired in this preparation slice.
+
+Deploy the reviewed tree and run zaum-e2e-inside-turn. It checks meaning search and retrieves the wake message by exact event and literal text through the broker. Exact reads do not invoke an embedder or add model cost. They retain the direct Matrix read authority of the old tools, now also bound to the calling being's work. Room/thread summary expansion opens one level; whole-thread reads retain read_matrix's behavior and oversized-result handling.

@@ -1,0 +1,49 @@
+{
+  "being": "prime",
+  "outside": "prime-lifecycle",
+  "being_api": "https://being.example.invalid",
+  "model_api": "https://model.example.invalid",
+  "memory_api": "https://memory.example.invalid",
+  "homeserver": "https://matrix.example.invalid",
+  "matrix_id": "@prime-outside:example.invalid",
+  "worker_id": "prime-reference-outside",
+  "self_file": "/var/lib/zaum/prime-reference/outside-self.json",
+  "initial_matrix_cursor": "REPLACE_WITH_ADMITTED_CURSOR",
+  "dialogue": {
+    "room_id": "!dialogue:prime.zaum",
+    "inside_id": "@prime:example.invalid",
+    "outside_id": "@prime-outside:example.invalid",
+    "allowed_members": [
+      "@prime:example.invalid",
+      "@prime-outside:example.invalid",
+      "@owner:example.invalid"
+    ]
+  },
+  "max_output_tokens": {
+    "chat": 1024,
+    "summary": 256
+  },
+  "budget_report_chars": 1000,
+  "runner_settings": {
+    "matrix_sync_timeout_ms": 1000,
+    "claim_wait_s": 0,
+    "retry_delays_s": [
+      30,
+      120,
+      300
+    ]
+  },
+  "loop_delay_s": 1,
+  "shown_chars": 12000,
+  "installation": "zaum",
+  "lifecycle_watch_s": 30,
+  "specialty_tool_seconds": {
+    "lifecycle_read": 30,
+    "lifecycle_propose": 30
+  },
+  "lifecycle_read_limits": {
+    "statement_timeout_ms": 2000,
+    "page_items": 20,
+    "row_bytes": 65536
+  }
+}

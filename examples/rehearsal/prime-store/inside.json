@@ -1,0 +1,48 @@
+{
+  "being": "prime",
+  "rooms": {
+    "!prime-owner:example.invalid": {
+      "label": "the human",
+      "members": [
+        "@prime:example.invalid",
+        "@owner:example.invalid"
+      ],
+      "events": [
+        {
+          "type": "m.room.message",
+          "sender": "@owner:example.invalid",
+          "event_id": "$owner-asks-for-rebirth",
+          "origin_server_ts": 1794942000000,
+          "content": {
+            "msgtype": "m.text",
+            "body": "Please get Skywatch reborn on the current reference code."
+          }
+        }
+      ]
+    },
+    "!prime-self:example.invalid": {
+      "label": "self",
+      "members": [
+        "@prime:example.invalid",
+        "@owner:example.invalid"
+      ],
+      "events": []
+    }
+  },
+  "memory": [
+    {
+      "query": "[{\"body\": \"Please get Skywatch reborn on the current reference code.\", \"event_id\": \"$owner-asks-for-rebirth\", \"kind\": \"matrix\", \"room_id\": \"!prime-owner:example.invalid\", \"sender\": \"@owner:example.invalid\", \"source_key\": \"matrix:$owner-asks-for-rebirth\"}]",
+      "scope": {
+        "room_id": "!prime-owner:example.invalid"
+      },
+      "found": []
+    },
+    {
+      "query": "[{\"body\": \"Skywatch is registered (operation 7, done). I proposed plan 9315dea55cbd462070ee7d60391d3835d725a70ae1a4d303126a8797a7ca8baa: rebirth skywatch with its outside admission on the recorded evidence, then deploy the current reference code. A proposal authorizes nothing; it applies only if the human confirms exactly that SHA-256.\", \"event_id\": \"$dialogue-2\", \"kind\": \"dialogue\", \"room_id\": \"!dialogue:prime.zaum\", \"sender\": \"@prime-outside:example.invalid\", \"source_key\": \"dialogue:2\"}]",
+      "scope": {
+        "room_id": "!prime-owner:example.invalid"
+      },
+      "found": []
+    }
+  ]
+}

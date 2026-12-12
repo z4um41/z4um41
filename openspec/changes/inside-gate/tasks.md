@@ -1,0 +1,7 @@
+- [x] Propose the gate, edit tool and checks against the architecture and current wake path.
+- [ ] Implement per-inside Matrix gate state, context and update_gate; provide grant steps.
+- [ ] Route selected waker models through /v1/model-calls with attribution and evaluation instrumentation; support none through the adapter’s function route without model inference.
+- [x] Inspect current media input/output recording (main 7480d31: gap remains).
+- [ ] Record full adapter input and parsed output for the gate function route; repair current media omissions in the same implementation and test every listed kind.
+- [ ] Apply the gate before wake admission and carry held history into the next wake.
+- [ ] Test no dependency-readiness polling, isolation, failures, restart/retry and deploy acceptance with fixture rules and models.

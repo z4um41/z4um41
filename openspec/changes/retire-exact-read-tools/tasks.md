@@ -1,0 +1,3 @@
+- [ ] Remove duplicate tools and update callers and turn facts.
+- [ ] Add recorded grant revocations and pending-work tests.
+- [ ] Run the host suite and deploy acceptance.

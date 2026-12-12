@@ -1,0 +1,10 @@
+{
+  "being": "skywatch",
+  "reads": [
+    {
+      "tool": "sky_now",
+      "arguments": {},
+      "result": "Receiver snapshot at 2026-11-17T19:00:00+00:00; read at 2026-11-17T20:00:00+00:00. Snapshot age at read: 3600.0 s. Reading the file does not establish that the receiver produced a newer snapshot. 0 aircraft heard in the 15 s preceding the snapshot, 0 with a recorded position."
+    }
+  ]
+}

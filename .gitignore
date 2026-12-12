@@ -1,0 +1,28 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env*
+!.env.example
+.terraform/
+*.tfplan
+*.tfvars
+*.plan
+
+# Machine and editor litter
+.DS_Store
+.pytest_cache/
+
+# Local material that must never be committed: personal config, data, logs, keys
+/installation.json
+/applications/
+/spine/data/
+/.zaum/
+/data/
+*.vcf
+*.log
+*.signing.key
+*secret*
+!**/secrets*.tf
+!api/db/*secret*
+!tests/*secret*

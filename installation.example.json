@@ -1,0 +1,111 @@
+{
+  "comment": "Default installation configuration. Override with ZAUM_INSTALLATION_CONFIG or a local installation.json (gitignored).",
+  "name": "ZAUM",
+  "center": {
+    "name": "Owner",
+    "matrix_id": "@owner:zaum.local"
+  },
+  "model_api": {
+    "provider_timeout_s": 300,
+    "client_timeout_s": 1900,
+    "fit_profiles": "apis/model/fit_profiles.json"
+  },
+  "chat_hosts": {
+    "local": {
+      "url": "http://ollama:11434/v1/chat/completions",
+      "served_as": {
+        "qwen/qwen2.5-7b": "qwen2.5:7b",
+        "llama/llama3.2": "llama3.2"
+      },
+      "context_tokens": 32768,
+      "timeout_s": 600
+    },
+    "mock": {
+      "url": "http://mock-chat:8791/v1/chat/completions",
+      "served_as": {
+        "openai/gpt-oss-120b": "openai/gpt-oss-120b"
+      },
+      "context_tokens": 524288,
+      "timeout_s": 30
+    }
+  },
+  "transcription_hosts": {
+    "local": {
+      "url": "http://whisper:8770/v1/audio/transcriptions"
+    }
+  },
+  "speech_hosts": {
+    "local": {
+      "url": "http://piper:8771/v1/audio/speech"
+    }
+  },
+  "web": {
+    "api_url": "http://127.0.0.1:8487",
+    "searxng_url": "http://127.0.0.1:8486",
+    "search_count": 10,
+    "search_timeout_s": 30,
+    "safe_search": 0,
+    "page_max_mb": 4,
+    "page_timeout_s": 30,
+    "redirects_most": 8,
+    "user_agent": "zaum-page-reader/1.0",
+    "search_max_mb": 4
+  },
+  "memory": {
+    "homeserver": "http://synapse:8008",
+    "matrix_id": "@memory:zaum.local",
+    "embeddings_url": "http://embeddings:8483/v1/embeddings",
+    "embedding_model": "nomic-embed-text",
+    "query_instruction": "Instruct: Given a question or a topic, retrieve passages from past conversations that bear on it\nQuery: ",
+    "chunk_chars": 1500,
+    "embed_batch": 8,
+    "history_page": 100,
+    "sync_timeout_ms": 30000,
+    "after_failure_s": 20,
+    "search_count": 8,
+    "search_count_most": 40,
+    "embedding_limits": {
+      "max_texts": 8,
+      "max_input_bytes": 100000,
+      "max_response_bytes": 1000000,
+      "timeout_s": 60
+    }
+  },
+  "images": {
+    "routes": {
+      "huggingface/black-forest-labs/FLUX.1-schnell": {
+        "path": "fal-ai/fal-ai/flux/schnell",
+        "about": "fast general image generation"
+      }
+    },
+    "sizes": ["square_hd", "square", "portrait_4_3", "portrait_16_9", "landscape_4_3", "landscape_16_9"],
+    "search_count": 8,
+    "fetch_max_mb": 20,
+    "fetch_timeout_s": 60
+  },
+  "videos": {
+    "routes": {},
+    "timeout_s": 600,
+    "review_frames": 4
+  },
+  "voice": {
+    "categories": ["premade", "generated"],
+    "also": {},
+    "models": {
+      "eleven_flash_v2_5": 40000,
+      "eleven_turbo_v2_5": 40000
+    },
+    "timeout_s": 300
+  },
+  "assembly": {
+    "shapes": {
+      "portrait": [1080, 1920],
+      "square": [1080, 1080],
+      "landscape": [1920, 1080]
+    },
+    "shape": "portrait",
+    "picture_seconds": 3,
+    "fps": 30,
+    "review_frames": 4
+  }
+}
