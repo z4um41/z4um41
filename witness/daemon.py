@@ -9,8 +9,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 import asyncpg
+import httpx
 
-from .ots import DEFAULT_CALENDARS, submit_commit
+from .ots import DEFAULT_CALENDARS, submit_commit, upgrade_pending_proofs
 from .store import WitnessStore
 
 log = logging.getLogger("zaum.witness")
@@ -43,12 +44,41 @@ async def collect_pending_records(pool: asyncpg.Pool, last_receipt_id: int) -> t
     return records, max_id
 
 
+async def upgrade_tick(
+    store: WitnessStore,
+    *,
+    timeout_s: float = 10.0,
+    transport: httpx.BaseTransport | None = None,
+    btc_headers: dict[int, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Opportunistically poll and upgrade pending OTS proofs in a background thread."""
+    if not store.pending_ots_commits():
+        return {
+            "checked": 0,
+            "upgraded": 0,
+            "still_pending": 0,
+            "already_confirmed": sum(len(v) for v in store.load_ots_proofs().values()),
+            "commits_updated": [],
+        }
+    return await asyncio.to_thread(
+        upgrade_pending_proofs,
+        store,
+        timeout_s=timeout_s,
+        transport=transport,
+        btc_headers=btc_headers,
+    )
+
+
 async def tick_once(
     pool: asyncpg.Pool,
     store: WitnessStore,
     *,
     btc_hash_fn: Callable[[], str | None] | None = None,
     ots_calendars: tuple[str, ...] | None = None,
+    upgrade_pending: bool = True,
+    ots_timeout_s: float = 10.0,
+    ots_transport: httpx.BaseTransport | None = None,
+    btc_headers: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     cursor_path = store.root / "cursor.json"
     cursor = json.loads(cursor_path.read_text(encoding="utf-8")) if cursor_path.is_file() else {"last_receipt_id": 0, "overflow": []}
@@ -57,9 +87,34 @@ async def tick_once(
     prev_btc = btc_hash_fn() if btc_hash_fn is not None else None
     commit, remaining = store.commit_tick(queue, prev_btc_hash=prev_btc)
     if ots_calendars:
-        proofs = await asyncio.to_thread(submit_commit, commit["commit_hash"], ots_calendars)
+        proofs = await asyncio.to_thread(
+            submit_commit,
+            commit["commit_hash"],
+            ots_calendars,
+            timeout_s=ots_timeout_s,
+            transport=ots_transport,
+        )
         store.save_ots_proofs(commit["commit_hash"], proofs)
     cursor_path.write_text(json.dumps({"last_receipt_id": max_id, "overflow": remaining}), encoding="utf-8")
+
+    # Opportunistically upgrade pending OTS proofs without blocking or failing the commit tick
+    if upgrade_pending and store.pending_ots_commits():
+        try:
+            summary = await upgrade_tick(
+                store,
+                timeout_s=ots_timeout_s,
+                transport=ots_transport,
+                btc_headers=btc_headers,
+            )
+            if summary["upgraded"]:
+                log.info(
+                    "witness ots upgraded=%s still_pending=%s",
+                    summary["upgraded"],
+                    summary["still_pending"],
+                )
+        except Exception as exc:
+            log.warning("witness ots upgrade tick failed (non-fatal): %s", exc)
+
     return commit
 
 
@@ -70,12 +125,18 @@ async def run_daemon() -> None:
     slots = int(os.environ.get("ZAUM_WITNESS_SLOTS", "16"))
     calendars_env = os.environ.get("ZAUM_OTS_CALENDARS", "").strip()
     calendars = tuple(c.strip() for c in calendars_env.split(",") if c.strip()) if calendars_env else None
+    upgrade_pending = os.environ.get("ZAUM_OTS_UPGRADE_PENDING", "1").strip().lower() not in ("0", "false", "no")
     store = WitnessStore(root, slots_per_tick=slots)
     async with asyncpg.create_pool(dsn, min_size=1, max_size=2) as pool:
         log.info("witness daemon started at %s (tick=%ss, slots=%s)", root, tick_s, slots)
         while True:
             try:
-                commit = await tick_once(pool, store, ots_calendars=calendars)
+                commit = await tick_once(
+                    pool,
+                    store,
+                    ots_calendars=calendars,
+                    upgrade_pending=upgrade_pending,
+                )
                 log.info("witness tick seq=%s hash=%s", commit["commit_body"]["seq"], commit["commit_hash"][:12])
             except Exception as exc:
                 log.error("witness tick failed: %s", exc)

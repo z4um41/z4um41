@@ -225,4 +225,14 @@ class WitnessStore:
     def save_ots_proofs(self, commit_hash: str, proofs: list[dict[str, Any]]) -> None:
         all_proofs = self.load_ots_proofs()
         all_proofs[commit_hash] = proofs
-        self.ots_file.write_text(canonical_json(all_proofs), encoding="utf-8")
+        tmp_path = self.ots_file.with_suffix(".json.tmp")
+        tmp_path.write_text(canonical_json(all_proofs), encoding="utf-8")
+        os.replace(tmp_path, self.ots_file)
+
+    def pending_ots_commits(self) -> dict[str, list[dict[str, Any]]]:
+        """Return commits that have at least one non-confirmed OTS proof."""
+        pending: dict[str, list[dict[str, Any]]] = {}
+        for commit_hash, proofs in self.load_ots_proofs().items():
+            if any(p.get("status") != "confirmed" for p in proofs):
+                pending[commit_hash] = proofs
+        return pending
