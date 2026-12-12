@@ -7,7 +7,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY api/*.py api/
 COPY api/db/*.sql api/db/
 COPY apis/__init__.py apis/refusals.py apis/
-COPY apis/model/*.py apis/model/
+COPY apis/model/*.py apis/model/fit_profiles.json apis/model/
+COPY apis/model/db/*.sql apis/model/db/
 COPY client/*.py client/
 COPY rehearsal/*.py rehearsal/
 COPY runtime_config.py context_window.py work_stops.py model_limits.py funding.py context_composition.py ./

@@ -96,7 +96,7 @@ namespaces:
   rooms: []
   aliases: []
 """
-    if _write_if_missing(synapse_dir / "appservice-zaum.yaml", appservice_yaml, 0o600):
+    if _write_if_missing(synapse_dir / "appservice-zaum.yaml", appservice_yaml, 0o644):
         created.append("synapse/appservice-zaum.yaml")
 
     homeserver_yaml = f"""server_name: "{server_name}"
@@ -125,12 +125,19 @@ registration_shared_secret: "{reg_secret}"
 macaroon_secret_key: "{secrets.token_urlsafe(32)}"
 form_secret: "{secrets.token_urlsafe(32)}"
 signing_key_path: "/data/{server_name}.signing.key"
+media_store_path: "/data/media_store"
+uploads_path: "/data/uploads"
 app_service_config_files:
   - /data/appservice-zaum.yaml
 suppress_key_server_warning: true
 """
-    if _write_if_missing(synapse_dir / "homeserver.yaml", homeserver_yaml, 0o600):
+    if _write_if_missing(synapse_dir / "homeserver.yaml", homeserver_yaml, 0o644):
         created.append("synapse/homeserver.yaml")
+    for sub in ("media_store", "uploads"):
+        subdir = synapse_dir / sub
+        subdir.mkdir(parents=True, exist_ok=True)
+        os.chmod(subdir, 0o777)
+    os.chmod(synapse_dir, 0o777)
 
     # 4. Postgres initialization SQL (2 isolated DBs on 1 Postgres instance: synapse + zaum)
     init_sql = """-- Creates 2 logical databases on 1 PostgreSQL instance: synapse (Matrix) and zaum (API & Model ledger).
@@ -139,22 +146,32 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'synapse') THEN
         CREATE ROLE synapse LOGIN;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zaum_models') THEN
+        CREATE ROLE zaum_models LOGIN;
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zaum_model_api') THEN
         CREATE ROLE zaum_model_api NOLOGIN;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zaum_api') THEN
-        CREATE ROLE zaum_api LOGIN;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zaum_memory_service') THEN
+        CREATE ROLE zaum_memory_service NOLOGIN;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'zaum_memory') THEN
+        CREATE ROLE zaum_memory LOGIN NOINHERIT;
     END IF;
 END $$;
 CREATE DATABASE synapse OWNER synapse ENCODING 'UTF8' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C';
-CREATE DATABASE zaum OWNER zaum_api;
+CREATE DATABASE zaum OWNER zaum_models;
 """
-    if _write_if_missing(pg_dir / "init-dbs.sql", init_sql):
+    if _write_if_missing(pg_dir / "init-dbs.sql", init_sql, 0o644):
         created.append("postgres/init-dbs.sql")
 
-    # 5. installation.json + zaum-api-config.json
+    # 5. installation.json + fit_profiles.json + zaum-api-config.json
+    fit_profiles_path = data_dir / "fit_profiles.json"
+    if _write_if_missing(fit_profiles_path, "{}\n"):
+        created.append("fit_profiles.json")
     example_inst = json.loads((REPO_ROOT / "installation.example.json").read_text(encoding="utf-8"))
     example_inst["center"]["matrix_id"] = f"@owner:{server_name}"
+    example_inst["model_api"]["fit_profiles"] = str(fit_profiles_path)
     example_inst["memory"]["homeserver"] = homeserver_url
     example_inst["memory"]["matrix_id"] = f"@memory:{server_name}"
     if _write_if_missing(data_dir / "installation.json", json.dumps(example_inst, indent=2) + "\n"):
@@ -170,7 +187,7 @@ CREATE DATABASE zaum OWNER zaum_api;
         "owner_login": f"owner@{server_name}",
         "owner_nodes": [],
         "identity_timeout_s": 5.0,
-        "witness_dir": "/var/lib/zaum/witness",
+        "witness_dir": str(witness_dir),
         "funding_notices": {"poll_seconds": 15, "retry_seconds": 5, "timeout_s": 10},
         "status": {"recent_limit": 20, "timeout_s": 10.0},
         "provisioner": {"socket": "/run/zaum/provisioner.sock", "timeout_s": 10.0},
