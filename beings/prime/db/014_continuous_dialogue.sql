@@ -1,4 +1,4 @@
--- The internal dialogue as one continuous conversation in the being's store (internal-dialogue, ratified by John
+-- The internal dialogue as one continuous conversation in the being's store (internal-dialogue, ratified by the human
 -- 2026-11-15, task 1.1). A message needs no session: a message without one belongs to the continuous dialogue,
 -- numbered in its own order. Each side names every message with its own transaction id, so a retried send stores
 -- nothing new; a message may answer an earlier one (reply_to), carry the inside's record of what it was asked for

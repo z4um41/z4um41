@@ -340,11 +340,11 @@ class AllowancesTest(Database):
 
     async def test_an_owner_stop_refuses_without_any_call_and_survives_a_new_connection(self):
         aid = await self.allowance("1")
-        await al.stop(self.owner, aid, "John", "runaway audit")  # owner tooling, as zaum_models
+        await al.stop(self.owner, aid, "the human", "runaway audit")  # owner tooling, as zaum_models
         async with self.pool.acquire() as c:  # a restart is a new connection; the stop is durable
-            with self.assertRaisesRegex(al.Refused, "stopped by John: runaway audit"):
+            with self.assertRaisesRegex(al.Refused, "stopped by the human: runaway audit"):
                 await al.reserve(c, aid, (await self.bound())[0])
-            with self.assertRaisesRegex(al.Refused, "stopped by John"):
+            with self.assertRaisesRegex(al.Refused, "stopped by the human"):
                 await al.begin_owned(c, aid, OWN, 30)
 
     async def test_spend_survives_restart_and_repeated_wakes(self):
@@ -397,10 +397,10 @@ class AllowancesTest(Database):
             self.assertEqual(governing["funding_limit"], "the open installation envelope only")
             self.assertEqual(governing["chain"][0]["recorded_usd"], str(b * 3))
             self.assertNotIn("effective_remaining_usd", governing)
-            await al.stop(self.owner, standing, "john", "test stop")
-            with self.assertRaisesRegex(al.Refused, "stopped by john"):
+            await al.stop(self.owner, standing, "human", "test stop")
+            with self.assertRaisesRegex(al.Refused, "stopped by human"):
                 await al.reserve(c, legacy, q)  # an owner stop on the side covers every row under it
-            with self.assertRaisesRegex(al.Refused, "stopped by john"):
+            with self.assertRaisesRegex(al.Refused, "stopped by human"):
                 await al.reserve(c, standing, q)
 
     async def test_a_request_allowance_must_draw_on_its_own_sides_standing_one(self):
@@ -476,8 +476,8 @@ class AllowancesTest(Database):
         async with self.pool.acquire() as c:
             self.assertEqual((await al.begin_owned(c, req, OWN, 45))["seconds"], 45.0)
             self.assertEqual((await al.begin_owned(c, req, OWN, 45))["seconds"], 15.0)
-            await al.stop(self.owner, parent, "john", "hold")
-            with self.assertRaisesRegex(al.Refused, "stopped by john"):
+            await al.stop(self.owner, parent, "human", "hold")
+            with self.assertRaisesRegex(al.Refused, "stopped by human"):
                 await al.begin_owned(c, req, OWN, 45)
 
 
@@ -592,13 +592,13 @@ class FundedAttemptsTest(Database):
         row = await self.owner.fetchrow("SELECT route, finished_at IS NOT NULL AS done FROM models.owned_calls")
         self.assertEqual((row["route"], row["done"]), (OWN, True))
         self.assertEqual(await self.reservations(aid), [])
-        await self.owner.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'john', "
+        await self.owner.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'human', "
                                  "stop_reason = 'hold' WHERE id = $1", aid)
         self.sent.clear()
         attempts, answer, rids, cost = await self.attempts(aid, [ROUTE, OWN])
         self.assertEqual(self.sent, [])
         self.assertIsNone(answer)
-        self.assertTrue(all("stopped by john" in a["refused"] for a in attempts))
+        self.assertTrue(all("stopped by human" in a["refused"] for a in attempts))
 
     async def test_an_owned_dispatch_waits_no_longer_than_its_reservation(self):
         aid = await self.allowance("1", owned=(100, 1))
@@ -619,7 +619,7 @@ class FundedAttemptsTest(Database):
     async def test_chat_handler_honours_an_owner_stop_on_paid_and_owned_routes(self):
         await self.pointer(ROUTE, [OWN])
         aid = await self.allowance("1")
-        await self.owner.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'john', "
+        await self.owner.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'human', "
                                  "stop_reason = 'hold' WHERE id = $1", aid)
         self.outcomes = {ROUTE: {"prompt_tokens": 1, "completion_tokens": 1}, OWN: {"prompt_tokens": 1,
                                                                                     "completion_tokens": 1}}
@@ -665,11 +665,11 @@ class FundedAttemptsTest(Database):
         self.assertEqual((a["envelope"]["id"], a["envelope"]["left_usd"], a["envelope"]["left_attempts"],
                           a["envelope"]["left_tool_executions"]), (env, "2.500000", 9, 4))
         await self.owner.execute("UPDATE models.allowances SET state = 'stopped', "
-                                 "stopped_by = 'john', stop_reason = 'hold' WHERE id = $1", standing)
+                                 "stopped_by = 'human', stop_reason = 'hold' WHERE id = $1", standing)
         status, body = await self.handler("quote", dict(PAYLOAD))
         a = body["allowance"]
         self.assertEqual(a["state"], "stopped")
-        self.assertEqual(a["stop"], {"id": standing, "stopped_by": "john", "stop_reason": "hold",
+        self.assertEqual(a["stop"], {"id": standing, "stopped_by": "human", "stop_reason": "hold",
                                      "stop_control_id": None})
         self.outcomes = {ROUTE: {"prompt_tokens": 1, "completion_tokens": 1}}
         status, body = await self.handler("chat", dict(PAYLOAD))
@@ -702,8 +702,8 @@ class FundedAttemptsTest(Database):
         async with self.pool.acquire() as c:
             await al.settle(c, await al.reserve(c, req, q), Decimal("0.0001"))  # expired and $0: limits nothing
             await al.begin_owned(c, req, OWN, 5)
-            await al.stop(self.owner, parent, "john", "hold")
-            with self.assertRaisesRegex(al.Refused, "stopped by john"):
+            await al.stop(self.owner, parent, "human", "hold")
+            with self.assertRaisesRegex(al.Refused, "stopped by human"):
                 await al.reserve(c, req, q)
 
     async def test_a_route_without_a_profile_is_refused_before_any_reservation_and_the_fallback_is_measured(self):
@@ -768,7 +768,7 @@ class FundedAttemptsTest(Database):
     async def test_a_budget_refusal_on_every_route_is_still_402(self):
         await self.pointer(ROUTE, [FALLBACK])
         aid = await self.allowance("1")
-        await self.owner.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'john', "
+        await self.owner.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'human', "
                                  "stop_reason = 'hold' WHERE id = $1", aid)
         status, body = await self.handler("chat", dict(PAYLOAD))
         self.assertEqual((status, body["refused"]), (402, "allowance"))

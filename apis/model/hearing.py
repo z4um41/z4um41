@@ -1,6 +1,6 @@
 """Measuring a sound on a clock: what a being that cannot hear can still know of it.
 
-No model listens here. A sound is decoded and measured frame by frame (about 23 ms each), after the measures John
+No model listens here. A sound is decoded and measured frame by frame (about 23 ms each), after the measures the human
 worked out on the roof camera's sound in ocsky (daysound.py: band energies, flatness, centroid, cepstral peak): how
 loud, where its energy sits, how tonal, whether it has a pitch and what pitch, where things start (onsets), whether
 the starts keep a beat and at what tempo, and where it is silent. Everything carries its time in seconds from the

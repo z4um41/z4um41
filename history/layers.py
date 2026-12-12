@@ -1,4 +1,4 @@
-"""Layered history for a model's context (John, 2026-11-09): any history that fills a context, a session's dialogue
+"""Layered history for a model's context (the human, 2026-11-09): any history that fills a context, a session's dialogue
 or a room's messages, is held as raw items and summaries of source-linked stretches, each made exactly once.
 
 Each level keeps between one and two blocks of items: raw items at the bottom, then summaries. When a level reaches

@@ -8,7 +8,7 @@ from dialogue import DialogueDenied, MatrixDialogue
 ROOM = "!private:example"
 INSIDE = "@skywatch:example"
 OUTSIDE = "@skywatch-outside:example"
-OWNER = "@john:example"
+OWNER = "@human:example"
 
 
 class MatrixFixture:

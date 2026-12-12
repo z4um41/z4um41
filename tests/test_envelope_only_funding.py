@@ -105,7 +105,7 @@ class EnvelopeOnlyFundingTest(Database):
         self.assertRegex(refused["error"], r"installation envelope \d+ has \$[\d.]+ left; this attempt could cost")
 
         await self.owner.execute("UPDATE models.envelopes SET state = 'stopped', stop_operation = 'owner-stop', "
-                                 "stopped_by = '@john:zaum.ai', stop_surface = 'matrix', stop_reason = 'enough', "
+                                 "stopped_by = '@human:zaum.ai', stop_surface = 'matrix', stop_reason = 'enough', "
                                  "stopped_at = clock_timestamp() WHERE state = 'open'")
         status, refused = await self.handler("chat", {**PAYLOAD, **named})
         self.assertEqual((status, self.sent), (402, [ROUTE]))

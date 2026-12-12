@@ -10,6 +10,6 @@ SET LOCAL ROLE e2e_inside_owner;
 SELECT being.owner_grant('ЗАУМ',
     being.propose_tool('ЗАУМ', 'inside', 'update_gate', '18ed2ec5cd003981050e47124433d8e3826f8efc1d769b0e84a280fc033696c6',
         'Inside-owned wake gate', NULL, true, 'inside-gate release'),
-    'e2e_inside-inside-gate', 'John', 'reviewed inside-gate release',
-    'Approved John 2026-12-05 chat; each inside edits its own gate');
+    'e2e_inside-inside-gate', 'the human', 'reviewed inside-gate release',
+    'Approved by the human 2026-12-05 chat; each inside edits its own gate');
 COMMIT;

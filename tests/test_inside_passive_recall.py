@@ -11,7 +11,7 @@ def test_inside_message_gets_passive_recall_without_an_explicit_tool():
     with tempfile.TemporaryDirectory() as root:
         config = {**CFG, 'passive_memory': {'query_chars': 1000, 'count': 1, 'scopes': [{'room_id': ROOM}]}}
         memory = Mock(search=Mock(return_value={'found': [{
-            'room_id': ROOM, 'event_id': '$older', 'sender': '@john:zaum.ai',
+            'room_id': ROOM, 'event_id': '$older', 'sender': '@human:zaum.ai',
             'sent_at': '2026-11-01T00:00:00Z', 'text': 'Earlier question'}]}))
         matrix, being, model = FakeMatrix(), FakeBeing(), FakeModel([DONE])
         memory.access = Mock(side_effect=lambda room: {"as": matrix.user_id, "room_id": room})

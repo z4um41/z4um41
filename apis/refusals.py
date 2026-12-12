@@ -1,7 +1,7 @@
 """Every refused request, counted by API and cause with its source address (private-api-edge 2.1).
 
 One line per refusal on the process's stderr, so journald keeps it under the API's unit, and
-services/refusal_exporter sends it to home-ops, which counts it and alerts John. The line carries the API,
+services/refusal_exporter sends it to home-ops, which counts it and alerts the human. The line carries the API,
 the cause, the caller's address and the UTC second, and nothing from the request."""
 from __future__ import annotations
 

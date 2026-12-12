@@ -1,4 +1,4 @@
--- The outside registry (internal-dialogue, ratified by John 2026-11-15, task 3.1): each outside ЗАУМ runs, known by
+-- The outside registry (internal-dialogue, ratified by the human 2026-11-15, task 3.1): each outside ЗАУМ runs, known by
 -- its workload identity, and the grants its tokens may carry. The host token broker identifies a caller by the
 -- kernel (SO_PEERCRED: uid, pid, and the pid's systemd unit) and looks it up here; an unregistered caller gets no
 -- token. External platforms are not accepted yet (decision 4), so every outside is a host outside. The owner

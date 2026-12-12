@@ -67,7 +67,7 @@ def test_missing_configuration_and_extra_member_fail(tmp_path):
     with pytest.raises(ValueError,match='notebook'):
         notebook.configuration(CFG)
     side,mx,_,_=fixture(tmp_path,[])
-    async def members(room):return {mx.user_id:'join','@memory:zaum.ai':'join','@john:zaum.ai':'invite'}
+    async def members(room):return {mx.user_id:'join','@memory:zaum.ai':'join','@human:zaum.ai':'invite'}
     mx.active_members=members
     with pytest.raises(PermissionError,match='only its inside'):
         asyncio.run(notebook.room(side.cfg,mx))

@@ -70,6 +70,6 @@ def test_grant_migrations_preserve_other_grants_and_revocation_history():
         cluster.psql((root/'api/db/014_retire_exact_reads.sql').read_text(),database='zaum_models')
         assert cluster.psql("SELECT tool||':'||(revoked_at IS NOT NULL)::text FROM being.tool_grants ORDER BY tool",database='zaum_models').splitlines() == ['read_matrix:true','read_summary:true','search_matrix:true','send_matrix:false']
         for db in ('prime','zaum_models'):
-            assert cluster.psql("SELECT revoked_by||':'||revoke_reason FROM being.tool_grants WHERE tool='read_matrix'",database=db).strip() == 'John:Exact Matrix reads use search_memory'
+            assert cluster.psql("SELECT revoked_by||':'||revoke_reason FROM being.tool_grants WHERE tool='read_matrix'",database=db).strip() == 'the human:Exact Matrix reads use search_memory'
     finally:
         cluster.stop()

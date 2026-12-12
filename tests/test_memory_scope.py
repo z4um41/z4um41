@@ -61,17 +61,17 @@ def test_scope_is_applied_before_embedding_and_cannot_grant_access(tmp_path):
 def test_thread_sender_and_unthreaded_scopes_are_bound_not_interpolated(tmp_path):
     client, memory = fixture(tmp_path)
     for index, thread in enumerate(('$thread', None)):
-        scope = {'room_id': '!own:example', 'thread': thread, 'sender': '@john:example'}
+        scope = {'room_id': '!own:example', 'thread': thread, 'sender': '@human:example'}
         response = post_search(client, {'query': 'aircraft', 'scope': scope}, operation=f'thread:{index}')
         assert response.status_code == 200
         assert response.json()['scope'] == scope
         assert response.json()['rooms'] == {'!own:example': 'Own'}
         sql, vector, rooms, count, filter_thread, bound_thread, sender = memory.pool.connection.fetch.await_args.args
         assert rooms == ['!own:example'] and filter_thread is True
-        assert bound_thread == thread and sender == '@john:example'
+        assert bound_thread == thread and sender == '@human:example'
         assert 'thread IS NOT DISTINCT FROM $5::text' in sql
         assert 'sender = $6' in sql
-        assert '@john:example' not in sql
+        assert '@human:example' not in sql
 
 
 def test_membership_is_rechecked_after_revocation(tmp_path):

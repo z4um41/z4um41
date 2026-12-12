@@ -1,4 +1,4 @@
-"""The internal dialogue in the being's store, as the runtimes use it (internal-dialogue 1.3, ratified by John
+"""The internal dialogue in the being's store, as the runtimes use it (internal-dialogue 1.3, ratified by the human
 2026-11-15).
 
 The runtimes reach their dialogue through `MatrixDialogue` and through reads of the dialogue room on their Matrix

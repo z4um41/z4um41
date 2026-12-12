@@ -134,7 +134,7 @@ def test_a_failed_stop_keeps_the_cluster_for_recovery(tmp_path, monkeypatch):
 @NEEDS
 def test_prime_rehearses_first_and_applies_nothing(tmp_path):
     """#98: an owner request, a lifecycle read and proposal, the outside's reply over the store dialogue, and the
-    inside asking John to confirm the exact plan himself. The proposal is recorded, never stored or applied; no
+    inside asking the human to confirm the exact plan directly. The proposal is recorded, never stored or applied; no
     grant, birth, deployment or outside publication happens."""
     prime = ROOT / "examples/rehearsal/prime-store"
     args = ["--script", str(prime / "script.json"), "--inside-config", str(prime / "inside-config.json"),
@@ -156,9 +156,9 @@ def test_prime_rehearses_first_and_applies_nothing(tmp_path):
     [result] = [l for l in lines["outside"] if l["kind"] == "tool_result" and l["tool"] == "propose_plan"]
     assert f"Proposed plan {sha}" in result["result"]
     assert not [l for l in lines["outside"] if l["kind"] == "simulated_send"]  # the outside publishes nothing
-    [to_john] = [l for l in lines["inside"] if l["kind"] == "simulated_send"]
-    # John receives a confirmable proposal: its exact SHA-256, and that only his own confirmation applies it.
-    assert to_john["delivered"] is False and f"confirm exactly {sha} from your own account" in to_john["text"]
+    [to_human] = [l for l in lines["inside"] if l["kind"] == "simulated_send"]
+    # The human receives a confirmable proposal: its exact SHA-256, and that only their own confirmation applies it.
+    assert to_human["delivered"] is False and f"confirm exactly {sha} from your own account" in to_human["text"]
     # Nothing confirmed or applied it: no confirmation or operation exists anywhere in either record.
     kinds = {l["kind"] for s in lines.values() for l in s}
     assert not kinds & {"confirmation", "operation", "simulated_confirm", "simulated_apply"}

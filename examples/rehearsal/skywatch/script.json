@@ -1,6 +1,6 @@
 {
   "being": "skywatch",
-  "about": "John asks about current aircraft. The outside finds an hour-old receiver snapshot and clearly tells the inside that current data is unavailable. The inside tells John what is stale and what the snapshot did show.",
+  "about": "The human asks about current aircraft. The outside finds an hour-old receiver snapshot and clearly tells the inside that current data is unavailable. The inside tells the human what is stale and what the snapshot did show.",
   "sides": {
     "inside": [
       {
@@ -23,7 +23,7 @@
           "contains": ["Check the newest receiver snapshot"],
           "last_role": "user"
         },
-        "say": "Waiting for the outside's answer before saying anything to John."
+        "say": "Waiting for the outside's answer before saying anything to the human."
       },
       {
         "expect": {
@@ -36,7 +36,7 @@
             "name": "send_matrix",
             "arguments": {
               "room_id": "!skywatch-owner:example.invalid",
-              "reply_to": "$john-asks-about-overhead",
+              "reply_to": "$human-asks-about-overhead",
               "text": "I couldn't get fresh aircraft data for about an hour. The last receiver snapshot was at 19:00 UTC and showed no aircraft, so I can't say what's overhead now."
             }
           }
@@ -48,7 +48,7 @@
                        "what's overhead now"],
           "last_role": "user"
         },
-        "say": "John has the report; nothing more to say."
+        "say": "The human has the report; nothing more to say."
       }
     ],
     "outside": [

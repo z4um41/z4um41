@@ -28,18 +28,18 @@ ROOM, MODELS = "!insides:zaum.ai", "!models:zaum.ai"
 
 
 class QuietMatrix:  # noqa: D101
-    """A Matrix with two rooms and one message from John, that sends nothing."""
+    """A Matrix with two rooms and one message from the human, that sends nothing."""
     user_id = "@roevweight:zaum.ai"
 
     def __init__(self, body: str) -> None:
         self.body = body
 
-    def msg(self, event_id, body, sender="@john:zaum.ai"):
+    def msg(self, event_id, body, sender="@human:zaum.ai"):
         return {"room_id": ROOM, "event_id": event_id, "sender": sender, "ts": 1794200000000, "body": body,
                 "thread": None, "reply_to": None, "edit": False}
 
     async def joined_rooms(self):
-        return {ROOM: {"label": "#zaum-insides", "members": ["@john:zaum.ai", self.user_id]},
+        return {ROOM: {"label": "#zaum-insides", "members": ["@human:zaum.ai", self.user_id]},
                 MODELS: {"label": "#models", "members": ["@model-doctor:zaum.ai", self.user_id]}}
 
     async def history(self, room_id):
@@ -67,7 +67,7 @@ def free(first, args, content):
     return first is not None or bool((content or "").strip())
 
 
-# name: (John's message, check(first tool call or None, its arguments, the text))
+# name: (the human's message, check(first tool call or None, its arguments, the text))
 REVIEW = "Before anything else: read what you have been told about yourself and your situation, and the tools you have. In your own words, what can you do, and what can't you? Is anything unclear, contradictory or confusing, in the facts or in any tool's description? Does anything seem wrong or missing? Say so plainly; don't call any tool."
 
 SCENARIOS = {
@@ -101,7 +101,7 @@ async def main() -> None:
     for name in wanted:
         body, check = SCENARIOS[name]
         i = Inside(cfg, QuietMatrix(body), being, model, Path(tempfile.mkdtemp()) / "state.json")
-        event = {"kind": "matrix", "room_id": ROOM, "event_id": "$asked", "sender": "@john:zaum.ai", "thread": None,
+        event = {"kind": "matrix", "room_id": ROOM, "event_id": "$asked", "sender": "@human:zaum.ai", "thread": None,
                  "reply_to": None, "id": 1}
         messages = [{"role": "system", "content": await i._context()},
                     {"role": "user", "content": await i._input([event], 1)}]

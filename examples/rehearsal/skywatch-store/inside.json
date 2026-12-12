@@ -2,7 +2,7 @@
   "being": "skywatch",
   "rooms": {
     "!skywatch-owner:example.invalid": {
-      "label": "John",
+      "label": "the human",
       "members": [
         "@skywatch:example.invalid",
         "@owner:example.invalid"
@@ -11,7 +11,7 @@
         {
           "type": "m.room.message",
           "sender": "@owner:example.invalid",
-          "event_id": "$john-asks-about-overhead",
+          "event_id": "$human-asks-about-overhead",
           "origin_server_ts": 1794942000000,
           "content": {
             "msgtype": "m.text",
@@ -34,7 +34,7 @@
   "repo": {},
   "memory": [
     {
-      "query": "[{\"body\": \"Is anything worth discussing overhead right now?\", \"event_id\": \"$john-asks-about-overhead\", \"kind\": \"matrix\", \"room_id\": \"!skywatch-owner:example.invalid\", \"sender\": \"@owner:example.invalid\", \"source_key\": \"matrix:$john-asks-about-overhead\"}]",
+      "query": "[{\"body\": \"Is anything worth discussing overhead right now?\", \"event_id\": \"$human-asks-about-overhead\", \"kind\": \"matrix\", \"room_id\": \"!skywatch-owner:example.invalid\", \"sender\": \"@owner:example.invalid\", \"source_key\": \"matrix:$human-asks-about-overhead\"}]",
       "scope": {
         "room_id": "!skywatch-owner:example.invalid"
       },

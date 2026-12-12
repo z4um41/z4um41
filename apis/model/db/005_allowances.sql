@@ -1,4 +1,4 @@
--- Funded work is priced and reserved before it is dispatched (issue #96; John, 2026-11-14: "you're told what the
+-- Funded work is priced and reserved before it is dispatched (issue #96; the human, 2026-11-14: "you're told what the
 -- price will be upfront"). An allowance is a budget a side spends from: a standing one per being and side, or one a
 -- request carries (an inside's ask to its outside). Each provider attempt reserves its quoted upper bound before
 -- the call; the reservation then settles to measured usage at the quoted prices, or stays unknown when the outcome is uncertain.

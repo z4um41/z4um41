@@ -8,7 +8,7 @@ registry (keys.json, public keys only, once they are given), and its systemd uni
 tools/birth_host.sh then does, on the being's host, what cannot live in a repository: the operating-system users,
 the database, the private keys and the services. Nothing here is particular to one being; the specification is.
 
-A being is bounded two ways, and the specification states both (John, 2026-11-10): its outside, the particular
+A being is bounded two ways, and the specification states both (the human, 2026-11-10): its outside, the particular
 apparatus through which it meets the world, and its inside's connections, whom it speaks with in ЗАУМ. Its name,
 its voice and, over time, its mission are its own.
 

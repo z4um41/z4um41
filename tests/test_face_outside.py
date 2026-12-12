@@ -63,7 +63,7 @@ def test_face_web_ws_speaks_first_twilio_twiml_media_and_handoff():
             tws.send_json({"event": "stop"})
 
         # Standalone handoff returns explicit 501
-        h = client.post("/v1/face/handoff", json={"caller_name": "Alex", "caller_phone": "+15551234", "invited_by": "John"})
+        h = client.post("/v1/face/handoff", json={"caller_name": "Alex", "caller_phone": "+15551234", "invited_by": "the human"})
         assert h.status_code == 501
 
 

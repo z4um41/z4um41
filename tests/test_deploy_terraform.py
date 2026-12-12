@@ -13,11 +13,12 @@ def test_gcp_and_aws_terraform_skeletons_exist_and_are_clean():
             fp = cdir / fname
             assert fp.is_file(), f"Missing {fp}"
             text = fp.read_text(encoding="utf-8")
-            for forbidden in ("@john:zaum.ai", "100.100.0."):
+            for forbidden in ("100.100.0.",):
                 assert forbidden not in text
-            # Private host names are kept out of this public file as SHA-256 digests of the lowercase word.
+            # Private host and personal names are kept out of this public file as SHA-256 digests of the lowercase word.
             words = {hashlib.sha256(w.encode()).hexdigest() for w in re.findall(r"[a-z0-9]+", text.lower())}
-            assert not words & {"cda29d1b2328aa9b46eeadf232cd1110ae65a8b1234d6915d71e925f039f31ea",
+            assert not words & {"96d9632f363564cc3032521409cf22a852f2032eec099ed5967c0d000cec607a",
+                                "cda29d1b2328aa9b46eeadf232cd1110ae65a8b1234d6915d71e925f039f31ea",
                                 "d5007cc3f96992ad0c10be2fda2a18bc06d8fa1a5a1672e2f131682f47e28039"}
 
     gcp_main = (ROOT / "deploy/gcp/main.tf").read_text(encoding="utf-8")

@@ -10,7 +10,7 @@ from tests.harness.grants import provision_inside
 from tests.test_inside_turns import CFG, FakeMatrix, FakeBeing, FakeModel, ROOM
 
 
-def event(key, body, sender='@john:example', thread=None):
+def event(key, body, sender='@human:example', thread=None):
     return {'room_id': ROOM, 'event_id': key, 'body': body, 'sender': sender, 'thread': thread, 'ts': 1}
 
 
@@ -26,7 +26,7 @@ def test_scope_filters_keep_sources_and_explicit_continuation():
                 event('$sender', 'Aircraft', sender='@other:example', thread='$root')]
     matrix = client(messages)
     got = asyncio.run(page(matrix, {'room_id': ROOM, 'query': 'Aircraft', 'count': 10,
-                                   'thread': '$root', 'sender': '@john:example'}))
+                                   'thread': '$root', 'sender': '@human:example'}))
     assert got['matches'] == messages[:2]
     assert got['scanned_messages'] == 4 and got['earlier'] == 'older' and not got['exhausted']
     matrix.page.assert_awaited_once_with(ROOM, None, 10)
@@ -84,6 +84,6 @@ def test_inside_search_requires_grant_and_rechecks_room_each_call(tmp_path):
 def test_unknown_filters_fail_before_reading_any_history(unknown):
     matrix = client([event('$a', 'match'), event('$b', 'match', sender='@other:example')])
     with pytest.raises(ValueError, match='declared field names'):
-        asyncio.run(page(matrix, {'room_id': ROOM, 'query': 'match', 'count': 10, unknown: '@john:example'}))
+        asyncio.run(page(matrix, {'room_id': ROOM, 'query': 'match', 'count': 10, unknown: '@human:example'}))
     matrix.joined_members.assert_not_awaited()
     matrix.page.assert_not_awaited()

@@ -1,7 +1,7 @@
 # Synthetic MCP authentication fixture
 
 Use these probes for issue #54. They exercise a pinned upstream demo, not Zaum's
-production authorization service. They do not authenticate John, attach an
+production authorization service. They do not authenticate the human, attach an
 outside, grant birth approval, or invoke a model. The demo's fixed credentials
 are synthetic. Its resource server offers only a time tool.
 
@@ -90,7 +90,7 @@ revocation, or clock-driven client refresh.
 
 ## Evidence and limits
 
-All four probes passed on John's Mac against the pinned SDK example on
+All four probes passed on the human's Mac against the pinned SDK example on
 2026-11-14. The results establish compatibility with this synthetic DCR server.
 They do not establish desktop-app behavior or compatibility with a production
 identity provider, pre-registered clients, or client metadata documents.

@@ -92,13 +92,13 @@ class InsideSeamTest(unittest.TestCase):
         from tests.harness.grants import provision_inside
         from tests.test_inside_turns import CFG, MESSAGE, ROOM, FakeBeing, FakeMatrix, take
         model = ScriptedModel("inside-reply", [
-            Step("reply", calls(("send_matrix", {"room_id": ROOM, "reply_to": "$1", "text": "Hello John."})), expect=[offers_tool("send_matrix")]),
+            Step("reply", calls(("send_matrix", {"room_id": ROOM, "reply_to": "$1", "text": "Hello there."})), expect=[offers_tool("send_matrix")]),
             Step("done", answer(""))])
         matrix, being = FakeMatrix(), FakeBeing()
         state = Path(tempfile.mkdtemp()) / "state.json"
         with no_network():
             take(provision_inside(CFG, matrix, being, model, state, memory=MemoryAccess((matrix).user_id)), being, {"kind": "matrix", **MESSAGE})
-        self.assertEqual([(r, t) for r, t, _ in matrix.sent], [(ROOM, "Hello John.")])
+        self.assertEqual([(r, t) for r, t, _ in matrix.sent], [(ROOM, "Hello there.")])
         model.assert_complete()
 
     def test_a_private_wake_withholds_reply(self):

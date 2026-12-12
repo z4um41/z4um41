@@ -26,7 +26,7 @@ from tests.test_model_allowances import Database, REPO
 ROOM, PRIVATE = '!own:example', '!private:example'
 
 
-def event(key, text, sender='@john:example', thread=None):
+def event(key, text, sender='@human:example', thread=None):
     content = {'body': text}
     if thread is not None:
         content['m.relates_to'] = {'rel_type': 'm.thread', 'event_id': thread,
@@ -341,7 +341,7 @@ class MemoryPostgres(Database):
         await self.memory.store(ROOM, [event('$plain', 'plain'), event('$thread', 'thread', thread='$root'),
                                        event('$other', 'other', sender='@peer:example', thread='$root')])
         for index, (scope, expected) in enumerate([({'room_id': ROOM, 'thread': None}, '$plain'),
-                                                   ({'room_id': ROOM, 'thread': '$root', 'sender': '@john:example'}, '$thread')]):
+                                                   ({'room_id': ROOM, 'thread': '$root', 'sender': '@human:example'}, '$thread')]):
             response = await self.http.post('/search', json={'query': 'find', 'scope': scope,
                                                               'operation': f'search:scope:{index}'})
             self.assertEqual(response.status_code, 200)

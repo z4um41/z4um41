@@ -238,12 +238,12 @@ class InsideTurnTest(unittest.TestCase):
         self.assertEqual([t["session_id"] for t in self.being.recorded], [None, None])
 
     def test_historical_outside_answer_retains_the_matrix_message_it_answers(self):
-        # Issue #70: skywatch's admission run (work 2016-2018) and John's 2026-11-12 question: the turn an outside
+        # Issue #70: skywatch's admission run (work 2016-2018) and the human's 2026-11-12 question: the turn an outside
         # answer woke could not tell who had asked or where, and the answer reached no one.
         i = self.inside([DONE])
         # Seed pre-migration history; new requests no longer write this format.
-        asked = self.being.say(1, "Look at the sky now.", {"asked_for": [{"room_id": ROOM, "event_id": "$1", "sender": "@john:zaum.ai"}]})
-        self.assertEqual(asked["refs"], {"asked_for": [{"room_id": ROOM, "event_id": "$1", "sender": "@john:zaum.ai"}]})
+        asked = self.being.say(1, "Look at the sky now.", {"asked_for": [{"room_id": ROOM, "event_id": "$1", "sender": "@human:zaum.ai"}]})
+        self.assertEqual(asked["refs"], {"asked_for": [{"room_id": ROOM, "event_id": "$1", "sender": "@human:zaum.ai"}]})
         self.being.turns.append({"id": 9, "session_id": 1, "seq": 2, "speaker": "outside", "body": "N123 at 38,000 ft",
                                  "refs": {"answers": [asked["id"]]}})
         from apis.being.app import _event
@@ -263,7 +263,7 @@ class InsideTurnTest(unittest.TestCase):
         async def joined():
             return {**await original_rooms(), "!other:zaum.ai": {"label": "peer", "members": [self.matrix.user_id, "@peer:zaum.ai"]}}
         self.matrix.joined_rooms = joined
-        self.being.say(1, "A", {"asked_for": [{"room_id": ROOM, "event_id": "$1", "sender": "@john:zaum.ai"}]})
+        self.being.say(1, "A", {"asked_for": [{"room_id": ROOM, "event_id": "$1", "sender": "@human:zaum.ai"}]})
         self.being.say(1, "B", {"asked_for": [{"room_id": "!other:zaum.ai", "event_id": "$2", "sender": "@peer:zaum.ai"}]})
         a_id, b_id = self.being.turns[0]["id"], self.being.turns[1]["id"]
         self.being.turns.append({"id": 9, "session_id": 1, "seq": 3, "speaker": "outside", "body": "answer A",
@@ -309,7 +309,7 @@ class InsideTurnTest(unittest.TestCase):
         self.assertNotIn("reply", [t["function"]["name"] for t in i.tools])
 
     def test_mixed_schedule_and_matrix_keep_the_real_reply_target(self):
-        i = self.inside([call("send_matrix", room_id=ROOM, reply_to="$1", text="Answer to John"), DONE])
+        i = self.inside([call("send_matrix", room_id=ROOM, reply_to="$1", text="Answer to the human"), DONE])
         take(i, self.being, {"kind": "matrix", **MESSAGE},
              {"kind": "scheduled", "id": 20, "n": 1, "text": "Private reminder"})
         self.assertNotIn("reply", self.model.offered_tools[0])
@@ -379,7 +379,7 @@ class AnswerTest(unittest.TestCase):
     def test_closing_words_are_local_for_matrix_and_dialogue_wakes(self):
         for event in ({"kind": "matrix", **MESSAGE},
                       {"kind": "dialogue", "event_id": "$outside", "room_id": DIALOGUE_ROOM,
-                       "sender": OUTSIDE_ID, "body": "John asked what is on today", "thread": None}):
+                       "sender": OUTSIDE_ID, "body": "The human asked what is on today", "thread": None}):
             with self.subTest(kind=event['kind']):
                 matrix, being = FakeMatrix(), FakeBeing()
                 i = provision_inside(CFG, matrix, being, FakeModel([ANSWER]), self.state,

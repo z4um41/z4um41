@@ -1,4 +1,4 @@
-"""ЗАУМ tokens for outsides (internal-dialogue, ratified by John 2026-11-15; tasks 3.2 and 3.3).
+"""ЗАУМ tokens for outsides (internal-dialogue, ratified by the human 2026-11-15; tasks 3.2 and 3.3).
 
 One definition for both halves: the host broker issues a token, and every service checks it, with the factors the
 ratified spec requires on every call.

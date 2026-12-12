@@ -20,7 +20,7 @@ class EnvelopeTest(Database):
 
     async def open(self, usd="1", attempts=20, tools_=20, minutes=15):
         return await envelope.open_envelope(self.owner, max_usd=usd, max_attempts=attempts,
-                                            max_tool_executions=tools_, minutes=minutes, set_by="host:john",
+                                            max_tool_executions=tools_, minutes=minutes, set_by="host:human",
                                             reason="bounded trial")
 
     async def reserve(self, aid, q):
@@ -107,7 +107,7 @@ class EnvelopeTest(Database):
 
     async def test_the_owner_stop_is_receipted_and_replays_only_unchanged(self):
         await self.open()
-        cmd = dict(operation="matrix:$stop", actor="@john:zaum.ai", surface="matrix:$stop", reason="enough")
+        cmd = dict(operation="matrix:$stop", actor="@human:zaum.ai", surface="matrix:$stop", reason="enough")
         first = await envelope.stop(self.owner, **cmd)
         self.assertEqual(first["state"], "stopped")
         self.assertTrue((await envelope.stop(self.owner, **cmd))["replayed"])

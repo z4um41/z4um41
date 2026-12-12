@@ -22,8 +22,8 @@ GRANT USAGE ON SCHEMA api TO zaum_api;
 GRANT SELECT ON api.outside_identities TO zaum_api;
 INSERT INTO api.outside_identities (issuer, subject, being, registered_by, reason) VALUES
     ('spiffe://zaum.local', 'spiffe://zaum.local/outside/prime', 'prime', 'migration 005',
-     'Bootstrap existing Prime; outside-identity approved John 2026-11-29'),
+     'Bootstrap existing Prime; outside-identity approved by the human 2026-11-29'),
     ('spiffe://zaum.local', 'spiffe://zaum.local/outside/e2e_inside', 'e2e_inside', 'migration 005',
-     'Installation acceptance outside; outside-identity approved John 2026-11-29');
+     'Installation acceptance outside; outside-identity approved by the human 2026-11-29');
 INSERT INTO models.migrations (name) VALUES ('005_outside_identity');
 COMMIT;

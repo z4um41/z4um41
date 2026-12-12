@@ -1,4 +1,4 @@
--- The envelope is the only funding limit (openspec/changes/envelope-only-funding, approved by John 2026-11-18).
+-- The envelope is the only funding limit (openspec/changes/envelope-only-funding, approved by the human 2026-11-18).
 -- Request allowances are no longer created and no allowance budget caps spending; every funded attempt is still
 -- quoted, reserved against the open envelope and settled. Without a request allowance to carry it, each record names
 -- the work item it ran for and the inside request that caused it directly, so spend stays attributable per being,

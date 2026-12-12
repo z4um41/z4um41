@@ -97,8 +97,8 @@ class ToolAdmissionTest(Database):
     async def test_start_rechecks_the_sides_owner_stop_after_admission(self):
         parent = await self.standing({"web_search": {"calls_per_hour": 9, "seconds_per_hour": 900}})
         stopped = await self.admit("w11-s1")
-        await al.stop(self.owner, parent, "john", "hold")
-        with self.assertRaisesRegex(al.Refused, "stopped by john"):
+        await al.stop(self.owner, parent, "human", "hold")
+        with self.assertRaisesRegex(al.Refused, "stopped by human"):
             await self.call(tools.start, stopped["admission"])
         # The receipt is still recoverable by replaying its operation.
         again = await self.admit("w11-s1")
@@ -116,10 +116,10 @@ class ToolAdmissionTest(Database):
             await holder.execute("SELECT 1 FROM models.allowances WHERE id = $1 FOR UPDATE", parent)
             starting = asyncio.ensure_future(self.call(tools.start, a["admission"]))
             await asyncio.sleep(0.2)  # start now waits on the chain lock
-            await holder.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'john', "
+            await holder.execute("UPDATE models.allowances SET state = 'stopped', stopped_by = 'human', "
                                  "stop_reason = 'race' WHERE id = $1", parent)
             await tx.commit()
-            with self.assertRaisesRegex(al.Refused, "stopped by john: race"):
+            with self.assertRaisesRegex(al.Refused, "stopped by human: race"):
                 await starting
         finally:
             await holder.close()
@@ -168,8 +168,8 @@ class ToolAdmissionTest(Database):
             await self.admit("w7-s1", work_ref="work:7", request_ref="ask-2")
         with self.assertRaisesRegex(ValueError, "names the work item"):
             await self.admit("w7-s2", request_ref="ask-1")
-        await al.stop(self.owner, parent, "john", "hold")
-        with self.assertRaisesRegex(al.Refused, "stopped by john"):
+        await al.stop(self.owner, parent, "human", "hold")
+        with self.assertRaisesRegex(al.Refused, "stopped by human"):
             await self.admit("w7-s3", work_ref="work:7", request_ref="ask-1")
 
     async def test_governing_shows_each_kinds_limits_and_use(self):

@@ -13,7 +13,7 @@ TOOL = {"type": "function", "function": {"name": "recall", "description": "Searc
 
 class ContextTest(unittest.TestCase):
     def test_provider_boundary_preserves_messages_sources_and_error_results(self):
-        incoming = {"event_id": "$one", "sender": "@john:example", "body": "Keep\nthis exactly: 🛩️"}
+        incoming = {"event_id": "$one", "sender": "@human:example", "body": "Keep\nthis exactly: 🛩️"}
         situation = {"incoming": [incoming], "history": [{"scope": "room:one", "source_ids": ["$old"]}],
                      "recall": {"status": "error", "error": "unavailable"}}
         results = [{"invocation_id": "call-1", "tool": "recall", "status": "error", "output": "unavailable"}]

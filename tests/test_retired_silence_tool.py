@@ -67,6 +67,6 @@ def test_grant_migrations_preserve_other_grants_and_revocation_history():
         cluster.psql((root/'api/db/011_remove_do_nothing.sql').read_text(),database='zaum_models')
         assert cluster.psql("SELECT tool||':'||(revoked_at IS NOT NULL)::text FROM being.tool_grants ORDER BY tool",database='zaum_models').splitlines() == ['do_nothing:true','send_matrix:false']
         for db in ('prime','zaum_models'):
-            assert cluster.psql("SELECT revoked_by||':'||revoke_reason FROM being.tool_grants WHERE tool='do_nothing'",database=db).strip() == 'John:get rid of the do_nothing'
+            assert cluster.psql("SELECT revoked_by||':'||revoke_reason FROM being.tool_grants WHERE tool='do_nothing'",database=db).strip() == 'the human:get rid of the do_nothing'
     finally:
         cluster.stop()

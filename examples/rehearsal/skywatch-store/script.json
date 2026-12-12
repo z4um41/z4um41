@@ -1,6 +1,6 @@
 {
   "being": "skywatch",
-  "about": "John asks about current aircraft. The outside finds an hour-old receiver snapshot and clearly tells the inside that current data is unavailable. The inside tells John what is stale and what the snapshot did show. The dialogue lives in Skywatch's store (internal-dialogue).",
+  "about": "The human asks about current aircraft. The outside finds an hour-old receiver snapshot and clearly tells the inside that current data is unavailable. The inside tells the human what is stale and what the snapshot did show. The dialogue lives in Skywatch's store (internal-dialogue).",
   "sides": {
     "inside": [
       {
@@ -47,7 +47,7 @@
             "name": "send_matrix",
             "arguments": {
               "room_id": "!skywatch-owner:example.invalid",
-              "reply_to": "$john-asks-about-overhead",
+              "reply_to": "$human-asks-about-overhead",
               "text": "I couldn't get fresh aircraft data for about an hour. The last receiver snapshot was at 19:00 UTC and showed no aircraft, so I can't say what's overhead now."
             }
           }
