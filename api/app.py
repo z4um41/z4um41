@@ -1,5 +1,5 @@
 """Additive Zaum API. Existing routes remain live until reviewed Prime evidence."""
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 import asyncio
 from datetime import datetime
 import json
@@ -53,7 +53,7 @@ async def lifespan(app):
     credentials = Path(os.environ['CREDENTIALS_DIRECTORY'])
     owner_auth_mode = config.get('owner_auth_mode', 'tailscale')
     tail_ctx = (httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=config['tailscale_socket']), trust_env=False)
-                if owner_auth_mode == 'tailscale' else suppress())
+                if owner_auth_mode == 'tailscale' else nullcontext(None))
     async with httpx.AsyncClient(trust_env=False) as http, tail_ctx as tail, asyncpg.create_pool(
                 config['models_dsn'], min_size=1, max_size=config['pool_size']) as pool:
         app.state.pool = pool

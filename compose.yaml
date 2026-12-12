@@ -2,16 +2,33 @@ name: z4um41
 services:
   postgres:
     image: pgvector/pgvector:pg17
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ${ZAUM_DATA_DIR:-./.zaum-data}/postgres/init-dbs.sql:/docker-entrypoint-initdb.d/01-init-dbs.sql:ro
+      - ${ZAUM_DATA_DIR:-./.zaum-data}/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  migrate:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+    entrypoint: ["python", "-m", "scripts.migrate"]
+    environment:
+      ZAUM_POSTGRES_HOST: postgres
+      ZAUM_POSTGRES_PORT: "5432"
+      ZAUM_DB_NAME: zaum
+      ZAUM_POSTGRES_ADMIN_USER: postgres
 
   bootstrap:
     build: .
@@ -38,12 +55,19 @@ services:
       - ${ZAUM_DATA_DIR:-./.zaum-data}/synapse:/data
     ports:
       - "8008:8008"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fSs http://localhost:8008/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   zaum-api:
     build: .
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       synapse:
         condition: service_started
     entrypoint: ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]
@@ -61,12 +85,19 @@ services:
       - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   witness:
     build: .
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     entrypoint: ["python", "-m", "witness.daemon"]
     environment:
       ZAUM_MODELS_DSN: postgresql://zaum_api@postgres:5432/zaum
@@ -117,6 +148,11 @@ services:
       ZAUM_API_URL: http://zaum-api:8000
     ports:
       - "8090:8090"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   ollama:
     image: ollama/ollama:latest

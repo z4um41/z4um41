@@ -18,6 +18,9 @@ apis/**
 !apis/model/
 apis/model/**
 !apis/model/*.py
+!apis/model/fit_profiles.json
+!apis/model/db/
+!apis/model/db/*.sql
 !client/
 client/**
 !client/*.py
