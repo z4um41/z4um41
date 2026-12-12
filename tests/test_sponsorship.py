@@ -58,3 +58,51 @@ def test_sponsorship_cap_privacy_boundary_local_only_and_byok(tmp_path):
         assert byok.status_code == 200 and byok.json()["byok_enabled"] is True
         c3 = tc.post("/v1/host/sponsorships/friend_one/charge", headers=headers, json={"usd_delta": 10.0})
         assert c3.status_code == 200 and c3.json()["billed_to"] == "guest_byok"
+
+        # Sponsor Portal HTML + JSON summary respect Sponsor != Owner
+        portal = tc.get("/portal/sponsor/sponsor_alice")
+        assert portal.status_code == 200
+        assert "text/html" in portal.headers["content-type"]
+        assert portal.headers.get("cache-control") == "no-store"
+        body = portal.text
+        for expected in (
+            "ZAUM // SPONSOR PORTAL",
+            "Sponsor != Owner",
+            "sponsor_alice",
+            "friend_one",
+            "friend_local",
+            "guest_person_id",
+            "status",
+            "monthly_limit_usd",
+            "spent_usd",
+            "remaining_usd",
+            "local_models_only",
+            "byok_enabled",
+            "byok",
+            "reimburse_sponsor",
+            "export_self_host",
+        ):
+            assert expected in body
+        for forbidden in ("data_dir", "owner_token", "owner-token", "custody", "credentials", "matrix", "witness", "api_port"):
+            assert forbidden not in body.lower()
+
+        portal_json = tc.get("/portal/sponsor/sponsor_alice/summary")
+        assert portal_json.status_code == 200
+        assert portal_json.headers.get("cache-control") == "no-store"
+        pj = portal_json.json()
+        assert pj["sponsor_id"] == "sponsor_alice"
+        assert pj["guest_count"] == 2
+        assert pj["upgrade_options"] == ["byok", "reimburse_sponsor", "export_self_host"]
+        allowed_keys = {
+            "guest_person_id",
+            "status",
+            "monthly_limit_usd",
+            "spent_usd",
+            "remaining_usd",
+            "local_models_only",
+            "byok_enabled",
+        }
+        for guest in pj["guests"]:
+            assert set(guest.keys()) == allowed_keys
+        for forbidden in ("data_dir", "owner_token", "owner-token", "custody", "credentials", "matrix", "witness", "api_port"):
+            assert forbidden not in portal_json.text.lower()
