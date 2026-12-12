@@ -1,0 +1,93 @@
+Approved: no
+
+# Passive memory walks a graph, and surprise decides attention
+
+Owner described the concept in chat on 2026-12-12. This change builds on
+`memory-visibility` and `inside-gate` and changes neither.
+
+## Why
+
+Passive recall today sends the serialized incoming records as one query and
+returns the nearest chunks (`history/recall.py`). That gives one hop of
+recall. Owner wants what follows more than one edge:
+
+- association chains: this reminds me of X, which was connected to Y;
+- bridges: a new chunk that links two clusters never connected before;
+- clusters: topics that emerge without anyone naming them;
+- questions that mix edge kinds, such as what was said in reply to things
+  like this.
+
+Most of a context does not change from one round to the next. Searching it
+again on every wake repeats work and hides which changes matter. The gate
+(`inside-gate`) can use rules or a model; there is no deterministic way yet
+to tell that an event is news.
+
+## What changes
+
+1. **Memory keeps edges.** One table holds two kinds of edge between chunks.
+   Exact edges come from the record: reply-to, thread, same sender, mention,
+   same cited source. Similar edges are nearest neighbours by embedding, each
+   with a distance. Exact edges are facts. Similar edges are derived and are
+   rebuilt when the embedding model changes.
+2. **Neighbours are found once, at write.** When the indexer writes a chunk
+   it finds that chunk's nearest neighbours and stores them. Each neighbour
+   gains the new chunk as a neighbour in the same write, so older chunks stay
+   current without being searched again.
+3. **Each chunk has two scores.** Novelty is its distance from anything the
+   searcher has had in a loaded context recently. Familiarity is its
+   closeness to anything in the searcher's memory. Code computes both; no
+   model does.
+4. **The two scores sort every new chunk.** Novel and familiar: it reminds
+   the being of something, so it becomes a passive query. Novel and
+   unfamiliar: it is news. Not novel: it is redundant.
+5. **A wake reads only what changed.** The API records which events were in
+   each loaded context. At a wake it compares the new context's events with
+   the last one's, reads the cached scores of the new events, and orders
+   them.
+6. **Passive recall is a bounded walk.** Starting from the chunks chosen in
+   item 4, recall follows edges for a set number of hops, with a set number
+   of edges per chunk and a weight that decays with each hop. Each result
+   carries the path that led to it.
+7. **A bridge is a kind of surprise.** A new chunk whose neighbours fall in
+   two or more clusters with no edge between them is reported as a bridge.
+8. **Every part is per searcher.** A searcher's graph is the chunks it can
+   see under `memory-visibility` and the edges between them. Neighbours,
+   scores, clusters, bridges and walks are computed over that graph only. A
+   chunk the searcher cannot see is not a node, so no path passes through it
+   and no score, order or count changes because it exists.
+9. **The gate can use surprise.** A gate setting selects the surprise scorer
+   in place of a model. Rules still run first. The scorer's thresholds are
+   settings the inside can read, expressed as a percentile of that inside's
+   own past scores.
+10. **It runs in shadow first.** With shadow on, the scorer and the gate's
+    configured model both decide on every event, the configured one acts,
+    and both decisions are recorded with their scores.
+
+## Architecture edit on approval
+
+The Memory section of `docs/ARCHITECTURE.md` gains, after the sentence on the
+three primitives:
+
+> The graph holds exact edges taken from the record and similar edges found
+> by embedding when a chunk is written. Passive recall is a bounded walk over
+> the edges a caller can see, and each result carries its path. Code scores
+> each new chunk for novelty and familiarity; a gate can use those scores to
+> decide a wake.
+
+## Open questions
+
+- `memory-visibility` says raw outside data, such as a person's inbox, is
+  never chunked. Owner, 2026-12-12, described an outside that ingests a
+  source's full history into the vector store as chunks with provenance.
+  Which holds is Owner's call. This change assumes neither and uses only the
+  chunks `memory-visibility` allows.
+- The hop limit, edges per chunk and decay to start with. None is measured.
+- How clusters are computed and how stable their identities stay as chunks
+  are added.
+- Whether an importance score joins the two distance scores. Distance
+  measures topic, not importance.
+- Whether per-searcher neighbour lists are stored for each inside or
+  computed from one neighbour list filtered at read. `memory-visibility`
+  item 6 forbids comparing invisible vectors, which the second form does at
+  write.
+- How long "recently" is for novelty: a number of wakes, or a time.
