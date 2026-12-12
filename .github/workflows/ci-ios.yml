@@ -25,7 +25,7 @@ jobs:
       - name: Cross-verify Swift signed soma observation in Python
         run: |
           python -m pip install --upgrade pip
-          pip install cryptography pydantic fastapi
+          pip install cryptography pydantic fastapi httpx asyncpg
           python -c "
           import json, pathlib
           from witness.device import verify_device_observation
