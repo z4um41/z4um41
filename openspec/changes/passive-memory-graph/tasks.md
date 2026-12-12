@@ -24,3 +24,9 @@
 - [ ] 4.1 Gate setting that selects the surprise scorer; rules run first
 - [ ] 4.2 Decisions recorded with scores
 - [ ] 4.3 Shadow mode beside the configured model
+
+## 5. A being's own memory
+
+- [ ] 5.1 Edges and scores over own-memory chunks, partitioned by being
+- [ ] 5.2 Passive recall for an outside from its being's own graph
+- [ ] 5.3 Test that no other searcher's results depend on a being's own memory

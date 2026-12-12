@@ -72,6 +72,19 @@ the chunks the authenticated searcher can see under `memory-visibility`.
 - **WHEN** two insides that see different rooms both receive the same event
 - **THEN** each one's scores and clusters for it come from its own visible chunks
 
+### Requirement: A being's own memory has its own graph
+Edges, scores, clusters, bridges and walks SHALL also be computed over a
+being's own memory. That graph SHALL be readable only by that being's outside
+and inside, and no other searcher's result SHALL depend on it.
+
+#### Scenario: An outside recalls from what it ingested
+- **WHEN** an outside's new input is close to chunks it ingested earlier
+- **THEN** its passive memory returns those chunks with their paths, from its being's own graph
+
+#### Scenario: Another being searches
+- **WHEN** a different being searches shared memory
+- **THEN** no chunk, edge, score or count from the first being's own memory affects the result
+
 ### Requirement: The gate can decide by surprise
 A gate setting SHALL select the surprise scorer in place of a model. Rules
 SHALL run before it. Its thresholds SHALL be settings the inside can read,

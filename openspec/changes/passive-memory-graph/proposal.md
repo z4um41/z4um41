@@ -55,11 +55,17 @@ to tell that an event is news.
    scores, clusters, bridges and walks are computed over that graph only. A
    chunk the searcher cannot see is not a node, so no path passes through it
    and no score, order or count changes because it exists.
-9. **The gate can use surprise.** A gate setting selects the surprise scorer
+9. **A being's own memory gets the same machinery.** Owner, 2026-12-12:
+   edges, scores and walks also run over a being's own memory, the chunks
+   its outside ingests and its sides' own dialogue. That graph is visible
+   only to that being's outside and inside, and it is kept apart from the
+   shared graph: no edge joins a chunk in one to a chunk in the other for
+   any other searcher.
+10. **The gate can use surprise.** A gate setting selects the surprise scorer
    in place of a model. Rules still run first. The scorer's thresholds are
    settings the inside can read, expressed as a percentile of that inside's
    own past scores.
-10. **It runs in shadow first.** With shadow on, the scorer and the gate's
+11. **It runs in shadow first.** With shadow on, the scorer and the gate's
     configured model both decide on every event, the configured one acts,
     and both decisions are recorded with their scores.
 
@@ -81,9 +87,8 @@ three primitives:
   directly, and that data is available only to that outside and its paired
   inside. Shared memory still holds only what insides say, as
   `memory-visibility` requires. The memory API already keeps a side's own
-  dialogue apart from room memory. Whether this change's edges, scores and
-  walks also run over a being's own memory, and whether the paired inside
-  reads it through the same API scope, is not specified here.
+  dialogue apart from room memory. How the paired inside reads its being's
+  own memory through the API is not specified here.
 - The hop limit, edges per chunk and decay to start with. None is measured.
 - How clusters are computed and how stable their identities stay as chunks
   are added.
