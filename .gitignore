@@ -12,6 +12,11 @@ __pycache__/
 # Machine and editor litter
 .DS_Store
 .pytest_cache/
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
 
 # Local material that must never be committed: personal config, data, logs, keys
 /installation.json
