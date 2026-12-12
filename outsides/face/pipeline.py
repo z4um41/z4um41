@@ -1,4 +1,4 @@
-"""Explicit pluggable voice pipelines: realtime, turn_audio, or mock (never silent fallback)."""
+"""Explicit pluggable voice pipelines: realtime, turn_audio, elevenlabs, or mock (never silent fallback)."""
 from __future__ import annotations
 
 import base64
@@ -7,7 +7,7 @@ from typing import Any
 
 from outsides.common import ZaumOutsideClient
 
-VALID_PIPELINES = ("realtime", "turn_audio", "mock")
+VALID_PIPELINES = ("realtime", "turn_audio", "elevenlabs", "mock")
 DEFAULT_GREETING = "Hi, I'm your Zaum. Tell me what you're working on, or what you'd like me to take care of first."
 
 
@@ -139,6 +139,10 @@ def create_pipeline(
         raise ValueError(f"Unsupported ZAUM_VOICE_PIPELINE {mode!r}; expected one of {VALID_PIPELINES}")
     if mode == "mock":
         return MockVoicePipeline(client=client, greeting=greeting)
+    if mode == "elevenlabs":
+        from .elevenlabs import ElevenLabsVoicePipeline
+
+        return ElevenLabsVoicePipeline(client=client, greeting=greeting)
     if client is None:
         raise ValueError(f"Voice pipeline {mode!r} requires a configured ZaumOutsideClient")
     if mode == "turn_audio":

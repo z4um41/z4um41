@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .onboarding import OnboardingCoordinator, OnboardingError
+from .portal import render_sponsor_portal_html, sanitize_sponsor_summary
 from .provisioner import DryRunRuntime, PersonProvisioner, RuntimeDriver
 from .sponsorship import SponsorshipManager
 from .store import HostStore
@@ -158,6 +159,17 @@ def create_host_app(
     @app.get("/v1/host/sponsors/{sponsor_id}/summary", dependencies=[Depends(require_admin)])
     async def get_sponsor_summary(sponsor_id: str) -> dict[str, Any]:
         return sponsorships.sponsor_summary(sponsor_id)
+
+    @app.get("/portal/sponsor/{sponsor_id}")
+    async def sponsor_portal_page(sponsor_id: str) -> Response:
+        return render_sponsor_portal_html(sponsorships.sponsor_summary(sponsor_id))
+
+    @app.get("/portal/sponsor/{sponsor_id}/summary")
+    async def sponsor_portal_summary(sponsor_id: str) -> JSONResponse:
+        return JSONResponse(
+            sanitize_sponsor_summary(sponsorships.sponsor_summary(sponsor_id)),
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/v1/host/sponsorships/{guest_person_id}/charge", dependencies=[Depends(require_admin)])
     async def charge_sponsorship(guest_person_id: str, body: SponsorshipChargeRequest) -> JSONResponse:

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from outsides.common import ZaumOutsideClient
-from outsides.face import create_face_app, create_pipeline
+from outsides.face import compute_twilio_signature, create_face_app, create_pipeline, verify_twilio_signature
 from outsides.face.twilio import send_sms
 
 
@@ -119,3 +119,52 @@ def test_face_turn_audio_realtime_and_gated_sms():
             assert r2["status"] == "executed" and len(sms_sent) == 1
 
     asyncio.run(run())
+
+
+def test_twilio_webhook_signature_verification_and_enforcement(monkeypatch):
+    secret = "twilio-auth-secret-123"
+    url = "http://voice.zaum.local/twilio/sms"
+    params = {"From": "+15550101", "Body": "hello", "SmsMessageSid": "SM999"}
+    sig = compute_twilio_signature(url, params, secret)
+
+    assert verify_twilio_signature(url, params, sig, secret) is True
+    assert verify_twilio_signature(url, params, "bad-signature", secret) is False
+    assert verify_twilio_signature(url, params, "", secret) is False
+    assert verify_twilio_signature(url, {"From": "+15550101"}, sig, secret) is False
+
+    # Enforce when ZAUM_TWILIO_AUTH_TOKEN is set
+    monkeypatch.setenv("ZAUM_TWILIO_AUTH_TOKEN", secret)
+    app = create_face_app()
+    with TestClient(app) as tc:
+        # Missing signature -> 403
+        assert tc.post("/twilio/voice", headers={"Host": "voice.zaum.local"}).status_code == 403
+        assert tc.post("/twilio/sms", headers={"Host": "voice.zaum.local"}, data=params).status_code == 403
+
+        # Wrong signature -> 403
+        assert tc.post(
+            "/twilio/sms",
+            headers={"Host": "voice.zaum.local", "X-Twilio-Signature": "wrong"},
+            data=params,
+        ).status_code == 403
+
+        # Valid signature -> 200
+        voice_sig = compute_twilio_signature("http://voice.zaum.local/twilio/voice", {}, secret)
+        ok_voice = tc.post(
+            "/twilio/voice",
+            headers={"Host": "voice.zaum.local", "X-Twilio-Signature": voice_sig},
+        )
+        assert ok_voice.status_code == 200
+        assert "<Connect><Stream" in ok_voice.text
+
+        ok_sms = tc.post(
+            "/twilio/sms",
+            headers={"Host": "voice.zaum.local", "X-Twilio-Signature": sig},
+            data=params,
+        )
+        assert ok_sms.status_code == 200
+
+    # Local dev without ZAUM_TWILIO_AUTH_TOKEN allows unsigned webhooks
+    monkeypatch.delenv("ZAUM_TWILIO_AUTH_TOKEN", raising=False)
+    app_dev = create_face_app()
+    with TestClient(app_dev) as tc:
+        assert tc.post("/twilio/voice", headers={"Host": "voice.zaum.local"}).status_code == 200

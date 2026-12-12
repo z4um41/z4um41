@@ -62,7 +62,9 @@ ws.onmessage = (ev) => {{
   const msg = JSON.parse(ev.data);
   if (msg.type === 'greeting' || msg.type === 'reply') {{
     addMsg('zaum', msg.text);
-    if ('speechSynthesis' in window && msg.text) {{
+    if (msg.audio_b64 && msg.audio_mime) {{
+      try {{ new Audio('data:' + msg.audio_mime + ';base64,' + msg.audio_b64).play(); }} catch (_) {{}}
+    }} else if ('speechSynthesis' in window && msg.text) {{
       try {{ window.speechSynthesis.speak(new SpeechSynthesisUtterance(msg.text)); }} catch (_) {{}}
     }}
   }}

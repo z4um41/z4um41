@@ -21,7 +21,7 @@ from .handoff import (
 )
 from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, create_pipeline
 from .pots import ChallengeCard, PotsAuthError, PotsAuthPolicy, build_pots_incoming_twiml, build_pots_pin_twiml
-from .twilio import build_voice_twiml, handle_media_stream
+from .twilio import build_voice_twiml, handle_media_stream, verify_twilio_signature
 from .web import render_face_html
 
 
@@ -40,6 +40,7 @@ def create_face_app(
     pots_policy: PotsAuthPolicy | None = None,
     greeting: str = DEFAULT_GREETING,
     sms_sender: Any = None,
+    twilio_auth_token: str | None = None,
 ) -> FastAPI:
     mode = os.environ.get("ZAUM_VOICE_PIPELINE", "mock")
     active_pipeline = pipeline or create_pipeline(mode, client=client, greeting=greeting)
@@ -101,8 +102,30 @@ def create_face_app(
         except WebSocketDisconnect:
             pass
 
+    def _active_twilio_auth_token() -> str:
+        if twilio_auth_token is not None:
+            return twilio_auth_token.strip()
+        return os.environ.get("ZAUM_TWILIO_AUTH_TOKEN", "").strip()
+
+    async def _read_and_verify_twilio(request: Request) -> bytes:
+        raw_body = await request.body()
+        token = _active_twilio_auth_token()
+        if not token:
+            return raw_body
+        sig = request.headers.get("X-Twilio-Signature", "")
+        ctype = request.headers.get("content-type", "").lower()
+        if "application/json" in ctype:
+            params: dict[str, str] = {}
+        else:
+            parsed = parse_qs(raw_body.decode("utf-8", errors="ignore"), keep_blank_values=True)
+            params = {k: (v[0] if v else "") for k, v in parsed.items()}
+        if not verify_twilio_signature(str(request.url), params, sig, token):
+            raise HTTPException(status_code=403, detail="Invalid or missing Twilio signature")
+        return raw_body
+
     @app.post("/twilio/voice")
     async def twilio_voice(request: Request) -> Response:
+        await _read_and_verify_twilio(request)
         host = request.headers.get("host", "localhost")
         scheme = "wss" if request.url.scheme == "https" else "ws"
         stream_url = os.environ.get("ZAUM_TWILIO_STREAM_URL") or f"{scheme}://{host}/twilio/media-stream"
@@ -115,7 +138,8 @@ def create_face_app(
 
     @app.post("/twilio/sms")
     async def twilio_sms(request: Request) -> Response:
-        raw_body = (await request.body()).decode("utf-8", errors="ignore")
+        raw_bytes = await _read_and_verify_twilio(request)
+        raw_body = raw_bytes.decode("utf-8", errors="ignore")
         parsed = parse_qs(raw_body, keep_blank_values=True)
         sender = (parsed.get("From") or [""])[0]
         body = (parsed.get("Body") or [""])[0]
@@ -141,17 +165,15 @@ def create_face_app(
             raise HTTPException(status_code=501, detail="POTS telephony auth is not configured")
         return pots_policy
 
-    @app.post("/twilio/pots/incoming")
-    async def pots_incoming(request: Request) -> Response:
-        host = request.headers.get("host", "localhost")
-        scheme = "https" if request.url.scheme == "https" else "http"
-        xml = build_pots_incoming_twiml(f"{scheme}://{host}/twilio/pots/auth")
-        return Response(content=xml, media_type="application/xml")
+    def _parse_bool(val: Any) -> bool:
+        if isinstance(val, bool):
+            return val
+        return str(val).strip().lower() in ("1", "true", "yes", "on")
 
-    @app.post("/twilio/pots/auth")
-    async def pots_auth(request: Request) -> Response:
+    async def _handle_pots_pin(request: Request, *, verify_path: str) -> Response:
+        raw_bytes = await _read_and_verify_twilio(request)
         policy = _require_pots()
-        raw_body = (await request.body()).decode("utf-8", errors="ignore")
+        raw_body = raw_bytes.decode("utf-8", errors="ignore")
         if request.headers.get("content-type", "").startswith("application/json"):
             data = json.loads(raw_body or "{}")
             digits = str(data.get("Digits", "")).strip()
@@ -161,7 +183,7 @@ def create_face_app(
         if digits == "*":
             host = request.headers.get("host", "localhost")
             scheme = "https" if request.url.scheme == "https" else "http"
-            return Response(content=build_pots_pin_twiml(f"{scheme}://{host}/twilio/pots/auth"), media_type="application/xml")
+            return Response(content=build_pots_pin_twiml(f"{scheme}://{host}{verify_path}"), media_type="application/xml")
         try:
             res = policy.verify_pin(digits)
         except PotsAuthError as exc:
@@ -170,20 +192,51 @@ def create_face_app(
             raise HTTPException(status_code=403, detail=f"Invalid PIN ({res['remaining_attempts']} remaining)")
         return JSONResponse(res)
 
-    @app.post("/twilio/pots/approve")
-    async def pots_approve(body: dict[str, Any]) -> JSONResponse:
+    async def _handle_pots_action_confirm(request: Request) -> JSONResponse:
+        raw_bytes = await _read_and_verify_twilio(request)
         policy = _require_pots()
+        raw_body = raw_bytes.decode("utf-8", errors="ignore")
+        if request.headers.get("content-type", "").startswith("application/json"):
+            body: dict[str, Any] = json.loads(raw_body or "{}")
+        else:
+            parsed = parse_qs(raw_body, keep_blank_values=True)
+            body = {k: (v[0] if v else "") for k, v in parsed.items()}
+        dtmf_confirm = str(body.get("dtmf_confirm", body.get("Digits", "")))
         try:
             res = policy.verify_action_step_up(
                 tier=int(body.get("tier", 0)),
-                dtmf_confirm=str(body.get("dtmf_confirm", "")),
-                high_risk=bool(body.get("high_risk", False)),
-                callback_verified=bool(body.get("callback_verified", False)),
-                slot=body.get("slot"),
-                code=body.get("code"),
+                dtmf_confirm=dtmf_confirm,
+                high_risk=_parse_bool(body.get("high_risk", False)),
+                callback_verified=_parse_bool(body.get("callback_verified", False)),
+                slot=body.get("slot") or None,
+                code=body.get("code") or None,
             )
             return JSONResponse(res)
         except PotsAuthError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+
+    @app.post("/twilio/pots/incoming")
+    async def pots_incoming(request: Request) -> Response:
+        await _read_and_verify_twilio(request)
+        host = request.headers.get("host", "localhost")
+        scheme = "https" if request.url.scheme == "https" else "http"
+        xml = build_pots_incoming_twiml(f"{scheme}://{host}/twilio/pots/auth")
+        return Response(content=xml, media_type="application/xml")
+
+    @app.post("/twilio/pots/auth")
+    async def pots_auth(request: Request) -> Response:
+        return await _handle_pots_pin(request, verify_path="/twilio/pots/auth")
+
+    @app.post("/twilio/pots/pin")
+    async def pots_pin(request: Request) -> Response:
+        return await _handle_pots_pin(request, verify_path="/twilio/pots/pin")
+
+    @app.post("/twilio/pots/approve")
+    async def pots_approve(request: Request) -> JSONResponse:
+        return await _handle_pots_action_confirm(request)
+
+    @app.post("/twilio/pots/action-confirm")
+    async def pots_action_confirm(request: Request) -> JSONResponse:
+        return await _handle_pots_action_confirm(request)
 
     return app
