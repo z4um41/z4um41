@@ -1,0 +1,264 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		000000090000000000000001 /* ZaumCore in Frameworks */ = {isa = PBXBuildFile; productRef = 000000080000000000000001 /* ZaumCore */; };
+		0000000B0000000000000002 /* ZaumApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000A0000000000000002 /* ZaumApp.swift */; };
+		0000000B0000000000000003 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000A0000000000000003 /* AppState.swift */; };
+		0000000B0000000000000004 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000A0000000000000004 /* OnboardingView.swift */; };
+		0000000B0000000000000005 /* VoiceFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000A0000000000000005 /* VoiceFaceView.swift */; };
+		0000000B0000000000000006 /* ConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000A0000000000000006 /* ConsoleView.swift */; };
+		0000000B0000000000000007 /* SomaWitnessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0000000A0000000000000007 /* SomaWitnessView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0000000A0000000000000001 /* ZaumApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ZaumApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0000000A0000000000000002 /* ZaumApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZaumApp.swift; sourceTree = "<group>"; };
+		0000000A0000000000000003 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		0000000A0000000000000004 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		0000000A0000000000000005 /* VoiceFaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceFaceView.swift; sourceTree = "<group>"; };
+		0000000A0000000000000006 /* ConsoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleView.swift; sourceTree = "<group>"; };
+		0000000A0000000000000007 /* SomaWitnessView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SomaWitnessView.swift; sourceTree = "<group>"; };
+		0000000A0000000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		000000050000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000090000000000000001 /* ZaumCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		000000020000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				000000020000000000000002 /* ZaumApp */,
+				000000020000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		000000020000000000000002 /* ZaumApp */ = {
+			isa = PBXGroup;
+			children = (
+				0000000A0000000000000002 /* ZaumApp.swift */,
+				0000000A0000000000000003 /* AppState.swift */,
+				0000000A0000000000000004 /* OnboardingView.swift */,
+				0000000A0000000000000005 /* VoiceFaceView.swift */,
+				0000000A0000000000000006 /* ConsoleView.swift */,
+				0000000A0000000000000007 /* SomaWitnessView.swift */,
+				0000000A0000000000000008 /* Info.plist */,
+			);
+			path = ZaumApp;
+			sourceTree = "<group>";
+		};
+		000000020000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				0000000A0000000000000001 /* ZaumApp.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		000000030000000000000001 /* ZaumApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0000000C0000000000000002 /* Build configuration list for PBXNativeTarget "ZaumApp" */;
+			buildPhases = (
+				000000040000000000000001 /* Sources */,
+				000000050000000000000001 /* Frameworks */,
+				000000060000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ZaumApp;
+			packageProductDependencies = (
+				000000080000000000000001 /* ZaumCore */,
+			);
+			productName = ZaumApp;
+			productReference = 0000000A0000000000000001 /* ZaumApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					000000030000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+				};
+			};
+			buildConfigurationList = 0000000C0000000000000001 /* Build configuration list for PBXProject "ZaumApp" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 000000020000000000000001;
+			packageReferences = (
+				000000070000000000000001 /* XCLocalSwiftPackageReference "ZaumCore" */,
+			);
+			productRefGroup = 000000020000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000030000000000000001 /* ZaumApp */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		000000060000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		000000040000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0000000B0000000000000002 /* ZaumApp.swift in Sources */,
+				0000000B0000000000000003 /* AppState.swift in Sources */,
+				0000000B0000000000000004 /* OnboardingView.swift in Sources */,
+				0000000B0000000000000005 /* VoiceFaceView.swift in Sources */,
+				0000000B0000000000000006 /* ConsoleView.swift in Sources */,
+				0000000B0000000000000007 /* SomaWitnessView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0000000D0000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		0000000D0000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		0000000D0000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZaumApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.z4um41.zaum;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		0000000D0000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ZaumApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.z4um41.zaum;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0000000C0000000000000001 /* Build configuration list for PBXProject "ZaumApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0000000D0000000000000001 /* Debug */,
+				0000000D0000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		0000000C0000000000000002 /* Build configuration list for PBXNativeTarget "ZaumApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0000000D0000000000000003 /* Debug */,
+				0000000D0000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		000000070000000000000001 /* XCLocalSwiftPackageReference "ZaumCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ZaumCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		000000080000000000000001 /* ZaumCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000070000000000000001 /* XCLocalSwiftPackageReference "ZaumCore" */;
+			productName = ZaumCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = 000000010000000000000001 /* Project object */;
+}

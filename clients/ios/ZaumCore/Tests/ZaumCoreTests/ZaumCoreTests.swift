@@ -1,0 +1,225 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import ZaumCore
+
+@Suite("ZaumCore iOS Protocol & Signing")
+struct ZaumCoreTests {
+    @Test("Canonical JSON sorts keys deterministically without escaping slashes or UTF-8")
+    func canonicalJSONSorting() throws {
+        let value: JSONValue = .object([
+            "z": .string("hello/world"),
+            "a": .int(1),
+            "m": .bool(true),
+            "n": .null,
+            "u": .string("заумь"),
+        ])
+        let s = try CanonicalJSON.serialize(value)
+        #expect(s == #"{"a":1,"m":true,"n":null,"u":"заумь","z":"hello/world"}"#)
+    }
+
+    @Test("SomaObservationQueue maintains monotonic seq and prev_device_hash across restarts")
+    func offlineChainPersistence() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zaum-ios-test-\(UUID().uuidString)")
+        let queueFile = dir.appendingPathComponent("soma-queue.json")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let key = Curve25519.Signing.PrivateKey()
+        let signer = SomaSigner(privateKey: key)
+        let queue1 = try SomaObservationQueue(deviceId: "iphone-test-1", signer: signer, fileURL: queueFile)
+
+        let obs1 = try await queue1.appendObservation(
+            recordedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            phoneState: PhoneState(motion: "stationary", charging: true, batteryPct: 80.0),
+            couplingState: CouplingState(mode: .chargingDesk, pAttached: 0.2, signals: ["charging"]),
+            personState: PersonState(status: .unobserved, locationConfidence: 0.3, unobservedSince: "2026-12-12T00:00:00Z"),
+            worldState: WorldState(pressureHpa: 1013.25)
+        )
+        #expect(obs1.devicePubkeyPem.hasPrefix("-----BEGIN PUBLIC KEY-----\n"))
+        #expect(obs1.observationHash.count == 64)
+
+        // Recreate queue from disk and append seq=2
+        let queue2 = try SomaObservationQueue(deviceId: "iphone-test-1", signer: signer, fileURL: queueFile)
+        let obs2 = try await queue2.appendObservation(
+            recordedAt: Date(timeIntervalSince1970: 1_700_000_060),
+            phoneState: PhoneState(motion: "walking", charging: false, batteryPct: 79.0),
+            couplingState: CouplingState(mode: .inHand, pAttached: 0.92, distanceM: 0.35, signals: ["foreground_ui"]),
+            personState: PersonState(status: .observed, activity: "walking", locationConfidence: 0.85)
+        )
+        let snapBeforeAck = await queue2.snapshot()
+        #expect(snapBeforeAck.lastSeq == 2)
+        #expect(snapBeforeAck.pending.count == 2)
+
+        if case .object(let dict) = obs2.observation {
+            #expect(dict["seq"] == .int(2))
+            #expect(dict["prev_device_hash"] == .string(obs1.observationHash))
+        } else {
+            Issue.record("Expected observation object")
+        }
+
+        try await queue2.acknowledgeSynced(count: 1)
+        let queue3 = try SomaObservationQueue(deviceId: "iphone-test-1", signer: signer, fileURL: queueFile)
+        let snapAfterAck = await queue3.snapshot()
+        #expect(snapAfterAck.lastSeq == 2)
+        #expect(snapAfterAck.lastHash == obs2.observationHash)
+        #expect(snapAfterAck.pending.count == 1)
+    }
+
+    @Test("Decodes /v1/console snapshot and /ws/voice event contracts cleanly")
+    func decodesConsoleAndVoiceContracts() throws {
+        let consoleJSON = #"""
+        {
+          "network": {
+            "nodes": [
+              {
+                "being": "prime",
+                "inside": "@zaum-prime:zaum.local",
+                "outside": "@zaum-outside-prime:zaum.local",
+                "room": "!pair-prime:zaum.local",
+                "indexer": "@memory:zaum.local",
+                "state": "awake",
+                "state_reason": "startup",
+                "state_updated_at": "2026-12-12T06:00:00Z"
+              }
+            ],
+            "edges": [{"from": "owner", "to": "prime", "kind": "control"}]
+          },
+          "spend": {
+            "envelope": {"max_usd": "25.00", "spend_usd": "0.75"},
+            "spend_24h_usd": "0.75",
+            "projected_monthly_usd": "22.50"
+          },
+          "credentials": [
+            {"name": "google-oauth", "provider": "google", "kind": "oauth2", "version": 1, "being": "gmail"}
+          ],
+          "pending_actions": [
+            {
+              "request_id": "req-1",
+              "being": "gmail",
+              "action": "gmail.send",
+              "request_event_id": "$ev1",
+              "arguments_json": {"to": "alice@example.com"}
+            }
+          ],
+          "recent_receipts": [
+            {"receipt_id": 7, "being": "gmail", "kind": "action", "matrix_event_id": "$mx1"}
+          ],
+          "witness": {
+            "configured": true,
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "commit_count": 3,
+            "latest_timestamp": "2026-12-12T06:00:00Z",
+            "ots_status": "pending"
+          },
+          "face_url": "http://localhost:8090"
+        }
+        """#
+        let snap = try JSONDecoder().decode(ConsoleSnapshot.self, from: Data(consoleJSON.utf8))
+        #expect(snap.network.nodes.count == 1)
+        #expect(snap.pendingActions.first?.action == "gmail.send")
+        #expect(snap.witness.commitCount == 3)
+
+        let voiceJSON = #"{"type":"greeting","text":"Hi, I'm your Zaum.","mode":"mock","greeting":"Hi, I'm your Zaum."}"#
+        let ev = try JSONDecoder().decode(VoiceEvent.self, from: Data(voiceJSON.utf8))
+        #expect(ev.type == "greeting")
+        #expect(ev.mode == "mock")
+    }
+
+    @Test("Emits verifiable signed observation JSON fixture when ZAUM_EXPORT_SIGNED_FIXTURE is set")
+    func emitsCrossLanguageSignedFixture() async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let signer = SomaSigner(privateKey: key)
+        let queue = try SomaObservationQueue(deviceId: "iphone-cross-check", signer: signer)
+        let signed = try await queue.appendObservation(
+            recordedAt: Date(timeIntervalSince1970: 1_765_520_000),
+            phoneState: PhoneState(lat: 37.7749, lon: -122.4194, motion: "walking", charging: false, batteryPct: 87.5, thermalBiasC: 0.0),
+            couplingState: CouplingState(mode: .inHand, pAttached: 0.92, distanceM: 0.35, signals: ["foreground_ui"]),
+            personState: PersonState(status: .observed, activity: "walking", locationConfidence: 0.85),
+            worldState: WorldState(pressureHpa: 1014.2)
+        )
+        let data = try JSONEncoder().encode(signed)
+        #expect(data.count > 100)
+        if let outPath = ProcessInfo.processInfo.environment["ZAUM_EXPORT_SIGNED_FIXTURE"] {
+            try data.write(to: URL(fileURLWithPath: outPath))
+        }
+    }
+
+    @Test("Live end-to-end smoke test against running Docker Compose ZAUM stack (when ZAUM_LIVE_* env is set)")
+    @MainActor
+    func liveComposeEndToEnd() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let apiRaw = env["ZAUM_LIVE_API_URL"],
+              let faceRaw = env["ZAUM_LIVE_FACE_URL"],
+              let token = env["ZAUM_LIVE_OWNER_TOKEN"],
+              !apiRaw.isEmpty, !faceRaw.isEmpty, !token.isEmpty
+        else {
+            return
+        }
+
+        let apiURL = try #require(URL(string: apiRaw))
+        let faceURL = try #require(URL(string: faceRaw))
+        let client = ZaumAPIClient(config: APIConfiguration(apiBaseURL: apiURL, faceBaseURL: faceURL, bearerToken: token))
+
+        // 1. Health & Console
+        let health = try await client.healthz()
+        #expect(health.status == "alive")
+
+        let console = try await client.fetchConsole()
+        #expect(console.witness.configured)
+        #expect(console.witness.commitCount >= 1)
+
+        // 2. Chained hardware-signed soma observations + Witness anchoring + replay idempotency
+        let deviceId = "ios-live-\(UUID().uuidString.prefix(8).lowercased())"
+        let signer = try SomaSigner(keyStore: InMemoryDeviceKeyStore())
+        let queue = try SomaObservationQueue(deviceId: deviceId, signer: signer)
+        _ = try await queue.appendObservation(
+            recordedAt: Date(timeIntervalSince1970: 1_765_520_100),
+            phoneState: PhoneState(motion: "stationary", charging: true, batteryPct: 95.0, thermalBiasC: 0.0),
+            couplingState: CouplingState(mode: .chargingDesk, pAttached: 0.15, signals: ["charging", "stationary"]),
+            personState: PersonState(status: .unobserved, locationConfidence: 0.25, unobservedSince: "2026-12-12T06:15:00Z"),
+            worldState: WorldState(pressureHpa: 1013.5)
+        )
+        _ = try await queue.appendObservation(
+            recordedAt: Date(timeIntervalSince1970: 1_765_520_160),
+            phoneState: PhoneState(motion: "walking", charging: false, batteryPct: 94.5, thermalBiasC: 0.0),
+            couplingState: CouplingState(mode: .inHand, pAttached: 0.92, distanceM: 0.35, signals: ["foreground_ui"]),
+            personState: PersonState(status: .observed, activity: "walking", locationConfidence: 0.85),
+            worldState: WorldState(pressureHpa: 1013.4)
+        )
+
+        let batch = try #require(await queue.pendingBatch())
+        let ingest = try await client.ingestSomaBatch(batch)
+        #expect(ingest.accepted == 2)
+        #expect(ingest.replayed == 0)
+        #expect(!ingest.witnessCommits.isEmpty)
+        #expect(ingest.witnessHead != nil)
+
+        let replay = try await client.ingestSomaBatch(batch)
+        #expect(replay.accepted == 0)
+        #expect(replay.replayed == 2)
+
+        let latest = try await client.fetchSomaState(deviceId: deviceId)
+        #expect(latest.totalObservations == 2)
+        #expect(latest.anchoredObservations == 2)
+
+        // 3. Voice Face WebSocket speaks-first greeting + live turn
+        let voice = VoiceFaceClient()
+        voice.connect(faceBaseURL: faceURL)
+        defer { voice.disconnect() }
+
+        for _ in 0 ..< 100 {
+            if !voice.transcript.isEmpty { break }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(voice.transcript.first?.role == .zaum)
+
+        try await voice.sendText("hello from ios live e2e")
+        for _ in 0 ..< 100 {
+            if voice.transcript.contains(where: { $0.role == .zaum && $0.text.contains("hello from ios live e2e") }) {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(voice.transcript.contains(where: { $0.role == .zaum && $0.text.contains("hello from ios live e2e") }))
+    }
+}
