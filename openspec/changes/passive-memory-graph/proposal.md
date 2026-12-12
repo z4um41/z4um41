@@ -76,11 +76,14 @@ three primitives:
 
 ## Open questions
 
-- `memory-visibility` says raw outside data, such as a person's inbox, is
-  never chunked. Owner, 2026-12-12, described an outside that ingests a
-  source's full history into the vector store as chunks with provenance.
-  Which holds is Owner's call. This change assumes neither and uses only the
-  chunks `memory-visibility` allows.
+- Owner, in chat on 2026-12-12, on raw outside data: an outside writes what
+  it ingests into the semantic store as chunks and builds the graph from it
+  directly, and that data is available only to that outside and its paired
+  inside. Shared memory still holds only what insides say, as
+  `memory-visibility` requires. The memory API already keeps a side's own
+  dialogue apart from room memory. Whether this change's edges, scores and
+  walks also run over a being's own memory, and whether the paired inside
+  reads it through the same API scope, is not specified here.
 - The hop limit, edges per chunk and decay to start with. None is measured.
 - How clusters are computed and how stable their identities stay as chunks
   are added.
