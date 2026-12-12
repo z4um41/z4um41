@@ -16,8 +16,8 @@ URL = "http://being.local/dialogue"
 @pytest.fixture
 def world():
     broker, session = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
-    brokers = t.Brokers.load({"poiesis-1": {"host": "poiesis", "jwk": t.jwk(broker.public_key())}})
-    token = t.issue(broker, kid="poiesis-1", host="poiesis", vouched=VOUCHED,
+    brokers = t.Brokers.load({"homehost-1": {"host": "homehost", "jwk": t.jwk(broker.public_key())}})
+    token = t.issue(broker, kid="homehost-1", host="homehost", vouched=VOUCHED,
                     session_jwk=t.jwk(session.public_key()), now=NOW)
     used, deny = set(), {}
 
@@ -27,7 +27,7 @@ def world():
         return hit
 
     def check(tok=None, prf=None, *, method="POST", url=URL, service="being", operation="dialogue.send",
-              host="poiesis", now=NOW + 5):
+              host="homehost", now=NOW + 5):
         tok = tok or token
         prf = prf or t.proof(session, method=method, url=url, token=tok, now=now)
         return t.check(tok, prf, method=method, url=url, service=service, operation=operation, service_host=host,
@@ -43,7 +43,7 @@ def refused(fn, match, revoke):
 
 def test_a_valid_call_passes_with_its_claims(world):
     claims = world["check"]()
-    assert (claims["outside_id"], claims["ctx"]["host"], claims["exp"] - claims["iat"]) == (3, "poiesis", 600)
+    assert (claims["outside_id"], claims["ctx"]["host"], claims["exp"] - claims["iat"]) == (3, "homehost", 600)
 
 
 def test_a_copied_token_without_the_session_key_is_refused_and_revoked(world):
@@ -53,9 +53,9 @@ def test_a_copied_token_without_the_session_key_is_refused_and_revoked(world):
 
 
 def test_a_token_from_another_host_or_an_untrusted_broker_is_refused(world):
-    refused(lambda: world["check"](host="praxis"), "issued on poiesis", True)
+    refused(lambda: world["check"](host="gpuhost"), "issued on homehost", True)
     other = Ed25519PrivateKey.generate()
-    stray = t.issue(other, kid="poiesis-1", host="poiesis", vouched=VOUCHED,
+    stray = t.issue(other, kid="homehost-1", host="homehost", vouched=VOUCHED,
                     session_jwk=t.jwk(world["session"].public_key()), now=NOW)
     refused(lambda: world["check"](tok=stray), "token signature does not verify", False)
 
@@ -75,7 +75,7 @@ def test_grants_bound_the_call_and_an_ended_grant_no_longer_counts(world):
     refused(lambda: world["check"](service="memory", operation="search"), "no grant for memory/search", False)
     world["check"](service="model", operation="chat")
     ends = 1_800_057_600  # the model grant's expires_at, 2027-01-16T00:00:00Z
-    token = t.issue(world["broker"], kid="poiesis-1", host="poiesis", vouched=VOUCHED,
+    token = t.issue(world["broker"], kid="homehost-1", host="homehost", vouched=VOUCHED,
                     session_jwk=t.jwk(world["session"].public_key()), now=ends - 300)
     world["check"](tok=token, service="model", operation="chat", now=ends - 10)
     # The token is still valid; the grant inside it has ended.
@@ -102,12 +102,12 @@ def test_a_token_or_proof_that_is_not_two_json_objects_is_refused(world, bad):
 ])
 def test_broker_signed_claims_of_the_wrong_shape_are_refused(world, change):
     now = NOW
-    claims = {"iss": "broker:poiesis", "sub": "outside:3", "being": "skywatch", "outside_id": 3,
-              "grants": VOUCHED["grants"], "ctx": {"host": "poiesis", "unit": VOUCHED["unit"],
+    claims = {"iss": "broker:homehost", "sub": "outside:3", "being": "skywatch", "outside_id": 3,
+              "grants": VOUCHED["grants"], "ctx": {"host": "homehost", "unit": VOUCHED["unit"],
                                                    "unix_user": VOUCHED["unix_user"]},
               "cnf": {"jkt": t.thumbprint(t.jwk(world["session"].public_key()))}, "iat": now, "exp": now + 600,
               "jti": "j-1", **change}
-    tok = t.sign({"alg": "EdDSA", "typ": "at+jwt", "kid": "poiesis-1"}, claims, world["broker"])
+    tok = t.sign({"alg": "EdDSA", "typ": "at+jwt", "kid": "homehost-1"}, claims, world["broker"])
     refused(lambda: world["check"](tok=tok), "malformed token", False)
 
 
@@ -120,10 +120,10 @@ def test_the_lifetime_is_fixed_at_ten_minutes(world):
     import inspect
     assert "lifetime_s" not in inspect.signature(t.issue).parameters
     for lifetime in (3600, 601, 599):
-        claims = {"iss": "broker:poiesis", "sub": "outside:3", "being": "skywatch", "outside_id": 3,
-                  "grants": VOUCHED["grants"], "ctx": {"host": "poiesis", "unit": VOUCHED["unit"],
+        claims = {"iss": "broker:homehost", "sub": "outside:3", "being": "skywatch", "outside_id": 3,
+                  "grants": VOUCHED["grants"], "ctx": {"host": "homehost", "unit": VOUCHED["unit"],
                                                        "unix_user": VOUCHED["unix_user"]},
                   "cnf": {"jkt": t.thumbprint(t.jwk(world["session"].public_key()))}, "iat": NOW,
                   "exp": NOW + lifetime, "jti": f"j-{lifetime}"}
-        tok = t.sign({"alg": "EdDSA", "typ": "at+jwt", "kid": "poiesis-1"}, claims, world["broker"])
+        tok = t.sign({"alg": "EdDSA", "typ": "at+jwt", "kid": "homehost-1"}, claims, world["broker"])
         refused(lambda: world["check"](tok=tok), f"lasts {lifetime} s", False)

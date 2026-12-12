@@ -1,6 +1,6 @@
 """Each of the inside's tools, and its answer, put to whatever model the inside's pointer names now.
 
-On poiesis, with the inside's own key, as the inside:
+On homehost, with the inside's own key, as the inside:
     sudo systemd-run --pipe --wait --quiet -p DynamicUser=yes \
         -p LoadCredential=inside-key:/etc/zaum/roevweight-inside/inside-key -p WorkingDirectory=/opt/zaum/zaum \
         /opt/zaum/zaum/venv/bin/python tests/model_tools_inside.py beings/roevweight/inside.json [--times N] [name ...]

@@ -22,7 +22,7 @@
     "summary": 256
   },
   "matrix_id": "@skywatch:example.invalid",
-  "outside_host": "poiesis",
+  "outside_host": "homehost",
   "outside_about": "outsides.planes.inside_about",
   "store_about": "",
   "repo_dir": "/opt/zaum/zaum",

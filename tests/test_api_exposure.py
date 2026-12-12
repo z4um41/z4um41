@@ -10,8 +10,8 @@ LOADER = SourceFileLoader('api_exposure', str(Path(__file__).resolve().parents[1
 SPEC = spec_from_loader(LOADER.name, LOADER)
 MODULE = module_from_spec(SPEC)
 LOADER.exec_module(MODULE)
-INVENTORY = {'host': 'poiesis', 'api_ports': {'8489': 'prime', '8484': 'memory'}}
-STATUS = {'BackendState': 'Running', 'Self': {'HostName': 'poiesis',
+INVENTORY = {'host': 'homehost', 'api_ports': {'8489': 'prime', '8484': 'memory'}}
+STATUS = {'BackendState': 'Running', 'Self': {'HostName': 'homehost',
           'TailscaleIPs': ['100.100.0.1', 'fd7a:115c:a1e0::100:2']}}
 SOCKETS = 'tcp LISTEN 0 128 127.0.0.1:8489 0.0.0.0:*\n'
 

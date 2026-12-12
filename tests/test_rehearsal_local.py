@@ -1,7 +1,7 @@
 """The whole local rehearsal (scripted-mock-tools 1.4): rehearsal.local runs the Skywatch script through the real
 model API, being API, inside and reference outside, on a disposable PostgreSQL cluster, at $0, with the network
 guard on. It needs PostgreSQL's tools and a copy of the fit profiles' tokenizer files, named by ZAUM_FIT_DIR
-(for example, copied from poiesis /var/lib/zaum/fit); without either it is skipped."""
+(for example, copied from homehost /var/lib/zaum/fit); without either it is skipped."""
 import json
 import os
 import shutil

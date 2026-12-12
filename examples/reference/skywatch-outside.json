@@ -1,7 +1,7 @@
 {
   "being": "skywatch",
   "outside": "skywatch-planes",
-  "host": "poiesis",
+  "host": "homehost",
   "being_api": "https://being.example.invalid",
   "model_api": "https://model.example.invalid",
   "planes_config": "/etc/planes.json",

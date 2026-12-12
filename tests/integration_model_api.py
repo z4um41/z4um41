@@ -107,11 +107,11 @@ with TestClient(app) as c:
     check("a being cannot change its own models", r.status_code == 403, r.text)
     check("the inside is told its analysis pointers too, apart from chat",
           p.get("analyses", {}).get("outside", {}).get("transcript", {}).get("route")
-          == "praxis/openai/whisper-large-v3-turbo" and p["pointers"]["outside"]["route"].startswith("huggingface/"), p)
+          == "gpuhost/openai/whisper-large-v3-turbo" and p["pointers"]["outside"]["route"].startswith("huggingface/"), p)
 
     r = get("/analysis/kinds", outside.sign)
     check("the outside is told which analysis kinds it can run, not their models",
-          r.status_code == 200 and list(r.json()["kinds"]) == ["transcript"] and "praxis" not in r.text, r.text)
+          r.status_code == 200 and list(r.json()["kinds"]) == ["transcript"] and "gpuhost" not in r.text, r.text)
     import base64
     media = {"content_type": "audio/wav", "data_b64": base64.b64encode(b"RIFFfakewav").decode()}
     r = post("/analyze", json.dumps({"kind": "transcript", "media": media}).encode(), outside.sign)

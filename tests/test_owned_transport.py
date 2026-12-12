@@ -25,7 +25,7 @@ class ProviderBoundaryTest(unittest.IsolatedAsyncioTestCase):
         def handle(request):
             seen.append(request.extensions["timeout"]["read"])
             return httpx.Response(200, json=ANSWER)
-        with mock.patch.object(providers, "chat_hosts", lambda: {"praxis": HOST}):
+        with mock.patch.object(providers, "chat_hosts", lambda: {"gpuhost": HOST}):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
                 await providers.call(http, {}, OWN, dict(PAYLOAD), 1.0)
         self.assertEqual(seen, [1.0])
@@ -47,7 +47,7 @@ class ProviderBoundaryTest(unittest.IsolatedAsyncioTestCase):
         port = server.sockets[0].getsockname()[1]
         host = {**HOST, "url": f"http://127.0.0.1:{port}/v1/chat/completions"}
         try:
-            with mock.patch.object(providers, "chat_hosts", lambda: {"praxis": host}):
+            with mock.patch.object(providers, "chat_hosts", lambda: {"gpuhost": host}):
                 async with httpx.AsyncClient() as http:
                     started = time.monotonic()
                     with self.assertRaises(ProviderError) as raised:
@@ -64,7 +64,7 @@ class ProviderBoundaryTest(unittest.IsolatedAsyncioTestCase):
             def handle(request, error=error):
                 raise error
             with self.subTest(error=type(error).__name__):
-                with mock.patch.object(providers, "chat_hosts", lambda: {"praxis": HOST}):
+                with mock.patch.object(providers, "chat_hosts", lambda: {"gpuhost": HOST}):
                     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
                         with self.assertRaises(ProviderError) as raised:
                             await providers.call(http, {}, OWN, dict(PAYLOAD), 1.0)
@@ -76,8 +76,8 @@ class OwnedSettlementTest(Database):
         from apis.model import app
         state = SimpleNamespace(pool=self.pool, provider_keys={}, provider_timeout_s=600,
                                 fit_profiles={OWN: FakeProfile(OWN, 100_000)})
-        with mock.patch.object(providers, "chat_hosts", lambda: {"praxis": HOST}), \
-                mock.patch.object(app.providers, "chat_hosts", lambda: {"praxis": HOST}):
+        with mock.patch.object(providers, "chat_hosts", lambda: {"gpuhost": HOST}), \
+                mock.patch.object(app.providers, "chat_hosts", lambda: {"gpuhost": HOST}):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
                 state.http = http
                 return await app._funded_attempts(state, aid, [OWN], dict(PAYLOAD))

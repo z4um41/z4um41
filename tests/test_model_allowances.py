@@ -2,7 +2,7 @@
 
 The cluster lives in a temporary directory, listens only on a private Unix socket (TCP off), and is removed
 afterwards. It gets the model API's real migrations (001 to 005) and roles; the API side connects as
-zaum_model_api, as in production, so missing grants fail here. On a server older than 16 (poiesis runs 16), 003's
+zaum_model_api, as in production, so missing grants fail here. On a server older than 16 (homehost runs 16), 003's
 16-only `WITH INHERIT FALSE, SET TRUE` role option is dropped. No production database, provider or network is
 touched: the provider call is stubbed.
 """
@@ -24,7 +24,7 @@ INITDB, PG_CTL = shutil.which("initdb"), shutil.which("pg_ctl")
 PAYLOAD = {"messages": [{"role": "user", "content": "x" * 3000}], "max_tokens": 1000}
 ROUTE = "huggingface/openai/gpt-oss-120b"
 FALLBACK = "huggingface/openai/gpt-oss-20b"
-OWN = "praxis/qwen/qwen3.5-9b"
+OWN = "gpuhost/qwen/qwen3.5-9b"
 
 
 class FakeProfile:
@@ -100,7 +100,7 @@ class Database(unittest.IsolatedAsyncioTestCase):
             if name in ("003_doctor.sql", "014_outside_registry.sql"):  # applied as postgres, as their headers say
                 su = await asyncpg.connect(host=self.sock, user="postgres", database=db)
                 sql = sql.replace("ON DATABASE zaum_models", f"ON DATABASE {db}")  # each test has its own database
-                if su.get_server_version().major < 16:  # poiesis runs 16; the role-option clause is 16-only
+                if su.get_server_version().major < 16:  # homehost runs 16; the role-option clause is 16-only
                     sql = sql.replace(" WITH INHERIT FALSE, SET TRUE", "")
                 await su.execute(sql)
                 await su.close()
@@ -504,7 +504,7 @@ class FundedAttemptsTest(Database):
     def patched(self):
         from apis.model import app
         return mock.patch.multiple(app, call=self.fake_call), \
-            mock.patch.object(app.providers, "chat_hosts", lambda: {"praxis": {}})
+            mock.patch.object(app.providers, "chat_hosts", lambda: {"gpuhost": {}})
 
     def state(self):
         return SimpleNamespace(pool=self.pool, http=None, provider_keys={}, provider_timeout_s=600,
@@ -979,13 +979,13 @@ class OutsideTokenTest(ScriptedRehearsalTest):
         # The token service reads this test's own database; the outside is registered as the owner's tool does.
         db = await self.owner.fetchval("SELECT current_database()")
         (self.tmp / "tokens.json").write_text(json.dumps({
-            "host": "poiesis", "deny_list": str(self.tmp / "deny.jsonl"),
+            "host": "homehost", "deny_list": str(self.tmp / "deny.jsonl"),
             "registry_dsn": f"postgresql://zaum_token_service@/{db}?host={self.sock}",
-            "broker_keys": {"poiesis-1": {"host": "poiesis", "jwk": self.t.jwk(self.broker.public_key())}}}))
+            "broker_keys": {"homehost-1": {"host": "homehost", "jwk": self.t.jwk(self.broker.public_key())}}}))
         self.tokens = self.t.load_config(self.tmp / "tokens.json")
         self.oid = await self.owner.fetchval(
             "INSERT INTO models.outsides (being, name, host, unit, unix_user, registered_by, reason) "
-            "VALUES ('skywatch', 'skywatch-planes', 'poiesis', 'u.service', 'u', 'test', 'test') RETURNING id")
+            "VALUES ('skywatch', 'skywatch-planes', 'homehost', 'u.service', 'u', 'test', 'test') RETURNING id")
 
     def state(self):
         s = super().state()
@@ -1001,7 +1001,7 @@ class OutsideTokenTest(ScriptedRehearsalTest):
                 "INSERT INTO models.outside_grants (outside_id, service, operations, granted_by, reason) "
                 "VALUES ($1, $2, $3, 'test', 'test') RETURNING id", self.oid, g["service"], g["operations"])
             held.append({**g, "grant_id": gid})
-        return self.t.issue(self.broker, kid="poiesis-1", host="poiesis", now=int(time.time()),
+        return self.t.issue(self.broker, kid="homehost-1", host="homehost", now=int(time.time()),
                             session_jwk=self.t.jwk(self.session.public_key()),
                             vouched={"outside_id": self.oid, "being": "skywatch", "unit": "u.service",
                                      "unix_user": "u", "grants": held})
