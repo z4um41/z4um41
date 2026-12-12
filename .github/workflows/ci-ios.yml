@@ -1,0 +1,45 @@
+name: ci-ios
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run ZaumCore Swift tests and export signed soma fixture
+        working-directory: clients/ios/ZaumCore
+        run: ZAUM_EXPORT_SIGNED_FIXTURE=/tmp/zaum_ios_signed.json swift test
+      - name: Cross-verify Swift signed soma observation in Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install cryptography pydantic fastapi
+          python -c "
+          import json, pathlib
+          from witness.device import verify_device_observation
+          from api.soma import SomaObservationWindow
+          data = json.loads(pathlib.Path('/tmp/zaum_ios_signed.json').read_text())
+          obs_hash = verify_device_observation(data)
+          window = SomaObservationWindow.model_validate(data['observation'])
+          print('Verified Swift->Python soma witness:', obs_hash, window.device_id, window.seq)
+          "
+      - name: Build ZaumApp for iOS Simulator
+        run: |
+          xcodebuild \
+            -project clients/ios/ZaumApp.xcodeproj \
+            -scheme ZaumApp \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build
