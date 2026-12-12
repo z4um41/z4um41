@@ -1,0 +1,47 @@
+name: ci-android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run zaum-core JVM unit tests and export signed soma fixture
+        env:
+          ZAUM_EXPORT_SIGNED_FIXTURE: /tmp/zaum_android_signed.json
+        run: gradle -p clients/android :zaum-core:test
+      - name: Cross-verify Kotlin signed soma observation in Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install cryptography pydantic fastapi httpx asyncpg
+          python -c "
+          import json, pathlib
+          from witness.device import verify_device_observation
+          from api.soma import SomaObservationWindow
+          data = json.loads(pathlib.Path('/tmp/zaum_android_signed.json').read_text())
+          obs_hash = verify_device_observation(data)
+          window = SomaObservationWindow.model_validate(data['observation'])
+          print('Verified Kotlin->Python soma witness:', obs_hash, window.device_id, window.seq)
+          "
+      - name: Build Android debug APK
+        run: gradle -p clients/android :app:assembleDebug
