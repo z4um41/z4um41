@@ -20,3 +20,21 @@ Each signed window submitted to `POST /v1/soma/observations` contains:
 1. **Layer 1 (Hardware Provenance)**: Native client signs `canonical_json(observation)` with its Secure Enclave / StrongBox Ed25519 key (`device_signature_b64`, `observation_hash`) and chains `prev_device_hash`. Works offline indefinitely.
 2. **Layer 2 (Constant-Shape Witness)**: Lazy sync submits observation hashes to `WitnessStore`, which seals fixed power-of-two salted Merkle slots padded with indistinguishable fillers and signs the commit root with the installation Ed25519 key.
 3. **Layer 3 (Bitcoin OpenTimestamps)**: Witness submits commit hashes to 2+ OTS calendars; `python -m witness.verify <disclosure.json>` verifies all three layers offline.
+
+## OpenTimestamps `.ots` Upgrade Lifecycle (`witness/ots.py` + `witness/daemon.py`)
+
+- `submit_commit(...)` posts the 32-byte commit digest to 2+ calendars and persists proofs with `"status": "pending"` and derived `/timestamp/<commitment_hex>` upgrade URLs.
+- `upgrade_proof(...)` and `upgrade_pending_proofs(store, ...)` poll calendar upgrade endpoints:
+  - HTTP `404` / `202` (or incomplete/unverified payloads) keep `"status": "pending"` and **never** promote to `"confirmed"`.
+  - When a completed Bitcoin attestation payload (JSON or binary OTS BitcoinBlockHeaderAttestation) is returned, it is verified through `confirm_proof(...)` (including optional `btc_headers` verification) before marking `"status": "confirmed"` with `btc_block_height` and `btc_block_hash`, and persisted atomically via `store.save_ots_proofs(...)`.
+- The single-writer daemon exposes `upgrade_tick(store, ...)` and runs opportunistic upgrades in `tick_once(..., upgrade_pending=True)` without blocking or failing commit ticks.
+
+## Provenance Memory (`witness/provenance.py`)
+
+- `ProvenanceMemoryIndex` and `link_memory_to_witness(...)` seal durable memory entries and summaries (`memory_id`, `content_sha256`, `created_at`, `source_kind`) as `memory_provenance` records in `WitnessStore`.
+- `verify_memory_provenance(bundle, ...)` verifies any memory claim completely offline via `witness.verify.verify_bundle`, checking both the Witness cryptographic inclusion proof and the expected content digest.
+
+## Inside Auth-Mail Witness Recording (`witness/auth_mail.py`)
+
+- Outsides (`outsides/google`, `outsides/imap`) pass raw unjudged `kind: "mail"` envelopes inward without classification.
+- On the inside, `judge_mail(...)` and `record_auth_mail_judgment(store, mail_event)` classify inbound mail into `auth_otp`, `auth_link`, `security_alert`, or `regular_mail`, redact sensitive OTP codes and auth URLs from subjects, hash detected secrets into `secret_sha256` / `secret_hashes` (**never** storing raw plaintext OTPs, login tokens, or raw email bodies in Witness), and commit a verifiable `auth_mail_judgment` selective-disclosure receipt.
