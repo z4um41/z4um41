@@ -96,6 +96,6 @@ Licensed under [0BSD](LICENSE) by `заумь`. Reuse, modify, and deploy freely
 
 ## Why 3d
 
-Say a point is, and the first question is when. Say a second also is, at the same time, and the distance between them is what lets both be. Three dimensions give room to be together and distinct.
+Say a point is, and the first questions are when, and for how long. Say a second also is, at the same time, and the distance between them is what lets both be. Three dimensions give room to be together and distinct.
 
 3d traces one body through that room over time. Read aloud it is *ed*, Hebrew for witness.
