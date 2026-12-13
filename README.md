@@ -104,4 +104,4 @@ Turn ninety degrees off the line and there is a new direction to go as well. Tha
 
 Turn once more and there is volume: enough space for us to float around in relative to one another, and enough to keep ourselves together.
 
-3d is the record of one body in that space, over time.
+3d traces the body in space over time.
