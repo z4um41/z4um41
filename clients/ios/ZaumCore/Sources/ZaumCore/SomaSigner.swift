@@ -163,7 +163,8 @@ public actor SomaObservationQueue {
         phoneState: PhoneState,
         couplingState: CouplingState,
         personState: PersonState,
-        worldState: WorldState = WorldState()
+        worldState: WorldState = WorldState(),
+        radioState: RadioState? = nil
     ) throws -> SignedSomaObservation {
         let nextSeq = state.lastSeq + 1
         let window = SomaObservationWindow(
@@ -174,7 +175,8 @@ public actor SomaObservationQueue {
             phoneState: phoneState,
             couplingState: couplingState,
             personState: personState,
-            worldState: worldState
+            worldState: worldState,
+            radioState: radioState
         )
         let signed = try signer.signObservation(window)
         state.lastSeq = nextSeq

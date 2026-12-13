@@ -13,6 +13,13 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .device import verify_device_observation
+from .disclosure import (
+    disclosure_metadata_payload,
+    infer_attestation,
+    infer_unobserved_intervals,
+    normalize_attestation,
+    normalize_unobserved_intervals,
+)
 from .ots import confirm_proof
 from .store import canonical_json, leaf_hash, sha256_hex, verify_merkle_path
 
@@ -82,6 +89,44 @@ def verify_bundle(
             raise VerificationError(f"Hardware device verification failed: {exc}") from None
         device_verified = True
 
+    has_meta_sig = "disclosure_signature_b64" in bundle
+    has_attestation = "attestation" in bundle
+    has_intervals = "unobserved_intervals" in bundle
+
+    try:
+        if has_attestation:
+            resolved_attestation = normalize_attestation(bundle["attestation"])
+        elif has_meta_sig:
+            raise ValueError("Bundle with disclosure_signature_b64 is missing attestation")
+        else:
+            resolved_attestation = infer_attestation(entry)
+
+        if has_intervals:
+            resolved_intervals = normalize_unobserved_intervals(bundle["unobserved_intervals"])
+        else:
+            resolved_intervals = infer_unobserved_intervals(entry) if not has_meta_sig else []
+    except ValueError as exc:
+        raise VerificationError(f"Invalid disclosure attestation metadata: {exc}") from None
+
+    if has_meta_sig:
+        raw_meta_sig = bundle["disclosure_signature_b64"]
+        if not isinstance(raw_meta_sig, str) or not raw_meta_sig:
+            raise VerificationError("disclosure_signature_b64 must be a non-empty base64 string")
+        meta_payload = disclosure_metadata_payload(
+            bundle["commit_hash"],
+            slot_index,
+            resolved_attestation,
+            resolved_intervals,
+        )
+        try:
+            meta_sig = base64.b64decode(raw_meta_sig, validate=True)
+            pub.verify(meta_sig, canonical_json(meta_payload).encode("utf-8"))
+        except (ValueError, InvalidSignature) as exc:
+            raise VerificationError(f"Disclosure attestation signature verification failed: {exc}") from None
+
+    if resolved_attestation["tier"] == "device_signed" and device_verified is not True:
+        raise VerificationError("Attestation tier 'device_signed' requires a verified hardware device signature")
+
     return {
         "verified": True,
         "commit_hash": bundle["commit_hash"],
@@ -91,6 +136,8 @@ def verify_bundle(
         "entry_id": entry.get("id"),
         "device_verified": device_verified,
         "ots_status": "confirmed" if ots_confirmed else ("pending" if ots_proofs else "none"),
+        "attestation": resolved_attestation,
+        "unobserved_intervals": resolved_intervals,
     }
 
 

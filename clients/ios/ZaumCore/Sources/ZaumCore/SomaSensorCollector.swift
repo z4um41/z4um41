@@ -12,6 +12,21 @@ public struct SomaSnapshotDraft: Equatable, Sendable {
     public var couplingState: CouplingState
     public var personState: PersonState
     public var worldState: WorldState
+    public var radioState: RadioState
+
+    public init(
+        phoneState: PhoneState,
+        couplingState: CouplingState,
+        personState: PersonState,
+        worldState: WorldState,
+        radioState: RadioState = RadioState()
+    ) {
+        self.phoneState = phoneState
+        self.couplingState = couplingState
+        self.personState = personState
+        self.worldState = worldState
+        self.radioState = radioState
+    }
 }
 
 /// Models phone state vs. phone<->person coupling vs. person state vs. world instruments without inventing certainty.
@@ -170,6 +185,20 @@ public final class SomaSensorCollector {
         }
 
         let world = WorldState(pressureHpa: pressureHpa)
-        return SomaSnapshotDraft(phoneState: phone, couplingState: coupling, personState: person, worldState: world)
+        // iOS withholds raw cell tower IDs, Wi-Fi scan lists, and GNSS constellation details;
+        // record them explicitly as "unavailable" rather than omitting them.
+        let radio = RadioState(
+            cell: .unavailable,
+            wifi: .unavailable,
+            bluetooth: .unavailable,
+            satellite: .unavailable
+        )
+        return SomaSnapshotDraft(
+            phoneState: phone,
+            couplingState: coupling,
+            personState: person,
+            worldState: world,
+            radioState: radio
+        )
     }
 }

@@ -148,6 +148,7 @@ class SomaObservationQueue(
         couplingState: CouplingState,
         personState: PersonState,
         worldState: WorldState = WorldState(),
+        radioState: RadioState? = null,
     ): SignedSomaObservation {
         val nextSeq = state.lastSeq + 1
         val window = SomaObservationWindow(
@@ -159,6 +160,7 @@ class SomaObservationQueue(
             couplingState = couplingState,
             personState = personState,
             worldState = worldState,
+            radioState = radioState,
         )
         val signed = signer.signObservation(window)
         state = state.copy(

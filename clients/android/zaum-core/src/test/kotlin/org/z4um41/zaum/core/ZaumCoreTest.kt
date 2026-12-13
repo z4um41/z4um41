@@ -192,6 +192,40 @@ class ZaumCoreTest {
     }
 
     @Test
+    fun radioStateEncodesUnavailableAndObservedSignalsCanonically() {
+        val radio = RadioState(
+            cell = RadioSignal.Unavailable,
+            wifi = RadioSignal.Observed(
+                listOf(
+                    JsonObject(
+                        mapOf(
+                            "bssid_sha256" to JsonPrimitive("a".repeat(64)),
+                            "rssi_dbm" to JsonPrimitive(-61),
+                        ),
+                    ),
+                ),
+            ),
+            bluetooth = RadioSignal.Observed(emptyList()),
+            satellite = RadioSignal.Unavailable,
+        )
+        val canon = CanonicalJSON.serialize(radio.toJsonElement())
+        assertEquals(
+            """{"bluetooth":[],"cell":"unavailable","satellite":"unavailable","wifi":[{"bssid_sha256":"${"a".repeat(64)}","rssi_dbm":-61}]}""",
+            canon,
+        )
+        val encoded = ZaumJson.encodeToString(RadioState.serializer(), radio)
+        val decoded = ZaumJson.decodeFromString(RadioState.serializer(), encoded)
+        assertEquals(radio, decoded)
+
+        assertThrows(kotlinx.serialization.SerializationException::class.java) {
+            ZaumJson.decodeFromString(
+                RadioState.serializer(),
+                """{"cell":"absent","wifi":"unavailable","bluetooth":"unavailable","satellite":"unavailable"}""",
+            )
+        }
+    }
+
+    @Test
     fun emitsVerifiableSignedObservationFixtureWhenEnvSet() {
         val signer = SomaSigner(InMemoryDeviceKeyStore())
         val queue = SomaObservationQueue(deviceId = "android-cross-check", signer = signer)
@@ -217,6 +251,31 @@ class ZaumCoreTest {
                 locationConfidence = 0.85,
             ),
             worldState = WorldState(pressureHpa = 1014.2),
+            radioState = RadioState(
+                cell = RadioSignal.Observed(
+                    listOf(
+                        JsonObject(
+                            mapOf(
+                                "mcc" to JsonPrimitive(310),
+                                "mnc" to JsonPrimitive(410),
+                                "rssi_dbm" to JsonPrimitive(-85),
+                            ),
+                        ),
+                    ),
+                ),
+                wifi = RadioSignal.Observed(
+                    listOf(
+                        JsonObject(
+                            mapOf(
+                                "bssid_sha256" to JsonPrimitive("b".repeat(64)),
+                                "rssi_dbm" to JsonPrimitive(-58),
+                            ),
+                        ),
+                    ),
+                ),
+                bluetooth = RadioSignal.Observed(emptyList()),
+                satellite = RadioSignal.Unavailable,
+            ),
         )
         assertTrue(signer.verifyLocal(signed))
         val encoded = CanonicalJSON.serialize(signed.toJsonElement())
