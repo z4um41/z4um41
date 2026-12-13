@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from outsides.common import ZaumOutsideClient
+from .brain import PersonalFaceBrain
 from .handoff import (
     HandoffNotConfiguredError,
     HostControlPlaneHandoff,
@@ -32,6 +33,20 @@ class HandoffRequest(BaseModel):
     invited_by: str = Field(min_length=1, max_length=120)
 
 
+def _resolve_auto_brain(explicit_brain: PersonalFaceBrain | None) -> PersonalFaceBrain | None:
+    if explicit_brain is not None:
+        return explicit_brain
+    brain_mode = os.environ.get("ZAUM_FACE_BRAIN", "").strip().lower()
+    if brain_mode in ("off", "0", "false", "no"):
+        return None
+    if brain_mode in ("auto", "1", "true", "yes", "on", "anthropic", "openai", "huggingface"):
+        if not PersonalFaceBrain.has_configured_provider():
+            return None
+        preferred = brain_mode if brain_mode in ("anthropic", "openai", "huggingface") else None
+        return PersonalFaceBrain(provider=preferred)
+    return None
+
+
 def create_face_app(
     *,
     pipeline: BaseVoicePipeline | None = None,
@@ -41,9 +56,11 @@ def create_face_app(
     greeting: str = DEFAULT_GREETING,
     sms_sender: Any = None,
     twilio_auth_token: str | None = None,
+    brain: PersonalFaceBrain | None = None,
 ) -> FastAPI:
     mode = os.environ.get("ZAUM_VOICE_PIPELINE", "mock")
-    active_pipeline = pipeline or create_pipeline(mode, client=client, greeting=greeting)
+    active_brain = _resolve_auto_brain(brain)
+    active_pipeline = pipeline or create_pipeline(mode, client=client, greeting=greeting, brain=active_brain)
     if handoff is not None:
         active_handoff: OnboardingHandoffHook = handoff
     else:
@@ -55,6 +72,7 @@ def create_face_app(
 
     app = FastAPI(title="ZAUM Unified Voice & Web Face", version="1")
     app.state.pipeline = active_pipeline
+    app.state.brain = active_brain if active_brain is not None else getattr(active_pipeline, "brain", None)
     app.state.client = client
     app.state.handoff = active_handoff
     app.state.pots_policy = pots_policy
