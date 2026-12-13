@@ -257,7 +257,12 @@ store.
 ## Memory
 
 An inside has three memory primitives: episodic (the record itself),
-semantic (embeddings) and graph (speakers, places and times). The indexer
+semantic (embeddings) and graph (speakers, places and times). The graph
+holds exact edges taken from the record and similar edges found by
+embedding when a chunk is written. Passive recall is a bounded walk over
+the edges a caller can see, and each result carries its path. Code scores
+each new chunk for novelty and familiarity; a gate can use those scores to
+decide a wake. The indexer
 writes semantic and graph entries for each message that lands in Matrix,
 keyed by event id. A search returns only what the caller's room
 memberships let it see. Outsides may use the same primitives through the
