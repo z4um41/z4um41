@@ -8,6 +8,13 @@ import copy
 import json
 
 from client.client import memory_operation_id
+from history.graph import (
+    DEFAULT_DECAY,
+    DEFAULT_EDGES_PER_CHUNK,
+    DEFAULT_HOPS,
+    PassiveMemoryGraph,
+    SurpriseGate,
+)
 
 
 def validate(config):
@@ -142,3 +149,57 @@ def retrieve(memory, events, config, *, operation: str = None, dialogue_history=
             search.update(status='error', error_type=type(error).__name__, error=str(error))
         result['searches'].append(search)
     return result
+
+
+def graph_retrieve(
+    graph: PassiveMemoryGraph,
+    searcher_id: str,
+    events,
+    *,
+    tier: str = 'shared',
+    owner_being: str = None,
+    hops: int = DEFAULT_HOPS,
+    edges_per_chunk: int = DEFAULT_EDGES_PER_CHUNK,
+    decay: float = DEFAULT_DECAY,
+    edge_kinds=None,
+    record_context: bool = True,
+):
+    """Run incremental passive-graph recall over a searcher's visible graph.
+
+    Accepts either raw event/chunk ID strings or event dicts carrying 'chunk_id'
+    or 'event_id'. Returns a JSON-serializable passive-memory payload marked as
+    recalled history, preserving full backward compatibility with retrieve().
+    """
+    if not isinstance(graph, PassiveMemoryGraph):
+        raise TypeError('graph_retrieve requires a PassiveMemoryGraph instance')
+    event_ids = []
+    for item in events:
+        if isinstance(item, str):
+            event_ids.append(item)
+        elif isinstance(item, dict):
+            ref = item.get('chunk_id') or item.get('event_id')
+            if isinstance(ref, str) and ref:
+                event_ids.append(ref)
+        else:
+            raise ValueError('each event must be an ID string or a dict with chunk_id/event_id')
+
+    wake_result = graph.wake(
+        searcher_id,
+        event_ids,
+        tier=tier,
+        owner_being=owner_being,
+        hops=hops,
+        edges_per_chunk=edges_per_chunk,
+        decay=decay,
+        edge_kinds=edge_kinds,
+        record_context=record_context,
+    )
+    payload = wake_result.to_dict()
+    return {
+        'status': 'ok',
+        'kind': 'recalled_history_not_new_observation',
+        'query_source': 'passive_memory_graph_walk; no inference',
+        'retrieved_at': datetime.now(timezone.utc).isoformat(),
+        **payload,
+        'matches': payload['walk']['results'],
+    }
