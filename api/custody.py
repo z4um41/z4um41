@@ -389,6 +389,13 @@ class CustodyStore:
         return {"request_id": request_id, "decision": decision, "receipt_event_id": receipt_event_id}
 
     async def decide_action(self, request_id: str, actor: str, body: ActionDecisionRequest) -> dict[str, Any]:
+        if not isinstance(actor, str) or not actor.startswith("owner:") or len(actor) <= len("owner:"):
+            raise Failure(
+                403,
+                "action-decision",
+                "Only the owner principal may decide outside action requests or issue standing grants",
+                cause="no_grant",
+            )
         async with self.pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow("SELECT * FROM api.outside_action_requests WHERE request_id=$1 FOR UPDATE", request_id)
             if row is None:
