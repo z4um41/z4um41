@@ -146,6 +146,17 @@ services:
     environment:
       ZAUM_VOICE_PIPELINE: ${ZAUM_VOICE_PIPELINE:-mock}
       ZAUM_API_URL: http://zaum-api:8000
+      ZAUM_FACE_BRAIN: ${ZAUM_FACE_BRAIN:-auto}
+      ZAUM_FACE_MODEL: ${ZAUM_FACE_MODEL:-}
+      ZAUM_FACE_MEMORY_DIR: /data/face_memory
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      ELEVENLABS_MODEL_ID: ${ELEVENLABS_MODEL_ID:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
     ports:
       - "8090:8090"
     healthcheck:

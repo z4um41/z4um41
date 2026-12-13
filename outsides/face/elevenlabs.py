@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from outsides.common import ZaumOutsideClient
+from .brain import PersonalFaceBrain, transcribe_audio_openai
 from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, VoiceTurnResult
 
 ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1"
@@ -43,6 +44,9 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         output_format: str = DEFAULT_ELEVENLABS_OUTPUT_FORMAT,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_s: float = 30.0,
+        brain: PersonalFaceBrain | None = None,
+        stt_api_key: str | None = None,
+        stt_transport: httpx.AsyncBaseTransport | None = None,
     ):
         resolved_key = (
             api_key if api_key is not None else os.environ.get("ELEVENLABS_API_KEY", "")
@@ -60,6 +64,22 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         self.output_format = output_format
         self._transport = transport
         self._timeout_s = timeout_s
+        if brain is not None:
+            self.brain: PersonalFaceBrain | None = brain
+        elif (
+            os.environ.get("ZAUM_FACE_BRAIN", "").strip().lower() == "auto"
+            and PersonalFaceBrain.has_configured_provider()
+        ):
+            self.brain = PersonalFaceBrain()
+        else:
+            self.brain = None
+        if stt_api_key is not None:
+            self._stt_api_key = stt_api_key.strip()
+        elif self.brain is not None:
+            self._stt_api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+        else:
+            self._stt_api_key = ""
+        self._stt_transport = stt_transport
 
     async def synthesize(self, text: str, *, output_format: str | None = None) -> tuple[str, str]:
         fmt = output_format or self.output_format
@@ -101,16 +121,26 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         receipt = None
         if self.client is not None:
             receipt = await self.client.post_dialogue(text, transaction_id=txn_id)
+        if self.brain is not None:
+            brain_reply = await self.brain.respond(text)
+            reply = brain_reply.text
+            meta: dict[str, Any] | None = {
+                **({"receipt": receipt} if receipt else {}),
+                "brain": brain_reply.meta,
+            }
+        elif receipt is not None:
             reply = f"Received ({receipt.get('event_id', 'ok')}): {text}"
+            meta = {"receipt": receipt}
         else:
             reply = f"I heard you: {text}"
+            meta = None
         audio_b64, audio_mime = await self.synthesize(reply, output_format=output_format)
         return VoiceTurnResult(
             user_text=text,
             reply_text=reply,
             audio_b64=audio_b64,
             audio_mime=audio_mime,
-            meta={"receipt": receipt} if receipt else None,
+            meta=meta,
         )
 
     async def handle_audio(
@@ -121,7 +151,17 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         txn_id: str | None = None,
         output_format: str | None = None,
     ) -> VoiceTurnResult:
-        decoded = audio_bytes.decode("utf-8", errors="ignore").strip() or f"<{len(audio_bytes)} bytes {mime_type}>"
+        if self._stt_api_key:
+            transcribed = await transcribe_audio_openai(
+                audio_bytes,
+                mime_type=mime_type,
+                api_key=self._stt_api_key,
+                transport=self._stt_transport,
+                timeout_s=self._timeout_s,
+            )
+            decoded = transcribed or f"<{len(audio_bytes)} bytes {mime_type}>"
+        else:
+            decoded = audio_bytes.decode("utf-8", errors="ignore").strip() or f"<{len(audio_bytes)} bytes {mime_type}>"
         resolved_fmt = output_format
         if resolved_fmt is None and mime_type == "audio/mulaw":
             resolved_fmt = "ulaw_8000"

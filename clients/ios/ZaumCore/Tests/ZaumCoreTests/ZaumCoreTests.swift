@@ -125,6 +125,33 @@ struct ZaumCoreTests {
         #expect(ev.mode == "mock")
     }
 
+    @Test("VoiceFaceClient decodes greeting audio_b64 and delivers audio to transcript and onAssistantSpeech")
+    @MainActor
+    func greetingAudioPlaybackWiring() throws {
+        let rawAudio = Data([0x49, 0x44, 0x33, 0x04, 0x00])
+        let greetingJSON = """
+        {"type":"greeting","text":"Welcome back.","mode":"elevenlabs","greeting":"Welcome back.","audio_b64":"\(rawAudio.base64EncodedString())","audio_mime":"audio/mpeg"}
+        """
+        let event = try JSONDecoder().decode(VoiceEvent.self, from: Data(greetingJSON.utf8))
+        let client = VoiceFaceClient()
+        var spokenText: String?
+        var spokenAudio: Data?
+        client.onAssistantSpeech = { text, audio in
+            spokenText = text
+            spokenAudio = audio
+        }
+
+        client.handleEvent(event)
+
+        #expect(client.connectionState == .live(mode: "elevenlabs"))
+        #expect(client.transcript.count == 1)
+        #expect(client.transcript.first?.role == .zaum)
+        #expect(client.transcript.first?.text == "Welcome back.")
+        #expect(client.transcript.first?.audioData == rawAudio)
+        #expect(spokenText == "Welcome back.")
+        #expect(spokenAudio == rawAudio)
+    }
+
     @Test("RadioState encodes platform-withheld signals as unavailable and round-trips through CanonicalJSON")
     @MainActor
     func radioStateCanonicalJSONAndCollectorDefaults() throws {
