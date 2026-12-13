@@ -1,0 +1,70 @@
+display_information:
+  name: ZAUM
+  description: Your personal assistant in a direct message, running on your company's own infrastructure.
+  long_description: >-
+    Each person's own ZAUM Prime in a direct message with that person only. Reads connected
+    workspace tools read-only as the signed-in person, answers in threads, proposes external
+    writes with explicit Confirm/Edit/Skip buttons, and routes channel mentions back to your
+    private direct message.
+  background_color: "#1f2937"
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: ZAUM
+    always_online: true
+  agent_view:
+    agent_description: >-
+      Your personal ZAUM assistant. Answers immediately, checks connected tools as you,
+      and follows up in the thread.
+  shortcuts:
+    - name: Ask ZAUM about this
+      type: message
+      callback_id: ask_zaum
+      description: Send this message and its thread to your ZAUM DM and ask about it.
+oauth_config:
+  redirect_urls:
+    - https://YOUR_ZAUM_HOST/me/slack/callback
+  scopes:
+    user:
+      - search:read
+      - channels:history
+      - groups:history
+      - im:history
+      - mpim:history
+      - channels:read
+      - groups:read
+      - im:read
+      - mpim:read
+      - users:read
+      - reactions:read
+    bot:
+      - assistant:write
+      - commands
+      - files:read
+      - reactions:read
+      - app_mentions:read
+      - im:history
+      - im:read
+      - im:write
+      - chat:write
+      - users:read
+settings:
+  event_subscriptions:
+    request_url: https://YOUR_ZAUM_HOST/slack/events
+    bot_events:
+      - app_mention
+      - message.im
+      - agent_session_stopped
+      - app_home_opened
+      - app_context_changed
+      - reaction_added
+      - reaction_removed
+  interactivity:
+    is_enabled: true
+    request_url: https://YOUR_ZAUM_HOST/slack/interactivity
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
