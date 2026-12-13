@@ -124,6 +124,7 @@ async def transcribe_audio_openai(
     mime_type: str = "audio/wav",
     api_key: str | None = None,
     model: str = DEFAULT_WHISPER_MODEL,
+    language: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     timeout_s: float = 30.0,
 ) -> str:
@@ -138,7 +139,12 @@ async def transcribe_audio_openai(
     filename = _MIME_EXTENSIONS.get(mime_type.lower().split(";")[0].strip(), "audio.wav")
     headers = {"Authorization": f"Bearer {resolved_key}"}
     files = {"file": (filename, audio_bytes, mime_type)}
-    data = {"model": model}
+    data: dict[str, str] = {"model": model}
+    resolved_lang = (
+        language if language is not None else os.environ.get("ZAUM_STT_LANGUAGE", "en")
+    ).strip()
+    if resolved_lang:
+        data["language"] = resolved_lang
     async with httpx.AsyncClient(transport=transport, timeout=timeout_s) as http:
         resp = await http.post(OPENAI_TRANSCRIPTIONS_URL, headers=headers, data=data, files=files)
         resp.raise_for_status()
