@@ -1,6 +1,7 @@
 import AVFoundation
 import Speech
 import SwiftUI
+import UIKit
 import ZaumCore
 
 struct VoiceFaceView: View {
@@ -21,14 +22,16 @@ struct VoiceFaceView: View {
     @State private var awaitingTurnDecision: Bool = false
     @State private var waitingForMoreThought: Bool = false
     @State private var lastCheckedText: String = ""
+    @State private var bargeInPrefix: String = ""
     @State private var speechRecognizerUnavailable: Bool = false
+    @State private var openGraceTask: Task<Void, Never>?
+    @State private var hasRequestedOpening: Bool = false
+    @State private var showResetMemoryConfirm: Bool = false
 
     // Fallback AVAudioRecorder + Whisper WAV state
     @State private var recorder: AVAudioRecorder?
     @State private var recordingURL: URL?
     @State private var vadTask: Task<Void, Never>?
-    @State private var bargeInRecorder: AVAudioRecorder?
-    @State private var bargeInTask: Task<Void, Never>?
 
     var body: some View {
         @Bindable var state = appState
@@ -77,8 +80,28 @@ struct VoiceFaceView: View {
             }
             .navigationTitle("Voice Face")
             .onAppear {
+                UIApplication.shared.isIdleTimerDisabled = handsFreeActive
+                appState.enableVoiceBargeIn = handsFreeActive
                 appState.onAssistantSpeechFinished = {
                     resumeHandsFreeAfterCooldown()
+                }
+                appState.onAssistantBargeIn = { heardPrefix in
+                    guard handsFreeActive else { return }
+                    bargeInPrefix = heardPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                    startListeningCycle()
+                }
+                appState.voiceClient.onReady = {
+                    scheduleContextualOpen()
+                }
+                appState.voiceClient.onResetAck = { scope in
+                    appState.stopSpeech(interrupted: false)
+                    cancelActiveRecording()
+                    hasRequestedOpening = false
+                    if scope == "memory" || scope == "conversation" {
+                        scheduleContextualOpen(delayMs: 250)
+                    } else if handsFreeActive {
+                        resumeHandsFreeAfterCooldown()
+                    }
                 }
                 appState.voiceClient.onTurnWait = { _, _ in
                     awaitingTurnDecision = false
@@ -91,17 +114,17 @@ struct VoiceFaceView: View {
                     speechDetected = false
                     lastSpeechUpdate = nil
                 }
+                if handsFreeActive && !appState.isAssistantSpeaking && !isRecording && !appState.voiceClient.isAwaitingReply {
+                    if case .live = appState.voiceClient.connectionState, !hasRequestedOpening {
+                        scheduleContextualOpen()
+                    } else {
+                        resumeHandsFreeAfterCooldown()
+                    }
+                }
             }
             .onChange(of: appState.isAssistantSpeaking) { _, speaking in
-                if speaking {
-                    if isRecording {
-                        cancelActiveRecording()
-                    }
-                    if handsFreeActive {
-                        startBargeInMonitor()
-                    }
-                } else {
-                    stopBargeInMonitor()
+                if speaking && isRecording {
+                    cancelActiveRecording()
                 }
             }
             .onChange(of: appState.voiceClient.isAwaitingReply) { wasWaiting, nowWaiting in
@@ -112,20 +135,59 @@ struct VoiceFaceView: View {
                     }
                 }
             }
+            .onChange(of: handsFreeActive) { _, active in
+                UIApplication.shared.isIdleTimerDisabled = active
+                appState.enableVoiceBargeIn = active
+            }
             .onDisappear {
+                openGraceTask?.cancel()
+                openGraceTask = nil
+                UIApplication.shared.isIdleTimerDisabled = false
                 stopHandsFree()
             }
+            .alert("Reset ZAUM Memory?", isPresented: $showResetMemoryConfirm) {
+                Button("Reset Memory", role: .destructive) {
+                    appState.stopSpeech(interrupted: false)
+                    cancelActiveRecording()
+                    Task {
+                        try? await appState.voiceClient.sendReset(scope: "memory")
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This clears persisted conversation turns, extracted facts, bio, and session state for a fresh test.")
+            }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("New Conversation (Keep Bio)") {
+                            appState.stopSpeech(interrupted: false)
+                            cancelActiveRecording()
+                            Task {
+                                try? await appState.voiceClient.sendReset(scope: "conversation")
+                            }
+                        }
+                        Button("Clear Chat Screen") {
+                            appState.voiceClient.clearLocalTranscript()
+                        }
+                        Button("Full Wipe (Turns + Bio + Facts)…", role: .destructive) {
+                            showResetMemoryConfirm = true
+                        }
+                        Divider()
+                        Button("Reconnect Voice") {
+                            hasRequestedOpening = false
+                            appState.connectVoice()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption)
+                    }
+                    .accessibilityLabel("Reset or Reconnect")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Toggle("TTS", isOn: $state.speechOutputEnabled)
                         .toggleStyle(.button)
                         .font(.caption)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Reconnect") {
-                        appState.connectVoice()
-                    }
-                    .font(.caption)
                 }
             }
         }
@@ -228,10 +290,11 @@ struct VoiceFaceView: View {
                 handleOrbTap()
             } label: {
                 ZStack {
+                    let activeLevel = appState.isAssistantSpeaking ? appState.bargeInVoiceLevel : voiceLevel
                     Circle()
-                        .fill(orbColor.opacity(isRecording ? 0.25 : 0.14))
-                        .frame(width: 84 + voiceLevel * 28, height: 84 + voiceLevel * 28)
-                        .animation(.easeOut(duration: 0.1), value: voiceLevel)
+                        .fill(orbColor.opacity((isRecording || appState.isAssistantSpeaking) ? 0.25 : 0.14))
+                        .frame(width: 84 + activeLevel * 28, height: 84 + activeLevel * 28)
+                        .animation(.easeOut(duration: 0.1), value: activeLevel)
                     Circle()
                         .fill(orbColor)
                         .frame(width: 68, height: 68)
@@ -276,7 +339,7 @@ struct VoiceFaceView: View {
     }
 
     private var orbCaption: String {
-        if appState.isAssistantSpeaking { return "Speaking… just talk to interrupt" }
+        if appState.isAssistantSpeaking { return "Speaking… just talk (or tap) to interrupt" }
         if appState.voiceClient.isAwaitingReply { return "Thinking…" }
         if waitingForMoreThought { return "Listening… finish your thought" }
         if speechDetected { return usingLiveSpeech ? "Hearing you live… (tap to send)" : "Hearing you… (auto-sends on pause)" }
@@ -301,6 +364,27 @@ struct VoiceFaceView: View {
         .background(Color(.systemBackground))
     }
 
+    private func scheduleContextualOpen(delayMs: Int = 750) {
+        openGraceTask?.cancel()
+        hasRequestedOpening = true
+        if handsFreeActive && !isRecording && !appState.isAssistantSpeaking {
+            startListeningCycle()
+        }
+        openGraceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            guard !Task.isCancelled else { return }
+            let userAlreadySpeaking = speechDetected
+                || !appState.voiceClient.livePartialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard !userAlreadySpeaking,
+                  !appState.isAssistantSpeaking,
+                  !appState.voiceClient.isAwaitingReply
+            else {
+                return
+            }
+            try? await appState.voiceClient.sendOpen()
+        }
+    }
+
     private func sendTextTurn() {
         let msg = draftText
         draftText = ""
@@ -313,7 +397,7 @@ struct VoiceFaceView: View {
     private func handleOrbTap() {
         // 1. If ZAUM is speaking, tap interrupts and immediately listens.
         if appState.isAssistantSpeaking {
-            appState.stopSpeech()
+            appState.stopSpeech(interrupted: true)
             handsFreeActive = true
             startListeningCycle()
             return
@@ -384,6 +468,7 @@ struct VoiceFaceView: View {
         awaitingTurnDecision = false
         waitingForMoreThought = false
         lastCheckedText = ""
+        bargeInPrefix = ""
         if clearLivePartial {
             appState.voiceClient.livePartialText = ""
         }
@@ -391,76 +476,8 @@ struct VoiceFaceView: View {
 
     private func stopHandsFree() {
         handsFreeActive = false
-        stopBargeInMonitor()
+        appState.enableVoiceBargeIn = false
         cancelActiveRecording()
-    }
-
-    private func stopBargeInMonitor() {
-        bargeInTask?.cancel()
-        bargeInTask = nil
-        bargeInRecorder?.stop()
-        bargeInRecorder = nil
-    }
-
-    private func startBargeInMonitor() {
-        stopBargeInMonitor()
-        guard handsFreeActive, appState.isAssistantSpeaking else { return }
-        bargeInTask = Task { @MainActor in
-            // Let playback stabilize so speaker attack doesn't self-trigger.
-            try? await Task.sleep(for: .milliseconds(550))
-            guard !Task.isCancelled, handsFreeActive, appState.isAssistantSpeaking else { return }
-            let audioSession = AVAudioSession.sharedInstance()
-            try? audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
-            try? audioSession.setActive(true)
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("zaum-bargein.wav")
-            let settings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatLinearPCM),
-                AVSampleRateKey: 16000,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-            ]
-            guard let rec = try? AVAudioRecorder(url: url, settings: settings) else { return }
-            rec.isMeteringEnabled = true
-            rec.record()
-            self.bargeInRecorder = rec
-
-            // Calibrate playback echo baseline for 300ms, then require sustained user voice above it.
-            var baselineSamples: [Float] = []
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled, handsFreeActive, appState.isAssistantSpeaking else {
-                    stopBargeInMonitor()
-                    return
-                }
-                rec.updateMeters()
-                let p = rec.averagePower(forChannel: 0)
-                if p > -120.0 { baselineSamples.append(p) }
-            }
-            let echoFloor = baselineSamples.max() ?? -30.0
-            let triggerDb = min(-6.0, max(-18.0, echoFloor + 10.0))
-            var hotCount = 0
-
-            while !Task.isCancelled && handsFreeActive && appState.isAssistantSpeaking {
-                rec.updateMeters()
-                let power = rec.averagePower(forChannel: 0)
-                if power > triggerDb {
-                    hotCount += 1
-                    if hotCount >= 3 {
-                        stopBargeInMonitor()
-                        try? FileManager.default.removeItem(at: url)
-                        appState.stopSpeech()
-                        startListeningCycle()
-                        return
-                    }
-                } else {
-                    hotCount = 0
-                }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            stopBargeInMonitor()
-            try? FileManager.default.removeItem(at: url)
-        }
     }
 
     private func startListeningCycle() {
@@ -561,14 +578,21 @@ struct VoiceFaceView: View {
             self.awaitingTurnDecision = false
             self.waitingForMoreThought = false
             self.lastCheckedText = ""
-            self.appState.voiceClient.livePartialText = ""
+            if !bargeInPrefix.isEmpty {
+                self.appState.voiceClient.livePartialText = bargeInPrefix
+                self.speechDetected = true
+                self.lastSpeechUpdate = Date()
+            } else {
+                self.appState.voiceClient.livePartialText = ""
+            }
 
             let task = Self.startRecognitionTask(recognizer: recognizer, request: request) { formatted, isFinal, hasError in
                 Task { @MainActor in
                     guard isRecording && usingLiveSpeech && !appState.isAssistantSpeaking else { return }
                     if let text = formatted, !text.isEmpty {
-                        let changed = text != appState.voiceClient.livePartialText
-                        appState.voiceClient.livePartialText = text
+                        let combined = bargeInPrefix.isEmpty ? text : "\(bargeInPrefix) \(text)"
+                        let changed = combined != appState.voiceClient.livePartialText
+                        appState.voiceClient.livePartialText = combined
                         speechDetected = true
                         if changed {
                             lastSpeechUpdate = Date()
@@ -576,7 +600,7 @@ struct VoiceFaceView: View {
                             lastCheckedText = ""
                         }
                         if isFinal && !awaitingTurnDecision && !appState.voiceClient.isAwaitingReply {
-                            submitPartialTranscript(text, silenceMs: 3200)
+                            submitPartialTranscript(combined, silenceMs: 3600)
                             return
                         }
                     }
@@ -639,9 +663,9 @@ struct VoiceFaceView: View {
                    !appState.isAssistantSpeaking
                 {
                     let silenceMs = Int(Date().timeIntervalSince(lastUpdate) * 1000)
-                    if !waitingForMoreThought && silenceMs >= 1200 && currentText != lastCheckedText {
+                    if !waitingForMoreThought && silenceMs >= 1500 && currentText != lastCheckedText {
                         submitPartialTranscript(currentText, silenceMs: silenceMs)
-                    } else if waitingForMoreThought && silenceMs >= 3200 {
+                    } else if waitingForMoreThought && silenceMs >= 3600 {
                         submitPartialTranscript(currentText, silenceMs: silenceMs)
                     }
                 }

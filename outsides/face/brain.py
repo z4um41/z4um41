@@ -260,6 +260,9 @@ class PersonalFaceBrain:
         self.memory_dir: Path | None = Path(resolved_dir) if resolved_dir else None
         self._turns_path: Path | None = self.memory_dir / "turns.jsonl" if self.memory_dir else None
         self._facts_path: Path | None = self.memory_dir / "facts.json" if self.memory_dir else None
+        self._session_state_path: Path | None = self.memory_dir / "session_state.json" if self.memory_dir else None
+        self._web_transport = web_transport
+        self._passphrase_record = passphrase_record
 
         detected_provider, api_key = detect_configured_provider(
             anthropic_api_key=anthropic_api_key,
@@ -288,7 +291,10 @@ class PersonalFaceBrain:
         self._base_system_prompt = (
             system_prompt
             or "You are Zaum, a concise, grounded personal voice assistant. "
-               "Reply naturally in a few clear spoken sentences. Use recalled memory and user facts when relevant."
+               "You are connected live to the user's Voice Face with hands-free listening, "
+               "voice barge-in interruption (the user can interrupt you at any time just by speaking), "
+               "persistent memory, bio, contacts, schedule, and web search. "
+               "Reply naturally in a few clear spoken sentences. If interrupted, pick up naturally from what the user just said."
         )
 
         self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
@@ -299,6 +305,7 @@ class PersonalFaceBrain:
         )
         self.turns: list[BrainTurn] = []
         self.facts: list[dict[str, str]] = []
+        self.last_app_open_at: str | None = None
         self._load_persisted_memory()
 
         self.tools = FaceToolRegistry(
@@ -336,6 +343,13 @@ class PersonalFaceBrain:
                     self.facts = [f for f in raw if isinstance(f, dict)]
             except (json.JSONDecodeError, OSError):
                 self.facts = []
+        if self._session_state_path and self._session_state_path.is_file():
+            try:
+                state = json.loads(self._session_state_path.read_text(encoding="utf-8"))
+                if isinstance(state, dict) and isinstance(state.get("last_app_open_at"), str):
+                    self.last_app_open_at = state["last_app_open_at"]
+            except (json.JSONDecodeError, OSError):
+                self.last_app_open_at = None
         if self._turns_path and self._turns_path.is_file():
             for line in self._turns_path.read_text(encoding="utf-8").splitlines():
                 line = line.strip()
@@ -450,8 +464,181 @@ class PersonalFaceBrain:
             return " ".join(parts)
         return None
 
-    def _build_system_prompt(self, recalled: Sequence[str]) -> str:
+    def _save_session_state(self) -> None:
+        if self._session_state_path is None:
+            return
+        assert self.memory_dir is not None
+        self.memory_dir.mkdir(parents=True, exist_ok=True)
+        self._session_state_path.write_text(
+            json.dumps({"last_app_open_at": self.last_app_open_at}, indent=2),
+            encoding="utf-8",
+        )
+
+    @staticmethod
+    def _parse_iso(ts: str | None) -> datetime | None:
+        if not ts:
+            return None
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _format_elapsed(seconds: float | None) -> str:
+        if seconds is None:
+            return "never"
+        s = max(0, int(round(seconds)))
+        if s < 15:
+            return "just now"
+        if s < 90:
+            return f"{s} seconds ago"
+        mins = s // 60
+        if mins < 60:
+            return f"{mins} minute{'s' if mins != 1 else ''} ago"
+        hours = mins // 60
+        rem_mins = mins % 60
+        if hours < 24:
+            if rem_mins:
+                return f"{hours}h {rem_mins}m ago"
+            return f"{hours} hour{'s' if hours != 1 else ''} ago"
+        days = hours // 24
+        return f"{days} day{'s' if days != 1 else ''} ago"
+
+    def situational_awareness(self, *, now: datetime | None = None) -> dict[str, Any]:
+        """Build live temporal & conversational situational awareness for context injection."""
+        cur = now or datetime.now(timezone.utc)
+        last_open_dt = self._parse_iso(self.last_app_open_at)
+        last_user = next((t for t in reversed(self.turns) if t.role == "user"), None)
+        last_assistant = next((t for t in reversed(self.turns) if t.role == "assistant"), None)
+        last_any = self.turns[-1] if self.turns else None
+
+        last_user_dt = self._parse_iso(last_user.timestamp) if last_user else None
+        last_assistant_dt = self._parse_iso(last_assistant.timestamp) if last_assistant else None
+        last_any_dt = self._parse_iso(last_any.timestamp) if last_any else None
+
+        sec_open = (cur - last_open_dt).total_seconds() if last_open_dt else None
+        sec_user = (cur - last_user_dt).total_seconds() if last_user_dt else None
+        sec_assistant = (cur - last_assistant_dt).total_seconds() if last_assistant_dt else None
+        sec_last_turn = (cur - last_any_dt).total_seconds() if last_any_dt else None
+
+        return {
+            "current_time_utc": cur.isoformat(),
+            "last_app_open_at": self.last_app_open_at,
+            "seconds_since_last_app_open": round(sec_open, 1) if sec_open is not None else None,
+            "time_since_last_app_open": self._format_elapsed(sec_open),
+            "last_user_speech_at": last_user.timestamp if last_user else None,
+            "seconds_since_last_user_speech": round(sec_user, 1) if sec_user is not None else None,
+            "time_since_last_user_speech": self._format_elapsed(sec_user),
+            "last_assistant_speech_at": last_assistant.timestamp if last_assistant else None,
+            "seconds_since_last_assistant_speech": round(sec_assistant, 1) if sec_assistant is not None else None,
+            "time_since_last_assistant_speech": self._format_elapsed(sec_assistant),
+            "seconds_since_last_turn": round(sec_last_turn, 1) if sec_last_turn is not None else None,
+            "time_since_last_turn": self._format_elapsed(sec_last_turn),
+            "last_turn_role": last_any.role if last_any else None,
+            "last_turn_preview": last_any.text[:140] if last_any else None,
+            "total_turns": len(self.turns),
+        }
+
+    def recent_history(self, limit: int = 12) -> list[dict[str, str]]:
+        return [
+            {"role": t.role, "text": t.text, "timestamp": t.timestamp}
+            for t in self.turns[-limit:]
+        ]
+
+    def reset_conversation(self) -> dict[str, Any]:
+        """Clear conversation turns & session timer while preserving user bio, facts, contacts, and schedule."""
+        self.turns = []
+        self.last_app_open_at = None
+        self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
+        self.graph.register_searcher(
+            self._SEARCHER_ID,
+            being=self._BEING,
+            can_read_private=True,
+        )
+        if self.memory_dir is not None and self.memory_dir.exists():
+            for name in ("turns.jsonl", "session_state.json"):
+                p = self.memory_dir / name
+                if p.is_file():
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+        self.tools = FaceToolRegistry(
+            memory_dir=self.memory_dir,
+            graph=self.graph,
+            searcher_id=self._SEARCHER_ID,
+            turns_provider=lambda: self.turns,
+            transport=self._web_transport if self._web_transport is not None else self._transport,
+            passphrase_record=self._passphrase_record,
+        )
+        self.inside = ContinuousFaceInside(
+            memory_dir=self.memory_dir,
+            graph=self.graph,
+            tools=self.tools,
+            provider=self.provider,
+            model=self.model,
+            rung1_handler=self._rung1_llm_reply,
+        )
+        return {"status": "reset_conversation", "turns": 0, "facts": len(self.facts)}
+
+    def reset_memory(self) -> dict[str, Any]:
+        """Wipe persisted Face memory/bio/session state for clean-slate testing."""
+        self.turns = []
+        self.facts = []
+        self.last_app_open_at = None
+        self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
+        self.graph.register_searcher(
+            self._SEARCHER_ID,
+            being=self._BEING,
+            can_read_private=True,
+        )
+        if self.memory_dir is not None and self.memory_dir.exists():
+            for name in (
+                "turns.jsonl",
+                "facts.json",
+                "session_state.json",
+                "bio.json",
+                "contacts.json",
+                "schedule.json",
+            ):
+                p = self.memory_dir / name
+                if p.is_file():
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+        self.tools = FaceToolRegistry(
+            memory_dir=self.memory_dir,
+            graph=self.graph,
+            searcher_id=self._SEARCHER_ID,
+            turns_provider=lambda: self.turns,
+            transport=self._web_transport if self._web_transport is not None else self._transport,
+            passphrase_record=self._passphrase_record,
+        )
+        self.inside = ContinuousFaceInside(
+            memory_dir=self.memory_dir,
+            graph=self.graph,
+            tools=self.tools,
+            provider=self.provider,
+            model=self.model,
+            rung1_handler=self._rung1_llm_reply,
+        )
+        return {"status": "reset", "turns": 0, "facts": 0}
+
+    def _build_system_prompt(self, recalled: Sequence[str], *, awareness: Mapping[str, Any] | None = None) -> str:
         sections = [self._base_system_prompt]
+        sa = awareness if awareness is not None else self.situational_awareness()
+        sa_lines = [
+            f"- Current UTC time: {sa['current_time_utc']}",
+            f"- Last app open: {sa['time_since_last_app_open']}",
+            f"- Last user speech: {sa['time_since_last_user_speech']}",
+            f"- Last assistant speech: {sa['time_since_last_assistant_speech']}",
+            f"- Total remembered turns: {sa['total_turns']}",
+        ]
+        if sa.get("last_turn_role") and sa.get("last_turn_preview"):
+            sa_lines.append(f"- Last turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
+        sections.append("Situational awareness:\n" + "\n".join(sa_lines))
         sections.extend(self.inside.build_context_sections())
         if self.facts:
             lines = [f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]]
@@ -459,6 +646,80 @@ class PersonalFaceBrain:
         if recalled:
             sections.append("Relevant recalled prior context:\n" + "\n".join(f"- {r}" for r in recalled))
         return "\n\n".join(sections)
+
+    async def plan_opening(
+        self,
+        *,
+        immediate_user_text: str | None = None,
+        silent_window_s: float = 300.0,
+    ) -> BrainReply | None:
+        """Develop a dynamic, non-canned opening from situational awareness + prior context.
+
+        - If the user already spoke immediately on open, respond directly to those words.
+        - If returning quickly (< silent_window_s since last turn), stay silent so it feels like
+          an ongoing human conversation.
+        - Otherwise, let the configured LLM develop a brief, natural, non-canned contextual greeting
+          (or choose [SILENT] if saying nothing is more natural).
+        """
+        sa = self.situational_awareness()
+        self.last_app_open_at = sa["current_time_utc"]
+        self._save_session_state()
+
+        cleaned_immediate = (immediate_user_text or "").strip()
+        if cleaned_immediate:
+            return await self.respond(cleaned_immediate)
+
+        sec_last = sa.get("seconds_since_last_turn")
+        if self.turns and isinstance(sec_last, (int, float)) and sec_last < silent_window_s:
+            return None
+
+        if not self.provider:
+            return None
+
+        system = self._build_system_prompt((), awareness=sa)
+        messages: list[dict[str, str]] = [
+            {"role": "assistant" if t.role == "assistant" else "user", "content": t.text}
+            for t in self.turns[-self.max_history_turns :]
+        ]
+        cue = (
+            "[System event: The user just opened the Voice Face app and has not spoken yet. "
+            "Never use a canned boilerplate greeting. Using the situational awareness (how long it's been "
+            "since last app open and last speech) and prior context, either say a brief, natural 1-sentence "
+            "contextual hello/check-in as if picking up an ongoing human conversation, OR output exactly "
+            "[SILENT] if staying quietly ready for them to speak first is more natural.]"
+        )
+        messages.append({"role": "user", "content": cue})
+
+        if self.provider == "anthropic":
+            raw = await self._call_anthropic(system, messages)
+        elif self.provider == "openai":
+            raw = await self._call_openai_compat(OPENAI_CHAT_URL, system, messages)
+        elif self.provider == "huggingface":
+            raw = await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, messages)
+        else:
+            return None
+
+        reply_text = raw.strip()
+        if not reply_text or "[SILENT]" in reply_text.upper():
+            return None
+
+        reply_turn = BrainTurn(
+            turn_id=f"turn-{len(self.turns) + 1:06d}-a",
+            role="assistant",
+            text=reply_text,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            reply_to=None,
+            provider=self.provider,
+            rung=1,
+        )
+        self._append_turn(reply_turn)
+        return BrainReply(
+            text=reply_text,
+            provider=self.provider,
+            model=self.model,
+            rung=1,
+            meta={"opening": True, "situational_awareness": sa},
+        )
 
     def _recent_messages(self, current_turn_id: str) -> list[dict[str, str]]:
         window = self.turns[-self.max_history_turns :]

@@ -40,12 +40,15 @@ public final class VoiceFaceClient {
     public private(set) var lastTurnWaitReason: String?
     public private(set) var lastSuggestedWaitMs: Int?
     public var onAssistantSpeech: (@MainActor (String, Data?) -> Void)?
+    public var onReady: (@MainActor () -> Void)?
+    public var onResetAck: (@MainActor (String) -> Void)?
     public var onTurnWait: (@MainActor (String, Int) -> Void)?
     public var onTurnIgnore: (@MainActor (String) -> Void)?
 
     private var task: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var lastFaceBaseURL: URL?
+    private var lastContextual: Bool = false
     private var pendingAudioItemID: UUID?
     private var pendingPartialText: String?
     private let session: URLSession
@@ -54,7 +57,7 @@ public final class VoiceFaceClient {
         self.session = session
     }
 
-    public static func webSocketURL(from faceBaseURL: URL) throws -> URL {
+    public static func webSocketURL(from faceBaseURL: URL, contextual: Bool = false) throws -> URL {
         guard var components = URLComponents(url: faceBaseURL, resolvingAgainstBaseURL: false) else {
             throw ZaumAPIError.invalidURL(faceBaseURL.absoluteString)
         }
@@ -70,17 +73,23 @@ public final class VoiceFaceClient {
         }
         let basePath = components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path
         components.path = basePath + "/ws/voice"
+        if contextual {
+            var items = components.queryItems ?? []
+            items.append(URLQueryItem(name: "mode", value: "contextual"))
+            components.queryItems = items
+        }
         guard let wsURL = components.url else {
             throw ZaumAPIError.invalidURL(faceBaseURL.absoluteString)
         }
         return wsURL
     }
 
-    public func connect(faceBaseURL: URL) {
+    public func connect(faceBaseURL: URL, contextual: Bool = false) {
         disconnect()
         lastFaceBaseURL = faceBaseURL
+        lastContextual = contextual
         do {
-            let wsURL = try Self.webSocketURL(from: faceBaseURL)
+            let wsURL = try Self.webSocketURL(from: faceBaseURL, contextual: contextual)
             connectionState = .connecting
             let ws = session.webSocketTask(with: wsURL)
             self.task = ws
@@ -103,10 +112,29 @@ public final class VoiceFaceClient {
             }
         }
         if let url = lastFaceBaseURL {
-            connect(faceBaseURL: url)
+            connect(faceBaseURL: url, contextual: lastContextual)
             return task
         }
         return nil
+    }
+
+    public func clearLocalTranscript() {
+        transcript = []
+        livePartialText = ""
+        pendingPartialText = nil
+        pendingAudioItemID = nil
+    }
+
+    public func updateLatestZaumTranscript(text: String) {
+        guard let idx = transcript.lastIndex(where: { $0.role == .zaum }) else { return }
+        let existing = transcript[idx]
+        transcript[idx] = VoiceTranscriptItem(
+            id: existing.id,
+            role: existing.role,
+            text: text,
+            audioData: existing.audioData,
+            timestamp: existing.timestamp
+        )
     }
 
     public func disconnect() {
@@ -198,6 +226,24 @@ public final class VoiceFaceClient {
         }
     }
 
+    public func sendOpen(immediateText: String? = nil) async throws {
+        guard let ws = ensureConnectedTask() else { return }
+        var payload: [String: String] = ["type": "open"]
+        if let immediate = immediateText?.trimmingCharacters(in: .whitespacesAndNewlines), !immediate.isEmpty {
+            payload["immediate_text"] = immediate
+            isAwaitingReply = true
+        }
+        let data = try JSONEncoder().encode(payload)
+        try await ws.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    public func sendReset(scope: String = "memory") async throws {
+        guard let ws = ensureConnectedTask() else { return }
+        let payload: [String: String] = ["type": "reset", "scope": scope]
+        let data = try JSONEncoder().encode(payload)
+        try await ws.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
     public func interrupt() async throws {
         guard let task else { return }
         let payload = #"{"type":"interrupt"}"#
@@ -230,6 +276,32 @@ public final class VoiceFaceClient {
 
     internal func handleEvent(_ event: VoiceEvent) {
         switch event.type {
+        case "ready":
+            connectionState = .live(mode: event.mode ?? "live")
+            if transcript.isEmpty, let items = event.history, !items.isEmpty {
+                transcript = items.map { item in
+                    let role: VoiceTranscriptItem.Role = item.role == "user" ? .you : (item.role == "assistant" ? .zaum : .system)
+                    return VoiceTranscriptItem(role: role, text: item.text)
+                }
+            }
+            onReady?()
+        case "opening":
+            isAwaitingReply = false
+            if event.silent == true {
+                return
+            }
+            if let spoken = event.userText?.trimmingCharacters(in: .whitespacesAndNewlines), !spoken.isEmpty {
+                transcript.append(VoiceTranscriptItem(role: .you, text: spoken))
+            }
+            let audio = event.audioB64.flatMap { Data(base64Encoded: $0) }
+            if let text = event.text, !text.isEmpty {
+                transcript.append(VoiceTranscriptItem(role: .zaum, text: text, audioData: audio))
+                onAssistantSpeech?(text, audio)
+            }
+        case "reset_ack":
+            isAwaitingReply = false
+            clearLocalTranscript()
+            onResetAck?(event.scope ?? "memory")
         case "greeting":
             connectionState = .live(mode: event.mode ?? "live")
             let audio = event.audioB64.flatMap { Data(base64Encoded: $0) }

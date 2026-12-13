@@ -87,18 +87,80 @@ def create_face_app(
     async def index():
         return render_face_html(greeting=active_pipeline.greeting)
 
+    @app.post("/v1/face/reset")
+    async def face_reset(scope: str = "conversation") -> dict[str, Any]:
+        brain_ref = app.state.brain
+        if brain_ref is None:
+            return {"status": "reset", "turns": 0, "facts": 0}
+        if scope.strip().lower() == "memory":
+            return brain_ref.reset_memory()
+        return brain_ref.reset_conversation()
+
+    async def _synthesize_text(text: str) -> tuple[str, str]:
+        synth = getattr(active_pipeline, "synthesize", None)
+        if callable(synth):
+            return await synth(text)
+        return base64.b64encode(f"MOCK_WAV:{text}".encode("utf-8")).decode("ascii"), "audio/wav"
+
     @app.websocket("/ws/voice")
     async def ws_voice(websocket: WebSocket) -> None:
         await websocket.accept()
-        session = await active_pipeline.start_session()
-        # Outside speaks first immediately on connect.
-        await websocket.send_json({"type": "greeting", "text": session["greeting"], **session})
+        contextual = websocket.query_params.get("mode", "").strip().lower() == "contextual"
+        brain_ref = app.state.brain
+        if contextual:
+            await websocket.send_json({
+                "type": "ready",
+                "mode": active_pipeline.mode,
+                "history": brain_ref.recent_history(12) if brain_ref is not None else [],
+                "situational_awareness": brain_ref.situational_awareness() if brain_ref is not None else {},
+            })
+        else:
+            session = await active_pipeline.start_session()
+            # Legacy mode: outside speaks first immediately on connect.
+            await websocket.send_json({"type": "greeting", "text": session["greeting"], **session})
         try:
             while True:
                 msg = await websocket.receive_json()
                 kind = msg.get("type")
                 if kind == "interrupt":
                     await websocket.send_json({"type": "clear"})
+                elif kind == "open":
+                    immediate = str(msg.get("immediate_text") or "").strip() or None
+                    if brain_ref is not None:
+                        opening = await brain_ref.plan_opening(immediate_user_text=immediate)
+                    elif immediate:
+                        turn = await active_pipeline.handle_text(immediate, txn_id=msg.get("txn_id"))
+                        await websocket.send_json({
+                            "type": "opening",
+                            "silent": False,
+                            "user_text": turn.user_text,
+                            "text": turn.reply_text,
+                            "audio_b64": turn.audio_b64,
+                            "audio_mime": turn.audio_mime,
+                        })
+                        continue
+                    else:
+                        opening = None
+                    if opening is None:
+                        await websocket.send_json({"type": "opening", "silent": True})
+                    else:
+                        audio_b64, audio_mime = await _synthesize_text(opening.text)
+                        await websocket.send_json({
+                            "type": "opening",
+                            "silent": False,
+                            "user_text": immediate or "",
+                            "text": opening.text,
+                            "audio_b64": audio_b64,
+                            "audio_mime": audio_mime,
+                        })
+                elif kind == "reset":
+                    scope = str(msg.get("scope") or "conversation").strip().lower()
+                    if brain_ref is not None:
+                        if scope == "memory":
+                            brain_ref.reset_memory()
+                        elif scope == "conversation":
+                            brain_ref.reset_conversation()
+                    await websocket.send_json({"type": "reset_ack", "scope": scope})
                 elif kind == "text":
                     turn = await active_pipeline.handle_text(str(msg.get("text", "")), txn_id=msg.get("txn_id"))
                     await websocket.send_json({
