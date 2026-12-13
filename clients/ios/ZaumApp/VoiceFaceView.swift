@@ -21,11 +21,14 @@ struct VoiceFaceView: View {
     @State private var awaitingTurnDecision: Bool = false
     @State private var waitingForMoreThought: Bool = false
     @State private var lastCheckedText: String = ""
+    @State private var speechRecognizerUnavailable: Bool = false
 
     // Fallback AVAudioRecorder + Whisper WAV state
     @State private var recorder: AVAudioRecorder?
     @State private var recordingURL: URL?
     @State private var vadTask: Task<Void, Never>?
+    @State private var bargeInRecorder: AVAudioRecorder?
+    @State private var bargeInTask: Task<Void, Never>?
 
     var body: some View {
         @Bindable var state = appState
@@ -90,8 +93,15 @@ struct VoiceFaceView: View {
                 }
             }
             .onChange(of: appState.isAssistantSpeaking) { _, speaking in
-                if speaking && isRecording {
-                    cancelActiveRecording()
+                if speaking {
+                    if isRecording {
+                        cancelActiveRecording()
+                    }
+                    if handsFreeActive {
+                        startBargeInMonitor()
+                    }
+                } else {
+                    stopBargeInMonitor()
                 }
             }
             .onChange(of: appState.voiceClient.isAwaitingReply) { wasWaiting, nowWaiting in
@@ -266,7 +276,7 @@ struct VoiceFaceView: View {
     }
 
     private var orbCaption: String {
-        if appState.isAssistantSpeaking { return "Speaking… Tap to interrupt" }
+        if appState.isAssistantSpeaking { return "Speaking… just talk to interrupt" }
         if appState.voiceClient.isAwaitingReply { return "Thinking…" }
         if waitingForMoreThought { return "Listening… finish your thought" }
         if speechDetected { return usingLiveSpeech ? "Hearing you live… (tap to send)" : "Hearing you… (auto-sends on pause)" }
@@ -381,45 +391,133 @@ struct VoiceFaceView: View {
 
     private func stopHandsFree() {
         handsFreeActive = false
+        stopBargeInMonitor()
         cancelActiveRecording()
+    }
+
+    private func stopBargeInMonitor() {
+        bargeInTask?.cancel()
+        bargeInTask = nil
+        bargeInRecorder?.stop()
+        bargeInRecorder = nil
+    }
+
+    private func startBargeInMonitor() {
+        stopBargeInMonitor()
+        guard handsFreeActive, appState.isAssistantSpeaking else { return }
+        bargeInTask = Task { @MainActor in
+            // Let playback stabilize so speaker attack doesn't self-trigger.
+            try? await Task.sleep(for: .milliseconds(550))
+            guard !Task.isCancelled, handsFreeActive, appState.isAssistantSpeaking else { return }
+            let audioSession = AVAudioSession.sharedInstance()
+            try? audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+            try? audioSession.setActive(true)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("zaum-bargein.wav")
+            let settings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                AVSampleRateKey: 16000,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+            ]
+            guard let rec = try? AVAudioRecorder(url: url, settings: settings) else { return }
+            rec.isMeteringEnabled = true
+            rec.record()
+            self.bargeInRecorder = rec
+
+            // Calibrate playback echo baseline for 300ms, then require sustained user voice above it.
+            var baselineSamples: [Float] = []
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, handsFreeActive, appState.isAssistantSpeaking else {
+                    stopBargeInMonitor()
+                    return
+                }
+                rec.updateMeters()
+                let p = rec.averagePower(forChannel: 0)
+                if p > -120.0 { baselineSamples.append(p) }
+            }
+            let echoFloor = baselineSamples.max() ?? -30.0
+            let triggerDb = min(-6.0, max(-18.0, echoFloor + 10.0))
+            var hotCount = 0
+
+            while !Task.isCancelled && handsFreeActive && appState.isAssistantSpeaking {
+                rec.updateMeters()
+                let power = rec.averagePower(forChannel: 0)
+                if power > triggerDb {
+                    hotCount += 1
+                    if hotCount >= 3 {
+                        stopBargeInMonitor()
+                        try? FileManager.default.removeItem(at: url)
+                        appState.stopSpeech()
+                        startListeningCycle()
+                        return
+                    }
+                } else {
+                    hotCount = 0
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            stopBargeInMonitor()
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private func startListeningCycle() {
         guard handsFreeActive, !isRecording, !appState.isAssistantSpeaking else { return }
-        let audioSession = AVAudioSession.sharedInstance()
-        audioSession.requestRecordPermission { granted in
-            Task { @MainActor in
-                guard granted else {
-                    handsFreeActive = false
-                    appState.errorMessage = "Microphone permission is required for voice capture."
-                    return
-                }
-                guard handsFreeActive, !isRecording, !appState.isAssistantSpeaking else { return }
-
-                let speechStatus = SFSpeechRecognizer.authorizationStatus()
-                if speechStatus == .notDetermined {
-                    SFSpeechRecognizer.requestAuthorization { newStatus in
-                        Task { @MainActor in
-                            guard handsFreeActive, !isRecording, !appState.isAssistantSpeaking else { return }
-                            if newStatus == .authorized,
-                               let recognizer = SFSpeechRecognizer(locale: Locale.current),
-                               recognizer.isAvailable
-                            {
-                                startLiveSpeechRecognition(recognizer: recognizer)
-                            } else {
-                                startFallbackWAVRecording()
-                            }
-                        }
-                    }
-                } else if speechStatus == .authorized,
-                          let recognizer = SFSpeechRecognizer(locale: Locale.current),
-                          recognizer.isAvailable
-                {
-                    startLiveSpeechRecognition(recognizer: recognizer)
-                } else {
-                    startFallbackWAVRecording()
-                }
+        Task { @MainActor in
+            let granted = await Self.requestRecordPermission()
+            guard granted else {
+                handsFreeActive = false
+                appState.errorMessage = "Microphone permission is required for voice capture."
+                return
             }
+            guard handsFreeActive, !isRecording, !appState.isAssistantSpeaking else { return }
+
+            var speechStatus = SFSpeechRecognizer.authorizationStatus()
+            if speechStatus == .notDetermined {
+                speechStatus = await Self.requestSpeechAuthorization()
+            }
+            guard handsFreeActive, !isRecording, !appState.isAssistantSpeaking else { return }
+            if !speechRecognizerUnavailable,
+               speechStatus == .authorized,
+               let recognizer = SFSpeechRecognizer(locale: Locale.current),
+               recognizer.isAvailable
+            {
+                startLiveSpeechRecognition(recognizer: recognizer)
+            } else {
+                startFallbackWAVRecording()
+            }
+        }
+    }
+
+    private nonisolated static func requestRecordPermission() async -> Bool {
+        await withCheckedContinuation { continuation in
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                continuation.resume(returning: granted)
+            }
+        }
+    }
+
+    private nonisolated static func requestSpeechAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { status in
+                continuation.resume(returning: status)
+            }
+        }
+    }
+
+    private nonisolated static func startRecognitionTask(
+        recognizer: SFSpeechRecognizer,
+        request: SFSpeechAudioBufferRecognitionRequest,
+        onUpdate: @escaping @Sendable (String?, Bool, Bool) -> Void
+    ) -> SFSpeechRecognitionTask {
+        recognizer.recognitionTask(with: request) { result, error in
+            let formatted = result?.bestTranscription.formattedString
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let isFinal = result?.isFinal ?? false
+            let hasError = error != nil
+            onUpdate(formatted, isFinal, hasError)
         }
     }
 
@@ -465,12 +563,7 @@ struct VoiceFaceView: View {
             self.lastCheckedText = ""
             self.appState.voiceClient.livePartialText = ""
 
-            let task = recognizer.recognitionTask(with: request) { result, error in
-                let formatted = result?.bestTranscription.formattedString
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let isFinal = result?.isFinal ?? false
-                let hasError = error != nil
-
+            let task = Self.startRecognitionTask(recognizer: recognizer, request: request) { formatted, isFinal, hasError in
                 Task { @MainActor in
                     guard isRecording && usingLiveSpeech && !appState.isAssistantSpeaking else { return }
                     if let text = formatted, !text.isEmpty {
@@ -492,8 +585,11 @@ struct VoiceFaceView: View {
                         if !pending.isEmpty {
                             submitPartialTranscript(pending, silenceMs: 3200)
                         } else {
+                            // Simulator / unavailable Siri dictation errors immediately with no words:
+                            // fall back cleanly to Whisper WAV instead of looping.
+                            speechRecognizerUnavailable = true
                             cancelActiveRecording()
-                            resumeHandsFreeAfterCooldown()
+                            startFallbackWAVRecording()
                         }
                     }
                 }
@@ -600,33 +696,58 @@ struct VoiceFaceView: View {
     private func startVADLoop(for rec: AVAudioRecorder) {
         vadTask?.cancel()
         vadTask = Task { @MainActor in
-            let speechThresholdDb: Float = -30.0
-            let minSpeechSeconds: TimeInterval = 0.45
-            let silenceToSendSeconds: TimeInterval = 1.80
+            let minSpeechSeconds: TimeInterval = 0.35
+            let silenceToSendSeconds: TimeInterval = 1.35
+            var noiseFloorDb: Float = -45.0
+            var calibrated = false
+            var calibrationSamples: [Float] = []
             var speechStart: Date?
             var lastVoice: Date?
 
             while !Task.isCancelled && isRecording && recorder === rec {
                 rec.updateMeters()
                 let power = rec.averagePower(forChannel: 0)
-                let normalized = CGFloat(max(0, min(1, (power + 55.0) / 45.0)))
+
+                // Calibrate room noise floor during the first 400ms (4 samples).
+                if !calibrated {
+                    if power > -120.0 {
+                        calibrationSamples.append(power)
+                    }
+                    if calibrationSamples.count >= 4 {
+                        let sorted = calibrationSamples.sorted()
+                        let median = sorted[sorted.count / 2]
+                        noiseFloorDb = max(-55.0, min(-18.0, median))
+                        calibrated = true
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    continue
+                }
+
+                let startThreshold = min(-10.0, noiseFloorDb + 8.5)
+                let continueThreshold = min(-12.0, noiseFloorDb + 4.5)
+                let normalized = CGFloat(max(0, min(1, (power - noiseFloorDb) / 28.0)))
                 voiceLevel = normalized
 
                 let now = Date()
-                if power > speechThresholdDb {
-                    if speechStart == nil {
-                        speechStart = now
-                    }
-                    lastVoice = now
-                    if !speechDetected {
+                if !speechDetected {
+                    if power > startThreshold {
                         speechDetected = true
+                        speechStart = now
+                        lastVoice = now
+                    } else if power > -120.0 {
+                        // Slowly track ambient noise floor while idle.
+                        noiseFloorDb = max(-55.0, min(-18.0, noiseFloorDb * 0.92 + power * 0.08))
                     }
-                } else if let start = speechStart, let last = lastVoice {
-                    if now.timeIntervalSince(start) >= minSpeechSeconds,
-                       now.timeIntervalSince(last) >= silenceToSendSeconds
-                    {
-                        finishAndSendRecording()
-                        return
+                } else {
+                    if power > continueThreshold {
+                        lastVoice = now
+                    } else if let start = speechStart, let last = lastVoice {
+                        if now.timeIntervalSince(start) >= minSpeechSeconds,
+                           now.timeIntervalSince(last) >= silenceToSendSeconds
+                        {
+                            finishAndSendRecording()
+                            return
+                        }
                     }
                 }
                 try? await Task.sleep(for: .milliseconds(100))
