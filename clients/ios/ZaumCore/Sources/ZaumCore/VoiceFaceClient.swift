@@ -144,13 +144,14 @@ public final class VoiceFaceClient {
         }
     }
 
-    private func handleEvent(_ event: VoiceEvent) {
+    internal func handleEvent(_ event: VoiceEvent) {
         switch event.type {
         case "greeting":
             connectionState = .live(mode: event.mode ?? "live")
+            let audio = event.audioB64.flatMap { Data(base64Encoded: $0) }
             if let text = event.text ?? event.greeting, !text.isEmpty {
-                transcript.append(VoiceTranscriptItem(role: .zaum, text: text))
-                onAssistantSpeech?(text, nil)
+                transcript.append(VoiceTranscriptItem(role: .zaum, text: text, audioData: audio))
+                onAssistantSpeech?(text, audio)
             }
         case "reply":
             let text = event.text ?? ""

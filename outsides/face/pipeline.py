@@ -40,18 +40,37 @@ class BaseVoicePipeline:
 class MockVoicePipeline(BaseVoicePipeline):
     mode = "mock"
 
+    def __init__(
+        self,
+        *,
+        client: ZaumOutsideClient | None = None,
+        greeting: str = DEFAULT_GREETING,
+        brain: Any = None,
+    ):
+        super().__init__(client=client, greeting=greeting)
+        self.brain = brain
+
     async def handle_text(self, text: str, *, txn_id: str | None = None) -> VoiceTurnResult:
         receipt = None
         if self.client is not None:
             receipt = await self.client.post_dialogue(text, transaction_id=txn_id)
-        reply = f"I heard you: {text}"
+        if self.brain is not None:
+            brain_reply = await self.brain.respond(text)
+            reply = brain_reply.text
+            meta: dict[str, Any] | None = {
+                **({"receipt": receipt} if receipt else {}),
+                "brain": brain_reply.meta,
+            }
+        else:
+            reply = f"I heard you: {text}"
+            meta = {"receipt": receipt} if receipt else None
         audio = base64.b64encode(f"MOCK_WAV:{reply}".encode("utf-8")).decode("ascii")
         return VoiceTurnResult(
             user_text=text,
             reply_text=reply,
             audio_b64=audio,
             audio_mime="audio/wav",
-            meta={"receipt": receipt} if receipt else None,
+            meta=meta,
         )
 
     async def handle_audio(self, audio_bytes: bytes, *, mime_type: str = "audio/wav", txn_id: str | None = None) -> VoiceTurnResult:
@@ -134,15 +153,16 @@ def create_pipeline(
     *,
     client: ZaumOutsideClient | None = None,
     greeting: str = DEFAULT_GREETING,
+    brain: Any = None,
 ) -> BaseVoicePipeline:
     if mode not in VALID_PIPELINES:
         raise ValueError(f"Unsupported ZAUM_VOICE_PIPELINE {mode!r}; expected one of {VALID_PIPELINES}")
     if mode == "mock":
-        return MockVoicePipeline(client=client, greeting=greeting)
+        return MockVoicePipeline(client=client, greeting=greeting, brain=brain)
     if mode == "elevenlabs":
         from .elevenlabs import ElevenLabsVoicePipeline
 
-        return ElevenLabsVoicePipeline(client=client, greeting=greeting)
+        return ElevenLabsVoicePipeline(client=client, greeting=greeting, brain=brain)
     if client is None:
         raise ValueError(f"Voice pipeline {mode!r} requires a configured ZaumOutsideClient")
     if mode == "turn_audio":

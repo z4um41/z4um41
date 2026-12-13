@@ -1,0 +1,555 @@
+"""Live conversational brain, persistent passive-graph memory, and Whisper STT for ZAUM Face."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+from typing import Any, Mapping, Sequence
+
+import httpx
+
+from history.graph import Chunk, PassiveMemoryGraph
+
+ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
+OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
+HUGGINGFACE_CHAT_URL = "https://router.huggingface.co/v1/chat/completions"
+
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-20250514"
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_HUGGINGFACE_MODEL = "Qwen/Qwen2.5-72B-Instruct"
+DEFAULT_WHISPER_MODEL = "whisper-1"
+
+_EMBEDDING_DIMS = 64
+_STOPWORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "do", "for", "from",
+    "has", "have", "he", "her", "his", "how", "i", "if", "in", "is", "it", "its",
+    "me", "my", "no", "not", "of", "on", "or", "our", "she", "so", "that", "the",
+    "their", "them", "they", "this", "to", "us", "was", "we", "were", "what",
+    "when", "where", "who", "why", "will", "with", "you", "your",
+})
+
+_FACT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("name", re.compile(r"\b(?:my name is|call me)\s+([A-Za-z][A-Za-z0-9 ._-]{0,48})", re.IGNORECASE)),
+    ("location", re.compile(r"\b(?:i live in|i(?:'m| am) based in)\s+([^.!?\n]{2,80})", re.IGNORECASE)),
+    ("project", re.compile(r"\b(?:i(?:'m| am) working on|i work on)\s+([^.!?\n]{2,120})", re.IGNORECASE)),
+    ("preference", re.compile(r"\b(?:i prefer|my favorite [a-z0-9 _-]{1,30} is)\s+([^.!?\n]{2,100})", re.IGNORECASE)),
+    ("note", re.compile(r"\b(?:remember that|remember:|note that)\s+([^.!?\n]{2,160})", re.IGNORECASE)),
+)
+
+_MIME_EXTENSIONS = {
+    "audio/wav": "audio.wav",
+    "audio/x-wav": "audio.wav",
+    "audio/wave": "audio.wav",
+    "audio/mpeg": "audio.mp3",
+    "audio/mp3": "audio.mp3",
+    "audio/mp4": "audio.m4a",
+    "audio/m4a": "audio.m4a",
+    "audio/x-m4a": "audio.m4a",
+    "audio/webm": "audio.webm",
+    "audio/ogg": "audio.ogg",
+    "audio/flac": "audio.flac",
+    "audio/mulaw": "audio.ulaw",
+}
+
+_STATUS_PATTERNS = re.compile(
+    r"^(?:status|health|healthz|ping|are you there|system status|face status|how are you running)[?!.\s]*$",
+    re.IGNORECASE,
+)
+_TIME_PATTERNS = re.compile(
+    r"^(?:what(?:'s| is) the (?:current )?(?:time|date)|what time is it|current time|what day is it|what date is it)[?!.\s]*$",
+    re.IGNORECASE,
+)
+_MEMORY_PATTERNS = re.compile(
+    r"^(?:what do you remember(?: about me)?|memory summary|what do you know about me|show (?:my )?memory|recall (?:my )?facts)[?!.\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _deterministic_embedding(text: str, dims: int = _EMBEDDING_DIMS) -> tuple[float, ...]:
+    """Compute a deterministic L2-normalized hashed token vector for passive graph similarity."""
+    tokens = [
+        tok for tok in re.findall(r"[a-z0-9]+", text.lower())
+        if len(tok) >= 2 and tok not in _STOPWORDS
+    ]
+    if not tokens:
+        tokens = re.findall(r"[a-z0-9]+", text.lower())
+    vec = [0.0] * dims
+    if not tokens:
+        vec[0] = 1.0
+        return tuple(vec)
+    for tok in tokens:
+        digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
+        idx = int.from_bytes(digest[:4], "little") % dims
+        sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+        vec[idx] += sign
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm == 0.0:
+        vec[0] = 1.0
+        return tuple(vec)
+    return tuple(v / norm for v in vec)
+
+
+def extract_user_facts(text: str) -> list[dict[str, str]]:
+    """Deterministically extract concise user-understanding facts from an utterance."""
+    found: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for kind, pattern in _FACT_PATTERNS:
+        for match in pattern.finditer(text):
+            value = match.group(1).strip(" ,.;:!?\"'")
+            if not value:
+                continue
+            key = (kind, value.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append({
+                "kind": kind,
+                "value": value,
+                "source_text": text.strip(),
+            })
+    return found
+
+
+async def transcribe_audio_openai(
+    audio_bytes: bytes,
+    *,
+    mime_type: str = "audio/wav",
+    api_key: str | None = None,
+    model: str = DEFAULT_WHISPER_MODEL,
+    transport: httpx.AsyncBaseTransport | None = None,
+    timeout_s: float = 30.0,
+) -> str:
+    """Transcribe audio bytes via OpenAI Whisper (POST /v1/audio/transcriptions)."""
+    resolved_key = (
+        api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
+    ).strip()
+    if not resolved_key:
+        raise ValueError("OPENAI_API_KEY is required for OpenAI audio transcription")
+    if not audio_bytes:
+        return ""
+    filename = _MIME_EXTENSIONS.get(mime_type.lower().split(";")[0].strip(), "audio.wav")
+    headers = {"Authorization": f"Bearer {resolved_key}"}
+    files = {"file": (filename, audio_bytes, mime_type)}
+    data = {"model": model}
+    async with httpx.AsyncClient(transport=transport, timeout=timeout_s) as http:
+        resp = await http.post(OPENAI_TRANSCRIPTIONS_URL, headers=headers, data=data, files=files)
+        resp.raise_for_status()
+        payload = resp.json()
+    return str(payload.get("text") or "").strip()
+
+
+@dataclass(frozen=True)
+class BrainTurn:
+    """A single persisted conversation turn."""
+
+    turn_id: str
+    role: str
+    text: str
+    timestamp: str
+    reply_to: str | None = None
+    provider: str | None = None
+    rung: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "turn_id": self.turn_id,
+            "role": self.role,
+            "text": self.text,
+            "timestamp": self.timestamp,
+            "reply_to": self.reply_to,
+            "provider": self.provider,
+            "rung": self.rung,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BrainTurn:
+        return cls(
+            turn_id=str(data["turn_id"]),
+            role=str(data["role"]),
+            text=str(data.get("text", "")),
+            timestamp=str(data.get("timestamp", "")),
+            reply_to=data.get("reply_to"),
+            provider=data.get("provider"),
+            rung=data.get("rung"),
+        )
+
+
+@dataclass(frozen=True)
+class BrainReply:
+    """Structured response produced by PersonalFaceBrain."""
+
+    text: str
+    provider: str
+    model: str
+    rung: int
+    recalled: tuple[str, ...] = ()
+    facts_extracted: tuple[dict[str, str], ...] = ()
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+def detect_configured_provider(
+    *,
+    anthropic_api_key: str | None = None,
+    openai_api_key: str | None = None,
+    huggingface_api_key: str | None = None,
+    preferred: str | None = None,
+) -> tuple[str | None, str]:
+    """Return (provider_name, api_key) for the first configured LLM provider."""
+    keys = {
+        "anthropic": (
+            anthropic_api_key if anthropic_api_key is not None else os.environ.get("ANTHROPIC_API_KEY", "")
+        ).strip(),
+        "openai": (
+            openai_api_key if openai_api_key is not None else os.environ.get("OPENAI_API_KEY", "")
+        ).strip(),
+        "huggingface": (
+            huggingface_api_key if huggingface_api_key is not None else os.environ.get("HUGGINGFACE_API_KEY", "")
+        ).strip(),
+    }
+    if preferred:
+        pref = preferred.strip().lower()
+        if pref in keys and keys[pref]:
+            return pref, keys[pref]
+    for name in ("anthropic", "openai", "huggingface"):
+        if keys[name]:
+            return name, keys[name]
+    return None, ""
+
+
+class PersonalFaceBrain:
+    """Personal conversational brain with durable memory, PassiveMemoryGraph recall, and Rung 0 fast-path."""
+
+    _SEARCHER_ID = "face"
+    _BEING = "face"
+
+    def __init__(
+        self,
+        *,
+        memory_dir: str | Path | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        anthropic_api_key: str | None = None,
+        openai_api_key: str | None = None,
+        huggingface_api_key: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout_s: float = 45.0,
+        max_history_turns: int = 12,
+        system_prompt: str | None = None,
+    ) -> None:
+        resolved_dir = (
+            str(memory_dir).strip()
+            if memory_dir is not None
+            else os.environ.get("ZAUM_FACE_MEMORY_DIR", "").strip()
+        )
+        self.memory_dir: Path | None = Path(resolved_dir) if resolved_dir else None
+        self._turns_path: Path | None = self.memory_dir / "turns.jsonl" if self.memory_dir else None
+        self._facts_path: Path | None = self.memory_dir / "facts.json" if self.memory_dir else None
+
+        detected_provider, api_key = detect_configured_provider(
+            anthropic_api_key=anthropic_api_key,
+            openai_api_key=openai_api_key,
+            huggingface_api_key=huggingface_api_key,
+            preferred=provider,
+        )
+        self.provider: str | None = detected_provider
+        self._api_key: str = api_key
+        resolved_model = (
+            model if model is not None else os.environ.get("ZAUM_FACE_MODEL", "")
+        ).strip()
+        if not resolved_model:
+            if self.provider == "anthropic":
+                resolved_model = DEFAULT_ANTHROPIC_MODEL
+            elif self.provider == "openai":
+                resolved_model = DEFAULT_OPENAI_MODEL
+            elif self.provider == "huggingface":
+                resolved_model = DEFAULT_HUGGINGFACE_MODEL
+            else:
+                resolved_model = "deterministic"
+        self.model: str = resolved_model
+        self._transport = transport
+        self._timeout_s = timeout_s
+        self.max_history_turns = max_history_turns
+        self._base_system_prompt = (
+            system_prompt
+            or "You are Zaum, a concise, grounded personal voice assistant. "
+               "Reply naturally in a few clear spoken sentences. Use recalled memory and user facts when relevant."
+        )
+
+        self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
+        self.graph.register_searcher(
+            self._SEARCHER_ID,
+            being=self._BEING,
+            can_read_private=True,
+        )
+        self.turns: list[BrainTurn] = []
+        self.facts: list[dict[str, str]] = []
+        self._load_persisted_memory()
+
+    @classmethod
+    def has_configured_provider(cls) -> bool:
+        provider, _ = detect_configured_provider()
+        return provider is not None
+
+    def _load_persisted_memory(self) -> None:
+        if self.memory_dir is None:
+            return
+        self.memory_dir.mkdir(parents=True, exist_ok=True)
+        if self._facts_path and self._facts_path.is_file():
+            try:
+                raw = json.loads(self._facts_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("facts"), list):
+                    self.facts = [f for f in raw["facts"] if isinstance(f, dict)]
+                elif isinstance(raw, list):
+                    self.facts = [f for f in raw if isinstance(f, dict)]
+            except (json.JSONDecodeError, OSError):
+                self.facts = []
+        if self._turns_path and self._turns_path.is_file():
+            for line in self._turns_path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    turn = BrainTurn.from_dict(json.loads(line))
+                except (json.JSONDecodeError, KeyError, TypeError):
+                    continue
+                self.turns.append(turn)
+                self._index_turn_in_graph(turn)
+
+    def _index_turn_in_graph(self, turn: BrainTurn) -> None:
+        chunk = Chunk(
+            chunk_id=turn.turn_id,
+            text=turn.text,
+            embedding=_deterministic_embedding(turn.text),
+            event_id=turn.turn_id,
+            sender=turn.role,
+            reply_to=turn.reply_to,
+            tier="private",
+            owner_being=self._BEING,
+            source="face",
+            sent_at=turn.timestamp,
+        )
+        self.graph.add_chunk(chunk)
+
+    def _append_turn(self, turn: BrainTurn) -> None:
+        self.turns.append(turn)
+        self._index_turn_in_graph(turn)
+        if self._turns_path is not None:
+            assert self.memory_dir is not None
+            self.memory_dir.mkdir(parents=True, exist_ok=True)
+            with self._turns_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(turn.to_dict(), ensure_ascii=False) + "\n")
+
+    def _merge_facts(self, extracted: Sequence[Mapping[str, str]], timestamp: str) -> list[dict[str, str]]:
+        if not extracted:
+            return []
+        existing_keys = {(f.get("kind", ""), f.get("value", "").lower()) for f in self.facts}
+        added: list[dict[str, str]] = []
+        for item in extracted:
+            kind = str(item.get("kind", "note"))
+            value = str(item.get("value", "")).strip()
+            if not value:
+                continue
+            key = (kind, value.lower())
+            if key in existing_keys:
+                continue
+            existing_keys.add(key)
+            record = {
+                "kind": kind,
+                "value": value,
+                "source_text": str(item.get("source_text", "")),
+                "updated_at": timestamp,
+            }
+            self.facts.append(record)
+            added.append(record)
+        if added and self._facts_path is not None:
+            assert self.memory_dir is not None
+            self.memory_dir.mkdir(parents=True, exist_ok=True)
+            self._facts_path.write_text(
+                json.dumps({"facts": self.facts}, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        return added
+
+    def recall(self, start_turn_id: str, *, limit: int = 5) -> list[str]:
+        """Walk the private PassiveMemoryGraph for semantically related prior turns."""
+        walk = self.graph.walk(
+            self._SEARCHER_ID,
+            [start_turn_id],
+            tier="private",
+            hops=2,
+            edges_per_chunk=6,
+            edge_kinds=("similar", "reply_to"),
+        )
+        recalled: list[str] = []
+        seen_text: set[str] = set()
+        for hit in walk.results:
+            text = hit.chunk.text.strip()
+            if not text or text in seen_text:
+                continue
+            seen_text.add(text)
+            role = hit.chunk.sender or "turn"
+            recalled.append(f"[{role}] {text}")
+            if len(recalled) >= limit:
+                break
+        return recalled
+
+    def _try_rung0_reply(self, text: str) -> str | None:
+        cleaned = text.strip()
+        if not cleaned:
+            return "I'm listening. Tell me what you'd like to talk about."
+        if _STATUS_PATTERNS.match(cleaned):
+            provider_desc = f"{self.provider} ({self.model})" if self.provider else "local deterministic mode"
+            return (
+                f"Zaum Face is alive and running on {provider_desc}. "
+                f"I have {len(self.turns)} remembered turns and {len(self.facts)} stored user facts."
+            )
+        if _TIME_PATTERNS.match(cleaned):
+            now = datetime.now(timezone.utc)
+            return f"The current UTC time is {now.strftime('%H:%M UTC on %A, %B %d, %Y')}."
+        if _MEMORY_PATTERNS.match(cleaned):
+            if not self.facts and len(self.turns) <= 1:
+                return "I don't have any saved facts about you yet. Tell me what you're working on and I'll remember it."
+            parts: list[str] = []
+            if self.facts:
+                fact_bits = [f"{f['kind']}: {f['value']}" for f in self.facts[-8:]]
+                parts.append("Here is what I know about you: " + "; ".join(fact_bits) + ".")
+            parts.append(f"I also have {len(self.turns)} conversation turns indexed in memory.")
+            return " ".join(parts)
+        return None
+
+    def _build_system_prompt(self, recalled: Sequence[str]) -> str:
+        sections = [self._base_system_prompt]
+        if self.facts:
+            lines = [f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]]
+            sections.append("Known facts about the user:\n" + "\n".join(lines))
+        if recalled:
+            sections.append("Relevant recalled prior context:\n" + "\n".join(f"- {r}" for r in recalled))
+        return "\n\n".join(sections)
+
+    def _recent_messages(self, current_turn_id: str) -> list[dict[str, str]]:
+        window = self.turns[-self.max_history_turns :]
+        messages: list[dict[str, str]] = []
+        for t in window:
+            role = "assistant" if t.role == "assistant" else "user"
+            messages.append({"role": role, "content": t.text})
+        if not messages or self.turns[-1].turn_id != current_turn_id:
+            messages.append({"role": "user", "content": self.turns[-1].text})
+        return messages
+
+    async def _call_anthropic(self, system: str, messages: list[dict[str, str]]) -> str:
+        headers = {
+            "x-api-key": self._api_key,
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+        }
+        payload = {
+            "model": self.model,
+            "max_tokens": 512,
+            "system": system,
+            "messages": messages,
+        }
+        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
+            resp = await http.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        blocks = data.get("content") or []
+        parts = [str(b.get("text", "")).strip() for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
+        return "\n".join(p for p in parts if p).strip()
+
+    async def _call_openai_compat(self, url: str, system: str, messages: list[dict[str, str]]) -> str:
+        headers = {
+            "Authorization": f"Bearer {self._api_key}",
+            "content-type": "application/json",
+        }
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, *messages],
+        }
+        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
+            resp = await http.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+        choices = data.get("choices") or []
+        if not choices:
+            return ""
+        msg = choices[0].get("message") or {}
+        return str(msg.get("content") or "").strip()
+
+    async def respond(self, user_text: str) -> BrainReply:
+        """Persist user turn, recall passive memory, run Rung 0 or LLM, and persist reply."""
+        now = datetime.now(timezone.utc).isoformat()
+        user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
+        extracted = extract_user_facts(user_text)
+        added_facts = self._merge_facts(extracted, now)
+
+        user_turn = BrainTurn(
+            turn_id=user_turn_id,
+            role="user",
+            text=user_text,
+            timestamp=now,
+        )
+        self._append_turn(user_turn)
+        recalled = self.recall(user_turn_id, limit=5)
+
+        rung0 = self._try_rung0_reply(user_text)
+        if rung0 is not None:
+            reply_text = rung0
+            used_provider = "rung0"
+            used_model = "deterministic"
+            rung = 0
+        elif self.provider == "anthropic":
+            system = self._build_system_prompt(recalled)
+            reply_text = await self._call_anthropic(system, self._recent_messages(user_turn_id))
+            used_provider = "anthropic"
+            used_model = self.model
+            rung = 1
+        elif self.provider == "openai":
+            system = self._build_system_prompt(recalled)
+            reply_text = await self._call_openai_compat(OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id))
+            used_provider = "openai"
+            used_model = self.model
+            rung = 1
+        elif self.provider == "huggingface":
+            system = self._build_system_prompt(recalled)
+            reply_text = await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
+            used_provider = "huggingface"
+            used_model = self.model
+            rung = 1
+        else:
+            reply_text = f"I heard you: {user_text}"
+            used_provider = "fallback"
+            used_model = "echo"
+            rung = 0
+
+        reply_turn = BrainTurn(
+            turn_id=f"turn-{len(self.turns) + 1:06d}-a",
+            role="assistant",
+            text=reply_text,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            reply_to=user_turn_id,
+            provider=used_provider,
+            rung=rung,
+        )
+        self._append_turn(reply_turn)
+
+        return BrainReply(
+            text=reply_text,
+            provider=used_provider,
+            model=used_model,
+            rung=rung,
+            recalled=tuple(recalled),
+            facts_extracted=tuple(added_facts),
+            meta={
+                "provider": used_provider,
+                "model": used_model,
+                "rung": rung,
+                "recalled_count": len(recalled),
+                "facts_count": len(self.facts),
+            },
+        )
