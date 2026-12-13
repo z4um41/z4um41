@@ -4,14 +4,23 @@ import copy
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import request_funding
 from client.client import memory_operation_id
 from history.access import require_access
+from history.graph import (
+    DEFAULT_DECAY,
+    DEFAULT_EDGES_PER_CHUNK,
+    DEFAULT_HOPS,
+    PassiveMemoryGraph,
+)
 from history.layers import Layers
 from inside import notebook, conversations, gate
 from history import recall as passive_recall
+
+
+DEFAULT_SURPRISE_QUERY_THRESHOLD = 0.75
 
 
 def _iso():
@@ -241,6 +250,9 @@ class ContextSources:
                 lambda t: json.dumps(t, ensure_ascii=False))
             windows.append({"scope": scope, "summaries": summaries, "recent": raw})
         windows = conversations.order(windows)
+        profiles = self.cfg.get("user_profiles") or self.cfg.get("dossiers")
+        if profiles:
+            windows = inject_first_appearance_dossiers_into_windows(windows, profiles)
         targets = []
         shown = {m.get("event_id") for w in windows for m in w["recent"]}
         for event in matrix:
@@ -248,16 +260,301 @@ class ContextSources:
                 await authorize(event["room_id"])
                 targets.append(await self.matrix.event(event["room_id"], event["reply_to"]))
                 shown.add(event["reply_to"])
-        return {"incoming": copy.deepcopy(events), "conversations": windows,
-                "associative_memory": await asyncio.to_thread(passive_recall.retrieve, self.memory, events,
-                                                              notebook_passive(self.cfg, self.notebook_room),
-                                                              strict="zaum_api" in self.cfg,
-                                                              operation=memory_operation_id(
-                                                                  "inside-passive", work_id,
-                                                                  [e.get("source_key", e.get("event_id"))
-                                                                   for e in events])),
-                "reply_targets": targets, "answering": answering,
-                "unanswered_tail": {"request_ids": unanswered, "worker_state": "unknown"}}
+        result = {"incoming": copy.deepcopy(events), "conversations": windows,
+                  "associative_memory": await asyncio.to_thread(passive_recall.retrieve, self.memory, events,
+                                                                notebook_passive(self.cfg, self.notebook_room),
+                                                                strict="zaum_api" in self.cfg,
+                                                                operation=memory_operation_id(
+                                                                    "inside-passive", work_id,
+                                                                    [e.get("source_key", e.get("event_id"))
+                                                                     for e in events])),
+                  "reply_targets": targets, "answering": answering,
+                  "unanswered_tail": {"request_ids": unanswered, "worker_state": "unknown"}}
+        passive_graph = getattr(self, "passive_graph", None)
+        if isinstance(passive_graph, PassiveMemoryGraph):
+            context_events = [m for w in windows for m in w.get("recent", []) if isinstance(m, dict)]
+            context_events.extend(events)
+            surprise_recall = select_surprise_passive_queries(
+                passive_graph,
+                self.matrix.user_id,
+                context_events,
+                previous_event_ids=self.state.get("seen_context_event_ids"),
+            )
+            self.state["seen_context_event_ids"] = surprise_recall["seen_event_ids"]
+            result["passive_graph_recall"] = surprise_recall
+        return result
+
+
+def _prune_dossier_value(value: Any) -> Any:
+    """Return a clean copy of a profile field value, or None if empty."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped if stripped else None
+    if isinstance(value, Mapping):
+        cleaned = {}
+        for key, item in value.items():
+            pruned = _prune_dossier_value(item)
+            if pruned is not None:
+                cleaned[key] = pruned
+        return cleaned if cleaned else None
+    if isinstance(value, (list, tuple)):
+        cleaned_list = []
+        for item in value:
+            pruned = _prune_dossier_value(item)
+            if pruned is not None:
+                cleaned_list.append(pruned)
+        return cleaned_list if cleaned_list else None
+    return copy.deepcopy(value)
+
+
+def _build_dossier(profile: Any) -> Optional[dict[str, Any]]:
+    """Build a concise user dossier without fabricating missing or empty fields."""
+    if not isinstance(profile, Mapping) or not profile:
+        return None
+    dossier = _prune_dossier_value(profile)
+    return dossier if isinstance(dossier, dict) and dossier else None
+
+
+def inject_first_appearance_dossiers(
+    events: Sequence[Mapping[str, Any]],
+    profiles: Optional[Mapping[str, Mapping[str, Any]]],
+    *,
+    seen_senders: Optional[set[str]] = None,
+) -> list[dict[str, Any]]:
+    """Attach each sender's concise dossier once on their first appearance in ordered events.
+
+    Never repeats a dossier for subsequent messages from the same sender in the same wake,
+    and gracefully omits the dossier when a sender has no profile entry (never fabricating fields).
+    Pass a shared ``seen_senders`` set to deduplicate first appearances across multiple threads
+    or conversation windows within one wake.
+    """
+    seen = seen_senders if seen_senders is not None else set()
+    profile_map = profiles if isinstance(profiles, Mapping) else {}
+    annotated: list[dict[str, Any]] = []
+    for event in events:
+        item = copy.deepcopy(dict(event))
+        sender = item.get("sender")
+        if isinstance(sender, str) and sender and sender not in seen:
+            seen.add(sender)
+            dossier = _build_dossier(profile_map.get(sender))
+            if dossier is not None:
+                item["sender_dossier"] = dossier
+        annotated.append(item)
+    return annotated
+
+
+def inject_first_appearance_dossiers_into_windows(
+    windows: Sequence[Mapping[str, Any]],
+    profiles: Optional[Mapping[str, Mapping[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Inject first-appearance sender dossiers across ordered conversation windows for one wake."""
+    seen_senders: set[str] = set()
+    updated: list[dict[str, Any]] = []
+    for window in windows:
+        window_copy = copy.deepcopy(dict(window))
+        recent = window_copy.get("recent")
+        if isinstance(recent, list) and "room_id" in window_copy:
+            window_copy["recent"] = inject_first_appearance_dossiers(
+                recent,
+                profiles,
+                seen_senders=seen_senders,
+            )
+        updated.append(window_copy)
+    return updated
+
+
+def _extract_event_ids(events: Optional[Iterable[Any]]) -> list[str]:
+    """Extract ordered, non-empty event/chunk IDs from raw strings or event dicts."""
+    if events is None:
+        return []
+    extracted: list[str] = []
+    for item in events:
+        if isinstance(item, str):
+            if item:
+                extracted.append(item)
+        elif isinstance(item, Mapping):
+            ref = item.get("chunk_id") or item.get("event_id")
+            if isinstance(ref, str) and ref:
+                extracted.append(ref)
+        else:
+            raise ValueError("each event must be an ID string or a mapping with chunk_id/event_id")
+    return extracted
+
+
+def _dedupe_ordered(values: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for value in values:
+        if value not in seen:
+            seen.add(value)
+            ordered.append(value)
+    return ordered
+
+
+def select_surprise_passive_queries(
+    graph: PassiveMemoryGraph,
+    searcher_id: str,
+    current_events: Sequence[Any],
+    *,
+    previous_event_ids: Optional[Sequence[Any]] = None,
+    tier: str = "shared",
+    owner_being: Optional[str] = None,
+    hops: int = DEFAULT_HOPS,
+    edges_per_chunk: int = DEFAULT_EDGES_PER_CHUNK,
+    decay: float = DEFAULT_DECAY,
+    edge_kinds: Optional[Iterable[str]] = None,
+    surprise_threshold: Optional[float] = DEFAULT_SURPRISE_QUERY_THRESHOLD,
+    record_context: bool = True,
+) -> dict[str, Any]:
+    """Isolate newly arrived wake events, score deterministically, and walk surprising/reminding queries.
+
+    Uses ``PassiveMemoryGraph.diff_context_events`` to skip unchanged events from prior rounds,
+    computes deterministic novelty/familiarity/surprise scores in code (zero LLM calls),
+    selects only ``reminds``, ``bridge``, or high-surprise chunks as passive memory queries,
+    runs bounded-walk passive recall with explicit edge paths, and returns both the recalled
+    items and the updated ``seen_event_ids`` retaining prior round event IDs for the next wake.
+    """
+    if not isinstance(graph, PassiveMemoryGraph):
+        raise TypeError("select_surprise_passive_queries requires a PassiveMemoryGraph instance")
+    if surprise_threshold is not None and not 0.0 <= float(surprise_threshold) <= 2.0:
+        raise ValueError("surprise_threshold must be between 0.0 and 2.0")
+
+    current_ids = _extract_event_ids(current_events)
+    prior_ids = _extract_event_ids(previous_event_ids)
+    existing_recent = graph.recent_context_ids(searcher_id, tier=tier, owner_being=owner_being)
+
+    # If the caller supplied prior round event IDs for a graph with no recorded context yet
+    # (for example after restart), seed the graph so diffing and novelty scoring share prior state.
+    if prior_ids and not existing_recent:
+        graph.record_loaded_context(searcher_id, prior_ids, tier=tier, owner_being=owner_being)
+        existing_recent = graph.recent_context_ids(searcher_id, tier=tier, owner_being=owner_being)
+
+    resolved_prior: list[str] = []
+    if prior_ids:
+        prior_added, prior_unchanged = graph.diff_context_events(
+            searcher_id, prior_ids, tier=tier, owner_being=owner_being
+        )
+        resolved_prior = _dedupe_ordered([*prior_unchanged, *prior_added])
+    resolved_prior_set = set(resolved_prior)
+
+    diff_added, diff_unchanged = graph.diff_context_events(
+        searcher_id, current_ids, tier=tier, owner_being=owner_being
+    )
+    added: list[str] = []
+    unchanged: list[str] = list(diff_unchanged)
+    for cid in diff_added:
+        if cid in resolved_prior_set:
+            unchanged.append(cid)
+        else:
+            added.append(cid)
+    added = _dedupe_ordered(added)
+    unchanged = _dedupe_ordered(unchanged)
+
+    scores = {}
+    reminds: list[str] = []
+    news: list[str] = []
+    redundant: list[str] = []
+    bridges = []
+    added_visible: list[str] = []
+    selected_queries: list[str] = []
+    selection_reasons: dict[str, list[str]] = {}
+
+    for cid in added:
+        try:
+            chunk_score = graph.score_chunk(
+                searcher_id, cid, tier=tier, owner_being=owner_being
+            )
+        except KeyError:
+            continue
+        added_visible.append(cid)
+        scores[cid] = chunk_score
+        if chunk_score.classification == "reminds":
+            reminds.append(cid)
+        elif chunk_score.classification == "news":
+            news.append(cid)
+        else:
+            redundant.append(cid)
+        if chunk_score.bridge is not None:
+            bridges.append(chunk_score.bridge)
+
+        reasons: list[str] = []
+        if chunk_score.classification == "reminds":
+            reasons.append("reminds")
+        if chunk_score.is_bridge:
+            reasons.append("bridge")
+        if (
+            surprise_threshold is not None
+            and chunk_score.classification != "redundant"
+            and chunk_score.surprise >= float(surprise_threshold)
+        ):
+            reasons.append("high_surprise")
+        if reasons:
+            selected_queries.append(cid)
+            selection_reasons[cid] = reasons
+
+    selected_queries.sort(
+        key=lambda cid: (
+            not scores[cid].is_bridge,
+            scores[cid].classification != "reminds",
+            -scores[cid].surprise,
+            -scores[cid].familiarity,
+            cid,
+        )
+    )
+
+    walk_result = graph.walk(
+        searcher_id,
+        selected_queries,
+        tier=tier,
+        owner_being=owner_being,
+        hops=hops,
+        edges_per_chunk=edges_per_chunk,
+        decay=decay,
+        edge_kinds=edge_kinds,
+    )
+    walk_payload = walk_result.to_dict()
+
+    # Retain prior round event IDs alongside current wake IDs for subsequent wakes.
+    prior_retained = resolved_prior if prior_ids else existing_recent
+    seen_event_ids = _dedupe_ordered([*prior_retained, *unchanged, *added])
+
+    if record_context and seen_event_ids:
+        graph.record_loaded_context(
+            searcher_id, seen_event_ids, tier=tier, owner_being=owner_being
+        )
+
+    return {
+        "status": "ok",
+        "kind": "recalled_history_not_new_observation",
+        "query_source": "passive_memory_graph_surprise_walk; no inference",
+        "searcher_id": searcher_id,
+        "tier": tier,
+        "new_event_ids": added_visible,
+        "unchanged_event_ids": unchanged,
+        "seen_event_ids": seen_event_ids,
+        "selected_queries": selected_queries,
+        "selection_reasons": selection_reasons,
+        "scores": {cid: score.to_dict() for cid, score in scores.items()},
+        "classifications": {
+            "reminds": reminds,
+            "news": news,
+            "redundant": redundant,
+        },
+        "bridges": [b.to_dict() for b in bridges],
+        "items": walk_payload["results"],
+        "walk": walk_payload,
+        "settings": {
+            "hops": hops,
+            "edges_per_chunk": edges_per_chunk,
+            "decay": decay,
+            "surprise_threshold": surprise_threshold,
+            "recency_window": graph.recency_window,
+            "novelty_threshold": graph.novelty_threshold,
+            "familiarity_threshold": graph.familiarity_threshold,
+        },
+    }
 
 
 
