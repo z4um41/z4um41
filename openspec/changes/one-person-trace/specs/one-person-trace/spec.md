@@ -73,3 +73,10 @@ A disclosure SHALL mark each entry as self-reported, device-signed, or attested 
 #### Scenario: The phone was left behind
 - **WHEN** the device reports it was separated from the person for part of the disclosed range
 - **THEN** the disclosure shows that part as unobserved
+
+### Requirement: Only the person answers an authentication prompt
+The system SHALL carry an authentication or approval prompt to the person and SHALL NOT answer one on their behalf. A recorded confirmation SHALL be the device's signed statement, never biometric data.
+
+#### Scenario: A being could approve its own request
+- **WHEN** a being is the origin of a request that needs the person's approval
+- **THEN** no being can supply that approval
