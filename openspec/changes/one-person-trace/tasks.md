@@ -3,6 +3,8 @@
 - [ ] 1.1 Store sign-in receipts and the verifying keys; commit their hashes
 - [ ] 1.2 Add radio surroundings to the observation schema, with "unavailable" per signal
 
+- [ ] 1.3 Mark each disclosed entry by who attests it; show unobserved periods
+
 ## 2. Witnessing
 
 - [ ] 2.1 Rotating Bluetooth identifier: broadcast, record, disclose one

@@ -32,6 +32,7 @@ Every person already gives off a large, varied stream of data, and other parties
 8. **A different name at every door.** A site receives a pseudonym derived from your record and a proof that a real, long trace stands behind it. Two sites cannot link you.
 9. **Your prime can operate another install's prime.** A workplace install is one more place you sign in. Your prime treats it as an outside. The workplace decides what it serves at the door; what your prime later sends elsewhere is an outside action like any other.
 10. **The prime has the main loop.** It starts every other loop and manages it. A loop is an inside and an outside that turn each other: only insides turn an inside, only the world turns an outside, and either may or may not engage the other.
+11. **Entries are weighed by who else attests them.** Committing is free, so a person can seal many records and show the one that suits. An entry that is only your own report shows that you wrote it by then. An entry a third party signed, or holds independently, shows something happened. A disclosure states, for each entry, which it is. A stretch with no observation of the person is recorded as unobserved, and shows as a gap.
 
 ## What does not change
 

@@ -62,3 +62,14 @@ Only the prime SHALL start, reschedule or stop a loop. An inside SHALL be woken 
 #### Scenario: A child tries to start a loop
 - **WHEN** a child being requests a schedule for another being
 - **THEN** the request is refused and the prime is told
+
+### Requirement: A disclosure states who attests each entry
+A disclosure SHALL mark each entry as self-reported, device-signed, or attested by a named third party, and SHALL show any period in its range for which the person was not observed.
+
+#### Scenario: A location with no outside support
+- **WHEN** a disclosed location entry has no device signature and no third-party record
+- **THEN** the reader sees it marked self-reported
+
+#### Scenario: The phone was left behind
+- **WHEN** the device reports it was separated from the person for part of the disclosed range
+- **THEN** the disclosure shows that part as unobserved
