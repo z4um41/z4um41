@@ -455,9 +455,15 @@ def create_app(*, startup=lifespan):
 
     @app.post('/v1/outside/action-requests/{request_id}/decision', response_model=dict, dependencies=[Depends(principal)])
     async def decide_outside_action(request_id: str, body: custody.ActionDecisionRequest, request: Request):
-        person = require(request, 'owner', 'inside')
-        if person.kind == 'inside' and person.being != 'prime':
-            raise Failure(403, 'action-decision', 'Only the owner or Prime may decide outside action requests', cause='no_grant')
+        person = principal(request)
+        if person.kind != 'owner':
+            raise Failure(
+                403,
+                'action-decision',
+                'Only the owner principal may decide outside action requests or issue standing grants',
+                cause='no_grant',
+            )
+        person = require(request, 'owner')
         return await require_custody().decide_action(request_id, f'{person.kind}:{person.subject}', body)
 
     @app.post('/v1/outside/actions', response_model=dict, dependencies=[Depends(principal)])
@@ -544,9 +550,9 @@ def create_app(*, startup=lifespan):
                     [{'OutsideSVID': []}] if path in ('/v1/identity', '/v1/dialogue/events', '/v1/outside/action-requests', '/v1/outside/actions') or path.startswith('/v1/credentials/') or (path == '/v1/dialogue' and operation is operations.get('post')) or (path == '/v1/credentials' and operation is operations.get('put')) else
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
-                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/')) or path in ('/status', '/v1/status', '/v1/console', '/') else
+                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/')) or path in ('/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
                     [{'OutsideSVID': []}, {}] if path in ('/v1/credentials', '/v1/soma/observations') else
-                    [{'MatrixToken': []}, {}] if path in ('/v1/funding', '/v1/beings/{being}/outside-state', '/v1/soma/state') or path == '/v1/outside/action-requests/{request_id}/decision' else
+                    [{'MatrixToken': []}, {}] if path in ('/v1/funding', '/v1/beings/{being}/outside-state', '/v1/soma/state') else
                     [{'MatrixToken': []}, {}, {'HomeserverToken': []}, {'OutsideSVID': []}])
                 for code, result in operation.get('responses', {}).items():
                     if code.isdigit() and int(code) >= 400:
