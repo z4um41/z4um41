@@ -52,6 +52,18 @@ class WorldState(Input):
     lidar_mesh_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
+RadioSignal = Literal["unavailable"] | list[dict[str, Any]] | dict[str, Any]
+
+
+class RadioState(Input):
+    """Observed radio surroundings; platform-withheld signals are recorded as 'unavailable', never absent."""
+
+    cell: RadioSignal = "unavailable"
+    wifi: RadioSignal = "unavailable"
+    bluetooth: RadioSignal = "unavailable"
+    satellite: RadioSignal = "unavailable"
+
+
 class SomaObservationWindow(Input):
     device_id: str = Field(pattern=r"^[A-Za-z0-9._-]{2,64}$")
     seq: int = Field(gt=0, strict=True)
@@ -61,6 +73,7 @@ class SomaObservationWindow(Input):
     coupling_state: CouplingState
     person_state: PersonState
     world_state: WorldState = Field(default_factory=WorldState)
+    radio_state: RadioState | None = None
 
 
 class SignedSomaObservation(Input):

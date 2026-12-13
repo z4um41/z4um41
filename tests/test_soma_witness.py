@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 
 from api.app import create_app
 from api.auth import Principal
-from api.soma import SomaStore
+from api.soma import RadioState, SomaObservationWindow, SomaStore
+from pydantic import ValidationError
 from rehearsal.cluster import Cluster
 from witness.device import generate_device_keypair, sign_observation
 from witness.disclosure import export_disclosure
@@ -172,3 +173,46 @@ def test_soma_chain_uncertainty_and_3_layer_witness_verification(soma_env, tmp_p
     bad_dev["entry"]["body"]["observation"]["world_state"]["lux"] = 999.0
     with pytest.raises(VerificationError):
         verify_bundle(bad_dev)
+
+
+def test_soma_radio_state_unavailable_vs_observed_and_backward_compat():
+    # Backward-compatible: omitting radio_state still validates cleanly
+    base_payload = {
+        "device_id": "iphone-16-pro",
+        "seq": 1,
+        "prev_device_hash": None,
+        "recorded_at": "2026-12-12T06:00:00Z",
+        "phone_state": {"motion": "walking", "charging": False, "battery_pct": 85.0},
+        "coupling_state": {"mode": "in_hand", "p_attached": 0.9, "signals": ["touch"]},
+        "person_state": {"status": "observed", "activity": "walking", "location_confidence": 0.9},
+        "world_state": {"pressure_hpa": 1013.2},
+    }
+    legacy = SomaObservationWindow.model_validate(base_payload)
+    assert legacy.radio_state is None
+
+    # RadioState records platform-withheld signals as "unavailable", distinct from empty observed list []
+    with_radio = SomaObservationWindow.model_validate({
+        **base_payload,
+        "radio_state": {
+            "cell": "unavailable",
+            "wifi": [{"bssid_sha256": "a" * 64, "rssi_dbm": -61}],
+            "bluetooth": [],
+            "satellite": "unavailable",
+        },
+    })
+    assert isinstance(with_radio.radio_state, RadioState)
+    assert with_radio.radio_state.cell == "unavailable"
+    assert with_radio.radio_state.bluetooth == []
+    assert with_radio.radio_state.satellite == "unavailable"
+
+    # Invalid radio signal marker (e.g. "absent" or None) is rejected
+    with pytest.raises(ValidationError):
+        SomaObservationWindow.model_validate({
+            **base_payload,
+            "radio_state": {
+                "cell": "absent",
+                "wifi": "unavailable",
+                "bluetooth": "unavailable",
+                "satellite": "unavailable",
+            },
+        })

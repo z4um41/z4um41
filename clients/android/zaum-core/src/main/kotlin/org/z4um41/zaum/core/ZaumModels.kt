@@ -3,8 +3,13 @@ package org.z4um41.zaum.core
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -131,6 +136,68 @@ data class WorldState(
     }
 }
 
+@Serializable(with = RadioSignalSerializer::class)
+sealed class RadioSignal : JsonElementConvertible {
+    data object Unavailable : RadioSignal() {
+        override fun toJsonElement(): JsonElement = JsonPrimitive("unavailable")
+    }
+
+    data class Observed(val readings: List<JsonObject>) : RadioSignal() {
+        override fun toJsonElement(): JsonElement = JsonArray(readings)
+    }
+
+    data class Reading(val data: JsonObject) : RadioSignal() {
+        override fun toJsonElement(): JsonElement = data
+    }
+}
+
+object RadioSignalSerializer : KSerializer<RadioSignal> {
+    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor
+
+    override fun serialize(encoder: Encoder, value: RadioSignal) {
+        encoder.encodeSerializableValue(JsonElement.serializer(), value.toJsonElement())
+    }
+
+    override fun deserialize(decoder: Decoder): RadioSignal {
+        val elem = decoder.decodeSerializableValue(JsonElement.serializer())
+        return when {
+            elem is JsonPrimitive && elem.isString -> {
+                if (elem.content == "unavailable") {
+                    RadioSignal.Unavailable
+                } else {
+                    throw SerializationException("RadioSignal string must be \"unavailable\", got ${elem.content}")
+                }
+            }
+            elem is JsonArray -> {
+                val objects = elem.map { item ->
+                    item as? JsonObject
+                        ?: throw SerializationException("RadioSignal array elements must be JSON objects")
+                }
+                RadioSignal.Observed(objects)
+            }
+            elem is JsonObject -> RadioSignal.Reading(elem)
+            else -> throw SerializationException("RadioSignal must be \"unavailable\", an array of objects, or an object")
+        }
+    }
+}
+
+@Serializable
+data class RadioState(
+    val cell: RadioSignal = RadioSignal.Unavailable,
+    val wifi: RadioSignal = RadioSignal.Unavailable,
+    val bluetooth: RadioSignal = RadioSignal.Unavailable,
+    val satellite: RadioSignal = RadioSignal.Unavailable,
+) : JsonElementConvertible {
+    override fun toJsonElement(): JsonObject = JsonObject(
+        linkedMapOf(
+            "cell" to cell.toJsonElement(),
+            "wifi" to wifi.toJsonElement(),
+            "bluetooth" to bluetooth.toJsonElement(),
+            "satellite" to satellite.toJsonElement(),
+        ),
+    )
+}
+
 @Serializable
 data class SomaObservationWindow(
     @SerialName("device_id") val deviceId: String,
@@ -141,9 +208,10 @@ data class SomaObservationWindow(
     @SerialName("coupling_state") val couplingState: CouplingState,
     @SerialName("person_state") val personState: PersonState,
     @SerialName("world_state") val worldState: WorldState = WorldState(),
+    @SerialName("radio_state") val radioState: RadioState? = null,
 ) : JsonElementConvertible {
-    override fun toJsonElement(): JsonObject = JsonObject(
-        linkedMapOf(
+    override fun toJsonElement(): JsonObject {
+        val map = linkedMapOf<String, JsonElement>(
             "device_id" to JsonPrimitive(deviceId),
             "seq" to JsonPrimitive(seq),
             "prev_device_hash" to (prevDeviceHash?.let { JsonPrimitive(it) } ?: JsonNull),
@@ -153,7 +221,9 @@ data class SomaObservationWindow(
             "person_state" to personState.toJsonElement(),
             "world_state" to worldState.toJsonElement(),
         )
-    )
+        radioState?.let { map["radio_state"] = it.toJsonElement() }
+        return JsonObject(map)
+    }
 }
 
 @Serializable

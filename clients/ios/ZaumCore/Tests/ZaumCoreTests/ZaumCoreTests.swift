@@ -125,6 +125,37 @@ struct ZaumCoreTests {
         #expect(ev.mode == "mock")
     }
 
+    @Test("RadioState encodes platform-withheld signals as unavailable and round-trips through CanonicalJSON")
+    @MainActor
+    func radioStateCanonicalJSONAndCollectorDefaults() throws {
+        let collector = SomaSensorCollector()
+        let draft = collector.captureDraft(inForeground: true, now: Date(timeIntervalSince1970: 1_765_520_000))
+        #expect(draft.radioState.cell == .unavailable)
+        #expect(draft.radioState.wifi == .unavailable)
+        #expect(draft.radioState.bluetooth == .unavailable)
+        #expect(draft.radioState.satellite == .unavailable)
+
+        let radio = RadioState(
+            cell: .unavailable,
+            wifi: .observed([["bssid_sha256": .string("a" + String(repeating: "0", count: 63)), "rssi_dbm": .int(-61)]]),
+            bluetooth: .observed([]),
+            satellite: .unavailable
+        )
+        let canon = try CanonicalJSON.serialize(radio.toJSONValue())
+        #expect(
+            canon == #"{"bluetooth":[],"cell":"unavailable","satellite":"unavailable","wifi":[{"bssid_sha256":"a000000000000000000000000000000000000000000000000000000000000000","rssi_dbm":-61}]}"#
+        )
+
+        let encoded = try JSONEncoder().encode(radio)
+        let decoded = try JSONDecoder().decode(RadioState.self, from: encoded)
+        #expect(decoded == radio)
+
+        let badJSON = Data(#"{"cell":"absent","wifi":"unavailable","bluetooth":"unavailable","satellite":"unavailable"}"#.utf8)
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(RadioState.self, from: badJSON)
+        }
+    }
+
     @Test("Emits verifiable signed observation JSON fixture when ZAUM_EXPORT_SIGNED_FIXTURE is set")
     func emitsCrossLanguageSignedFixture() async throws {
         let key = Curve25519.Signing.PrivateKey()
@@ -135,7 +166,13 @@ struct ZaumCoreTests {
             phoneState: PhoneState(lat: 37.7749, lon: -122.4194, motion: "walking", charging: false, batteryPct: 87.5, thermalBiasC: 0.0),
             couplingState: CouplingState(mode: .inHand, pAttached: 0.92, distanceM: 0.35, signals: ["foreground_ui"]),
             personState: PersonState(status: .observed, activity: "walking", locationConfidence: 0.85),
-            worldState: WorldState(pressureHpa: 1014.2)
+            worldState: WorldState(pressureHpa: 1014.2),
+            radioState: RadioState(
+                cell: .unavailable,
+                wifi: .observed([["bssid_sha256": .string(String(repeating: "a", count: 64)), "rssi_dbm": .int(-61)]]),
+                bluetooth: .observed([]),
+                satellite: .unavailable
+            )
         )
         let data = try JSONEncoder().encode(signed)
         #expect(data.count > 100)
