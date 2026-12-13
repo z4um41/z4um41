@@ -1,4 +1,4 @@
-# `soma` & Dual-Anchor Held History Witness Contract
+# `soma` & Dual-Anchor 3d (the witness) Contract
 
 `soma` models three distinct quantities over time — **Phone**, **Phone↔Person Coupling**, and **Person + World** — so ZAUM never mistakes a phone sitting on a desk for a motionless person.
 

@@ -1,6 +1,6 @@
 # ZAUM Open — Unified Sovereign Personal AI
 
-**ZAUM** is an open-source, self-sovereign Personal AI architecture built around strict structural separation between reasoning (**Insides**), external agency & interfaces (**Outsides**), and cryptographic accountability (**Held History Witness**).
+**ZAUM** is an open-source, self-sovereign Personal AI architecture built around strict structural separation between reasoning (**Insides**), external agency & interfaces (**Outsides**), and cryptographic accountability (**3d**, the witness).
 
 Rather than trusting one cloud vendor's opaque assistant with your keys, mail, voice, and memory, ZAUM puts **you** in control: every external credential stays encrypted in custody, every world-changing action requires an explicit exact-action gate bound to Matrix dialogue, every model call is explicitly routed & metered without silent fallbacks, and your entire history can be inspected, selectively edited, wiped, exported, and cryptographically verified offline.
 
@@ -18,7 +18,7 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
 4. **Outside Credential Custody & Exact-Action Gates (`api/custody.py`)**:
    - Secrets (`AES-256-GCM` with `(being, name, version)` AAD) are never exposed in list APIs and only released on audited calls with `Cache-Control: no-store`.
    - External side effects (`gmail.send`, `calendar.create_event`, `twilio.send_sms`, `prime.*`) require `/v1/outside/action-requests` bound to a verified pair-room `$event_id`, with owner/Prime approval (`Allow Once`, `Approve Standing`, or `Deny`) and `awake`/`asleep` kill-switches.
-5. **Held History Witness (`witness/`)**:
+5. **3d, the witness (`witness/`)**: the record of your own presence, which you keep and you choose when to show. See [Why 3d](#why-3d).
    - Constant-size power-of-two salted Merkle slots padded with indistinguishable fillers, Ed25519 commit signatures, Merkle Mountain Range peaks, optional OpenTimestamps (2+ Bitcoin calendars), selective disclosure bundles, and offline verification CLI (`python -m witness.verify`).
 6. **Owner Sovereignty (`api/owner_ops.py` & `api/ui.py`)**:
    - First-Screen Console UI at `/` and `/v1/console`: live SVG Being Network + Sleep/Wake toggles, Always-Visible Spend Bar, Declared Credentials metadata, Pending Exact-Action Approvals, Witness status, 1-click Sovereignty Kit Export, and Voice Face drawer.
@@ -64,7 +64,7 @@ python -m witness.verify path/to/disclosure.json
 - `apis/` — Metered multi-provider model adapter (`apis/model/`) and standard shared inside store (`apis/being/`).
 - `inside/` — Inside runtime, gate adapter (`inside/gate.py`), and context assembly.
 - `outsides/` — Strictly severable outsides: `common/`, `null/`, `prime/`, `google/`, `imap/`, `face/`.
-- `witness/` — Held History cryptographic commit store, OTS client, selective disclosure exporter, offline verifier, and daemon.
+- `witness/` — 3d's cryptographic commit store, OTS client, selective disclosure exporter, offline verifier, and daemon.
 - `scripts/` — Turnkey idempotent bootstrap (`scripts/bootstrap.py`).
 - `docs/` & `openspec/` — Architecture notes, build plan, and OpenSpec change proposals.
 
@@ -93,3 +93,9 @@ Install dependencies into `.venv` and run the suite (Postgres tests require loca
 ## License
 
 Licensed under [0BSD](LICENSE) by `заумь`. Reuse, modify, and deploy freely with zero strings attached, provided as-is with no warranty or liability.
+
+## Why 3d
+
+Say a point is, and the first questions are when, and for how long. Say a second also is, at the same time, and the distance between them is what lets both be. Three dimensions give room to be together and distinct.
+
+3d traces one body through that room over time. Read aloud it is *ed*, Hebrew for witness.
