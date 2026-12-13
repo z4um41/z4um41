@@ -232,3 +232,156 @@ def test_custody_sleep_exact_action_gate_and_durable_dialogue(custody_env):
         finally:
             await conn.close()
     asyncio.run(check_receipts())
+
+
+def test_action_decisions_and_standing_grants_are_owner_only(custody_env):
+    """Issue #2: only the owner principal may decide action requests or issue standing grants."""
+    from contextlib import asynccontextmanager
+    from api.custody import ActionDecisionRequest
+    from api.problems import Failure
+
+    c = custody_env
+    master_key = os.urandom(32)
+    matrix_events = {
+        "!pair-gmail:zaum.local": {
+            "$req-issue2": {
+                "event_id": "$req-issue2",
+                "room_id": "!pair-gmail:zaum.local",
+                "sender": "@zaum-child-gmail:zaum.local",
+                "type": "m.room.message",
+                "content": {"msgtype": "m.text", "body": "Send email"},
+            },
+        }
+    }
+
+    def matrix_handler(request: httpx.Request):
+        from urllib.parse import unquote
+        path = unquote(request.url.path)
+        if path.endswith("/joined_rooms"):
+            return httpx.Response(200, json={"joined_rooms": ["!pair-gmail:zaum.local"]})
+        if path.endswith("/joined_members"):
+            return httpx.Response(200, json={"joined": {
+                "@zaum-child-gmail:zaum.local": {}, "@zaum-outside-gmail:zaum.local": {}, "@memory:zaum.local": {}
+            }})
+        if "/event/" in path:
+            ev_id = path.rsplit("/event/", 1)[1]
+            return httpx.Response(200, json=matrix_events["!pair-gmail:zaum.local"][ev_id])
+        raise AssertionError(path)
+
+    custody_holder: dict[str, CustodyStore] = {}
+
+    @asynccontextmanager
+    async def startup(app):
+        async def auth(request):
+            tok = request.headers["authorization"]
+            if tok == "Bearer gmail-outside":
+                return Principal("outside", "spiffe://zaum.local/outside/gmail", "gmail", "spiffe://zaum.local")
+            if tok == "Bearer prime-inside":
+                return Principal("inside", "@zaum-prime:zaum.local", "prime")
+            if tok == "Bearer gmail-inside":
+                return Principal("inside", "@zaum-child-gmail:zaum.local", "gmail")
+            if tok == "Bearer owner":
+                return Principal("owner", "owner")
+            raise AssertionError(tok)
+
+        async with asyncpg.create_pool(c.dsn("zaum_api", "zaum_models"), min_size=1, max_size=4) as pool, \
+                httpx.AsyncClient(transport=httpx.MockTransport(matrix_handler)) as matrix_http:
+            reg = Registry(pool)
+            pairs = await reg.pairs()
+            d = Dialogue(matrix_http, "http://synapse:8008", "as-token",
+                         Settings(timeout_s=5, page_size=10, poll_interval_s=0.01, max_wait_s=1, pairs=pairs),
+                         reg, pool=pool)
+            store = CustodyStore(pool, master_key, dialogue=d)
+            custody_holder["store"] = store
+            app.state.pool = pool
+            app.state.beings = reg
+            app.state.dialogue = d
+            app.state.custody = store
+            app.state.origin = "http://testserver"
+            app.state.auth = SimpleNamespace(authenticate=auth)
+            yield
+
+    app = create_app(startup=startup)
+    gh = {"Authorization": "Bearer gmail-outside"}
+    prime_in = {"Authorization": "Bearer prime-inside"}
+    gmail_in = {"Authorization": "Bearer gmail-inside"}
+    own = {"Authorization": "Bearer owner"}
+
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        # OpenAPI marks decision route as owner-only (no MatrixToken)
+        spec = client.get("/openapi.json", headers=own).json()
+        assert spec["paths"]["/v1/outside/action-requests/{request_id}/decision"]["post"]["security"] == [{}]
+
+        # Gmail outside submits an action request -> pending
+        req = client.post("/v1/outside/action-requests", headers=gh, json={
+            "operation": "issue2-act-1",
+            "request_event_id": "$req-issue2",
+            "action": "gmail.send",
+            "arguments": {"to": "alice@example.com"},
+        })
+        assert req.status_code == 200 and req.json()["decision"] == "pending"
+        req_id = req.json()["request_id"]
+
+        # Prime's inside is refused on one-shot allow/deny and standing grants (with or without constraints)
+        for headers, label in ((prime_in, "prime"), (gmail_in, "gmail"), (gh, "outside")):
+            for payload in [
+                {"operation": f"ref-{label}-1", "decision": "allow", "grant_standing": False, "reason": "one-shot allow"},
+                {"operation": f"ref-{label}-2", "decision": "deny", "grant_standing": False, "reason": "one-shot deny"},
+                {"operation": f"ref-{label}-3", "decision": "allow", "grant_standing": True, "reason": "standing unconstrained"},
+                {
+                    "operation": f"ref-{label}-4",
+                    "decision": "allow",
+                    "grant_standing": True,
+                    "argument_constraints": {"to": "alice@example.com"},
+                    "reason": "standing constrained",
+                },
+            ]:
+                res = client.post(f"/v1/outside/action-requests/{req_id}/decision", headers=headers, json=payload)
+                assert res.status_code == 403, f"{label} should be refused: {res.status_code} {res.text}"
+                assert "Only the owner principal may decide outside action requests or issue standing grants" in res.text
+
+        # Request is still pending and zero standing grants were created
+        async def check_still_pending():
+            conn = await asyncpg.connect(c.dsn("zaum_api", "zaum_models"))
+            try:
+                row = await conn.fetchrow("SELECT decision, decided_by FROM api.outside_action_requests WHERE request_id=$1", req_id)
+                assert row["decision"] == "pending"
+                assert row["decided_by"] is None
+                grant_count = await conn.fetchval("SELECT COUNT(*) FROM api.outside_standing_grants")
+                assert grant_count == 0
+            finally:
+                await conn.close()
+        asyncio.run(check_still_pending())
+
+        # Defense-in-depth: CustodyStore.decide_action refuses any non-owner actor directly
+        async def check_defense_in_depth():
+            async with asyncpg.create_pool(c.dsn("zaum_api", "zaum_models"), min_size=1, max_size=2) as pool:
+                direct_store = CustodyStore(pool, master_key)
+                body = ActionDecisionRequest(
+                    operation="direct-non-owner",
+                    decision="allow",
+                    grant_standing=True,
+                    reason="bypass attempt",
+                )
+                for bad_actor in (
+                    "inside:@zaum-prime:zaum.local",
+                    "inside:@zaum-child-gmail:zaum.local",
+                    "outside:spiffe://zaum.local/outside/gmail",
+                    "prime",
+                    "owner:",
+                    "",
+                ):
+                    with pytest.raises(Failure) as exc_info:
+                        await direct_store.decide_action(req_id, bad_actor, body)
+                    assert exc_info.value.status == 403
+        asyncio.run(check_defense_in_depth())
+
+        # Owner succeeds on the still-pending request and may grant standing
+        ok = client.post(f"/v1/outside/action-requests/{req_id}/decision", headers=own, json={
+            "operation": "owner-dec-1",
+            "decision": "allow",
+            "grant_standing": True,
+            "argument_constraints": {"to": "alice@example.com"},
+            "reason": "owner approved",
+        })
+        assert ok.status_code == 200 and ok.json()["decision"] == "allow"
