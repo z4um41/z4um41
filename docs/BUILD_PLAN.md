@@ -292,7 +292,7 @@ Completed on branch `unified-open-zaum`:
 - Core hygiene & `inside-gate` convergence (`api/gate.py`, `inside/gate.py`, `api/db/015_gate_calls.sql`)
 - Multi-provider model adapter & pluggable auth (`apis/model/providers.py`, `api/auth.py`, `api/outside_identity.py`, `api/local_identity.py`)
 - Outside credential custody, exact-action permission gates, and durable dialogue idempotency (`api/custody.py`, `api/db/016_outside_custody.sql`)
-- Held History Witness (`witness/`), Owner Sovereignty controls (`api/owner_ops.py`, `api/db/017_owner_sovereignty.sql`), and First-Screen Owner Console (`api/ui.py`)
+- ed, the witness (`witness/`), Owner Sovereignty controls (`api/owner_ops.py`, `api/db/017_owner_sovereignty.sql`), and First-Screen Owner Console (`api/ui.py`)
 - Severable core outsides (`outsides/{common,null,prime,google,imap,face}/`) with Twilio & WebSocket Voice Face
 - Turnkey idempotent bootstrap (`scripts/bootstrap.py`), self-contained `compose.yaml`, and OpenSpec proposals (`openspec/changes/unified-open-release/`, `openspec/changes/phone-onboarding/`)
 

@@ -1,4 +1,4 @@
-"""Held History Witness: single-writer salted SHA-256 commit chain with selective disclosure and OpenTimestamps."""
+"""ed, the witness: single-writer salted SHA-256 commit chain with selective disclosure and OpenTimestamps."""
 from .auth_mail import (
     AUTH_MAIL_JUDGMENT_KIND,
     judge_mail,
