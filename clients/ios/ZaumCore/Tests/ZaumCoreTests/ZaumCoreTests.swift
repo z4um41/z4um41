@@ -152,6 +152,77 @@ struct ZaumCoreTests {
         #expect(spokenAudio == rawAudio)
     }
 
+    @Test("VoiceEvent decodes turn_wait and turn_ignore and VoiceFaceClient handles them cleanly")
+    @MainActor
+    func turnWaitAndTurnIgnoreHandling() throws {
+        let waitJSON = #"{"type":"turn_wait","reason":"trailing_continuer","suggested_wait_ms":1500}"#
+        let waitEvent = try JSONDecoder().decode(VoiceEvent.self, from: Data(waitJSON.utf8))
+        #expect(waitEvent.type == "turn_wait")
+        #expect(waitEvent.reason == "trailing_continuer")
+        #expect(waitEvent.suggestedWaitMs == 1500)
+
+        let ignoreJSON = #"{"type":"turn_ignore","reason":"filler_only"}"#
+        let ignoreEvent = try JSONDecoder().decode(VoiceEvent.self, from: Data(ignoreJSON.utf8))
+        #expect(ignoreEvent.type == "turn_ignore")
+        #expect(ignoreEvent.reason == "filler_only")
+
+        let client = VoiceFaceClient()
+        var waitCallback: (String, Int)?
+        var ignoreCallback: String?
+        client.onTurnWait = { reason, ms in
+            waitCallback = (reason, ms)
+        }
+        client.onTurnIgnore = { reason in
+            ignoreCallback = reason
+        }
+
+        client.livePartialText = "I'm being told that"
+        client.handleEvent(waitEvent)
+        #expect(client.isAwaitingReply == false)
+        #expect(client.livePartialText == "I'm being told that")
+        #expect(client.lastTurnWaitReason == "trailing_continuer")
+        #expect(client.lastSuggestedWaitMs == 1500)
+        #expect(waitCallback?.0 == "trailing_continuer")
+        #expect(waitCallback?.1 == 1500)
+
+        client.handleEvent(ignoreEvent)
+        #expect(client.isAwaitingReply == false)
+        #expect(client.livePartialText.isEmpty)
+        #expect(client.lastTurnWaitReason == nil)
+        #expect(ignoreCallback == "filler_only")
+    }
+
+    @Test("VoiceFaceClient replaces pending sendAudio placeholder with user_text or removes when empty")
+    @MainActor
+    func sendAudioPendingBubbleReplacement() throws {
+        let client = VoiceFaceClient()
+        let placeholderID = client.beginPendingAudioPlaceholder()
+        #expect(client.transcript.count == 1)
+        #expect(client.transcript.first?.id == placeholderID)
+        #expect(client.transcript.first?.text == "Transcribing…")
+        #expect(client.isAwaitingReply == true)
+
+        let replyJSON = #"{"type":"reply","user_text":"Check my calendar","text":"You have two meetings today."}"#
+        let replyEvent = try JSONDecoder().decode(VoiceEvent.self, from: Data(replyJSON.utf8))
+        client.handleEvent(replyEvent)
+
+        #expect(client.isAwaitingReply == false)
+        #expect(client.transcript.count == 2)
+        #expect(client.transcript[0].id == placeholderID)
+        #expect(client.transcript[0].role == .you)
+        #expect(client.transcript[0].text == "Check my calendar")
+        #expect(client.transcript[1].role == .zaum)
+        #expect(client.transcript[1].text == "You have two meetings today.")
+
+        // Empty user_text (e.g. silent audio ignored by Whisper) removes placeholder cleanly
+        _ = client.beginPendingAudioPlaceholder()
+        #expect(client.transcript.count == 3)
+        let emptyReplyJSON = #"{"type":"reply","user_text":"","text":""}"#
+        let emptyReply = try JSONDecoder().decode(VoiceEvent.self, from: Data(emptyReplyJSON.utf8))
+        client.handleEvent(emptyReply)
+        #expect(client.transcript.count == 2)
+    }
+
     @Test("RadioState encodes platform-withheld signals as unavailable and round-trips through CanonicalJSON")
     @MainActor
     func radioStateCanonicalJSONAndCollectorDefaults() throws {

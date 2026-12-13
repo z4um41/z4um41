@@ -60,6 +60,8 @@ final class AppState {
     private(set) var lastWitnessHead: String?
     private(set) var isBusy: Bool = false
     var speechOutputEnabled: Bool = true
+    private(set) var isAssistantSpeaking: Bool = false
+    var onAssistantSpeechFinished: (@MainActor () -> Void)?
     var errorMessage: String?
 
     let voiceClient = VoiceFaceClient()
@@ -68,6 +70,7 @@ final class AppState {
     private var somaQueue: SomaObservationQueue?
     private let synthesizer = AVSpeechSynthesizer()
     private var audioPlayer: AVAudioPlayer?
+    private var playbackDelegate: SpeechPlaybackDelegate?
     private var hasBootstrapped = false
 
     init() {
@@ -271,18 +274,56 @@ final class AppState {
         }
     }
 
+    func stopSpeech() {
+        audioPlayer?.stop()
+        audioPlayer = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        isAssistantSpeaking = false
+    }
+
     private func playAssistantSpeech(text: String, wavData: Data?) {
-        guard speechOutputEnabled else { return }
+        guard speechOutputEnabled else {
+            onAssistantSpeechFinished?()
+            return
+        }
+        stopSpeech()
+        let delegate = SpeechPlaybackDelegate { [weak self] in
+            Task { @MainActor in
+                self?.isAssistantSpeaking = false
+                self?.audioPlayer = nil
+                self?.onAssistantSpeechFinished?()
+            }
+        }
+        self.playbackDelegate = delegate
         if let wavData, !wavData.isEmpty,
            !String(decoding: wavData.prefix(8), as: UTF8.self).hasPrefix("MOCK_WAV"),
            let player = try? AVAudioPlayer(data: wavData)
         {
             self.audioPlayer = player
+            player.delegate = delegate
+            isAssistantSpeaking = true
             player.play()
             return
         }
-        synthesizer.stopSpeaking(at: .word)
+        synthesizer.delegate = delegate
+        isAssistantSpeaking = true
         let utterance = AVSpeechUtterance(string: text)
         synthesizer.speak(utterance)
+    }
+}
+
+private final class SpeechPlaybackDelegate: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    private let onFinished: @Sendable () -> Void
+
+    init(onFinished: @escaping @Sendable () -> Void) {
+        self.onFinished = onFinished
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        onFinished()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        onFinished()
     }
 }

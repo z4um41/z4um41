@@ -38,6 +38,8 @@
 	<string>Connect to your local or tailnet ZAUM personal server.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Stream voice turns to your ZAUM Voice Face.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe your voice live on-device for hands-free conversation with ZAUM.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Record phone motion and barometer telemetry for your signed soma state model.</string>
 </dict>

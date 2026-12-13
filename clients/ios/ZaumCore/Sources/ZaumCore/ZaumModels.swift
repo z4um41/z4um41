@@ -568,6 +568,8 @@ public struct VoiceEvent: Codable, Equatable, Sendable {
     public var mode: String?
     public var audioB64: String?
     public var audioMime: String?
+    public var reason: String?
+    public var suggestedWaitMs: Int?
 
     public enum CodingKeys: String, CodingKey {
         case type
@@ -577,5 +579,7 @@ public struct VoiceEvent: Codable, Equatable, Sendable {
         case mode
         case audioB64 = "audio_b64"
         case audioMime = "audio_mime"
+        case reason
+        case suggestedWaitMs = "suggested_wait_ms"
     }
 }
