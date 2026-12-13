@@ -14,13 +14,15 @@ from typing import Any, Mapping, Sequence
 import httpx
 
 from history.graph import Chunk, PassiveMemoryGraph
+from outsides.face.dual_loop import ContinuousFaceInside
+from outsides.face.tools import FaceToolRegistry
 
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
 HUGGINGFACE_CHAT_URL = "https://router.huggingface.co/v1/chat/completions"
 
-DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-20250514"
+DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_HUGGINGFACE_MODEL = "Qwen/Qwen2.5-72B-Instruct"
 DEFAULT_WHISPER_MODEL = "whisper-1"
@@ -238,6 +240,8 @@ class PersonalFaceBrain:
         openai_api_key: str | None = None,
         huggingface_api_key: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        web_transport: httpx.AsyncBaseTransport | None = None,
+        passphrase_record: Mapping[str, str] | None = None,
         timeout_s: float = 45.0,
         max_history_turns: int = 12,
         system_prompt: str | None = None,
@@ -290,6 +294,23 @@ class PersonalFaceBrain:
         self.turns: list[BrainTurn] = []
         self.facts: list[dict[str, str]] = []
         self._load_persisted_memory()
+
+        self.tools = FaceToolRegistry(
+            memory_dir=self.memory_dir,
+            graph=self.graph,
+            searcher_id=self._SEARCHER_ID,
+            turns_provider=lambda: self.turns,
+            transport=web_transport if web_transport is not None else transport,
+            passphrase_record=passphrase_record,
+        )
+        self.inside = ContinuousFaceInside(
+            memory_dir=self.memory_dir,
+            graph=self.graph,
+            tools=self.tools,
+            provider=self.provider,
+            model=self.model,
+            rung1_handler=self._rung1_llm_reply,
+        )
 
     @classmethod
     def has_configured_provider(cls) -> bool:
@@ -425,6 +446,7 @@ class PersonalFaceBrain:
 
     def _build_system_prompt(self, recalled: Sequence[str]) -> str:
         sections = [self._base_system_prompt]
+        sections.extend(self.inside.build_context_sections())
         if self.facts:
             lines = [f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]]
             sections.append("Known facts about the user:\n" + "\n".join(lines))
@@ -481,8 +503,23 @@ class PersonalFaceBrain:
         msg = choices[0].get("message") or {}
         return str(msg.get("content") or "").strip()
 
+    async def _rung1_llm_reply(self, payload: Mapping[str, Any]) -> str:
+        user_turn_id = str(payload.get("user_turn_id") or "")
+        recalled: Sequence[str] = payload.get("recalled") or ()
+        user_text = str(payload.get("text") or "")
+        if self.provider == "anthropic":
+            system = self._build_system_prompt(recalled)
+            return await self._call_anthropic(system, self._recent_messages(user_turn_id))
+        if self.provider == "openai":
+            system = self._build_system_prompt(recalled)
+            return await self._call_openai_compat(OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id))
+        if self.provider == "huggingface":
+            system = self._build_system_prompt(recalled)
+            return await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
+        return f"I heard you: {user_text}"
+
     async def respond(self, user_text: str) -> BrainReply:
-        """Persist user turn, recall passive memory, run Rung 0 or LLM, and persist reply."""
+        """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
         now = datetime.now(timezone.utc).isoformat()
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
         extracted = extract_user_facts(user_text)
@@ -497,35 +534,18 @@ class PersonalFaceBrain:
         self._append_turn(user_turn)
         recalled = self.recall(user_turn_id, limit=5)
 
-        rung0 = self._try_rung0_reply(user_text)
-        if rung0 is not None:
-            reply_text = rung0
-            used_provider = "rung0"
-            used_model = "deterministic"
-            rung = 0
-        elif self.provider == "anthropic":
-            system = self._build_system_prompt(recalled)
-            reply_text = await self._call_anthropic(system, self._recent_messages(user_turn_id))
-            used_provider = "anthropic"
-            used_model = self.model
-            rung = 1
-        elif self.provider == "openai":
-            system = self._build_system_prompt(recalled)
-            reply_text = await self._call_openai_compat(OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id))
-            used_provider = "openai"
-            used_model = self.model
-            rung = 1
-        elif self.provider == "huggingface":
-            system = self._build_system_prompt(recalled)
-            reply_text = await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
-            used_provider = "huggingface"
-            used_model = self.model
-            rung = 1
-        else:
-            reply_text = f"I heard you: {user_text}"
-            used_provider = "fallback"
-            used_model = "echo"
-            rung = 0
+        resolution = await self.inside.process_turn(
+            user_text,
+            turns_count=len(self.turns),
+            facts_count=len(self.facts),
+            facts=self.facts,
+            recalled=recalled,
+            extra_context={"user_turn_id": user_turn_id},
+        )
+        reply_text = resolution.text
+        used_provider = resolution.provider
+        used_model = resolution.model
+        rung = resolution.rung
 
         reply_turn = BrainTurn(
             turn_id=f"turn-{len(self.turns) + 1:06d}-a",
@@ -551,5 +571,8 @@ class PersonalFaceBrain:
                 "rung": rung,
                 "recalled_count": len(recalled),
                 "facts_count": len(self.facts),
+                "bio_updated": resolution.bio_updated,
+                "inference_skipped": resolution.inference_skipped,
+                "tool": resolution.tool_result.tool if resolution.tool_result else None,
             },
         )
