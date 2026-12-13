@@ -1,4 +1,4 @@
-"""Provenance Memory: link durable memory entries and summaries to Held History Witness commits."""
+"""Provenance Memory: link durable memory entries and summaries to 3d (the witness) commits."""
 from __future__ import annotations
 
 import json

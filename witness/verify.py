@@ -1,4 +1,4 @@
-"""Standalone offline verifier for Held History selective disclosure bundles."""
+"""Standalone offline verifier for 3d (the witness) selective disclosure bundles."""
 from __future__ import annotations
 
 import argparse
@@ -95,7 +95,7 @@ def verify_bundle(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify a ZAUM Held History disclosure bundle offline.")
+    parser = argparse.ArgumentParser(description="Verify a ZAUM 3d (witness) disclosure bundle offline.")
     parser.add_argument("bundle", type=Path, help="Path to disclosure JSON bundle")
     parser.add_argument("--btc-headers", type=Path, default=None, help="Optional JSON map of Bitcoin block height -> {hash}")
     parser.add_argument("--require-confirmed", action="store_true", help="Fail unless an OTS proof is Bitcoin-confirmed")

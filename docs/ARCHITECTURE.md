@@ -370,7 +370,7 @@ The unified open-source codebase extends the architecture above with:
 
 - **Pluggable Identity (`api/auth.py`, `api/outside_identity.py`, `api/local_identity.py`)**: Owner authentication supports `tailscale` or `bearer_token`; outside workload authentication supports `spire`, `local_jwt` (Ed25519), or `oidc` without fallbacks.
 - **Outside Custody & Exact-Action Gates (`api/custody.py`, `api/db/016_outside_custody.sql`)**: Encrypts external secrets with AES-256-GCM AAD `(being, name, version)`, releases only via audited `no-store` endpoints, binds world-changing actions to pair-room `$event_id`, and enforces `awake`/`asleep` sleep states.
-- **Held History Witness (`witness/`) & Owner Sovereignty (`api/owner_ops.py`, `api/db/017_owner_sovereignty.sql`)**: Fixed power-of-two salted Merkle commits + Ed25519 signatures + optional OpenTimestamps + standalone offline verifier (`witness/verify.py`), paired with factory reset, selective memory overrides, and cryptographic kit export/import.
+- **3d, the witness (`witness/`) & Owner Sovereignty (`api/owner_ops.py`, `api/db/017_owner_sovereignty.sql`)**: Fixed power-of-two salted Merkle commits + Ed25519 signatures + optional OpenTimestamps + standalone offline verifier (`witness/verify.py`), paired with factory reset, selective memory overrides, and cryptographic kit export/import.
 - **First-Screen Console (`api/ui.py`) & Severable Outsides (`outsides/`)**: Interactive dashboard at `/` & `/v1/console` and HTTP-only decoupled `outsides/{common,null,prime,google,imap,face}`.
 - **Turnkey Packaging (`scripts/bootstrap.py`, `compose.yaml`)**: Single-command `docker compose up` bootstrap with 2 PostgreSQL DBs (`synapse` + `zaum`) and optional `local-models`, `google`, `imap`, `mock` profiles.
 

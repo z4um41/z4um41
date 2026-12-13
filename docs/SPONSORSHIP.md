@@ -13,7 +13,7 @@ A sponsor can NEVER access a guest's:
 - Matrix pair rooms or dialogue
 - Memory store or summaries
 - Encrypted Custody credentials (`api/custody.py`)
-- Held History Witness store or private `soma`/`vital` telemetry
+- 3d (the witness) store or private `soma`/`vital` telemetry
 - `owner-token`
 
 ## Cap Enforcement & 3 Upgrade Paths

@@ -79,7 +79,7 @@ struct ConsoleView: View {
                         }
                     }
 
-                    Section("Held History Witness") {
+                    Section("3d, the witness") {
                         LabeledContent("Status", value: snap.witness.configured ? "Active" : "Unconfigured")
                         LabeledContent("Commits", value: "\(snap.witness.commitCount)")
                         LabeledContent("OTS Anchor", value: snap.witness.otsStatus)

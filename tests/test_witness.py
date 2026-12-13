@@ -1,4 +1,4 @@
-"""Tests for Held History Witness: constant slots, salted Merkle proofs, OTS pending vs confirmed, and offline CLI."""
+"""Tests for 3d, the witness: constant slots, salted Merkle proofs, OTS pending vs confirmed, and offline CLI."""
 import copy
 import json
 import subprocess
