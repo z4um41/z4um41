@@ -1,4 +1,4 @@
-Approved: no
+Approved: yes
 
 # Passive memory walks a graph, and surprise decides attention
 
@@ -79,6 +79,12 @@ three primitives:
 > the edges a caller can see, and each result carries its path. Code scores
 > each new chunk for novelty and familiarity; a gate can use those scores to
 > decide a wake.
+
+## Decisions (approved)
+
+- **Neighbour lists:** Per-searcher neighbour lists (upholds `memory-visibility` item 6 so invisible chunks never influence another searcher's edges, distances, or scores).
+- **Raw outside history:** Two-tier split — each being's outside may ingest raw history into that being's own private graph (visible only to that outside and its paired inside); shared memory holds only what insides say, with zero cross-edges.
+- **Starting defaults (tunable from shadow logs):** `hops=2`, `edges_per_chunk=6`, `decay=0.5`, recency window = last `5` loaded contexts, novelty + familiarity only to start.
 
 ## Open questions
 
