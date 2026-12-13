@@ -203,6 +203,85 @@ public struct WorldState: Codable, Equatable, Sendable, JSONValueConvertible {
     }
 }
 
+public enum RadioSignal: Codable, Equatable, Sendable, JSONValueConvertible {
+    case unavailable
+    case observed([[String: JSONValue]])
+    case reading([String: JSONValue])
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let s = try? container.decode(String.self) {
+            guard s == "unavailable" else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "RadioSignal string must be \"unavailable\", got \(s)"
+                )
+            }
+            self = .unavailable
+        } else if let arr = try? container.decode([[String: JSONValue]].self) {
+            self = .observed(arr)
+        } else if let dict = try? container.decode([String: JSONValue].self) {
+            self = .reading(dict)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "RadioSignal must be \"unavailable\", an array of objects, or an object"
+            )
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .unavailable:
+            try container.encode("unavailable")
+        case .observed(let items):
+            try container.encode(items)
+        case .reading(let dict):
+            try container.encode(dict)
+        }
+    }
+
+    public func toJSONValue() -> JSONValue {
+        switch self {
+        case .unavailable:
+            return .string("unavailable")
+        case .observed(let items):
+            return .array(items.map { .object($0) })
+        case .reading(let dict):
+            return .object(dict)
+        }
+    }
+}
+
+public struct RadioState: Codable, Equatable, Sendable, JSONValueConvertible {
+    public var cell: RadioSignal
+    public var wifi: RadioSignal
+    public var bluetooth: RadioSignal
+    public var satellite: RadioSignal
+
+    public init(
+        cell: RadioSignal = .unavailable,
+        wifi: RadioSignal = .unavailable,
+        bluetooth: RadioSignal = .unavailable,
+        satellite: RadioSignal = .unavailable
+    ) {
+        self.cell = cell
+        self.wifi = wifi
+        self.bluetooth = bluetooth
+        self.satellite = satellite
+    }
+
+    public func toJSONValue() -> JSONValue {
+        .object([
+            "cell": cell.toJSONValue(),
+            "wifi": wifi.toJSONValue(),
+            "bluetooth": bluetooth.toJSONValue(),
+            "satellite": satellite.toJSONValue(),
+        ])
+    }
+}
+
 public struct SomaObservationWindow: Codable, Equatable, Sendable, JSONValueConvertible {
     public var deviceId: String
     public var seq: Int
@@ -212,6 +291,7 @@ public struct SomaObservationWindow: Codable, Equatable, Sendable, JSONValueConv
     public var couplingState: CouplingState
     public var personState: PersonState
     public var worldState: WorldState
+    public var radioState: RadioState?
 
     public enum CodingKeys: String, CodingKey {
         case deviceId = "device_id"
@@ -222,6 +302,7 @@ public struct SomaObservationWindow: Codable, Equatable, Sendable, JSONValueConv
         case couplingState = "coupling_state"
         case personState = "person_state"
         case worldState = "world_state"
+        case radioState = "radio_state"
     }
 
     public init(
@@ -232,7 +313,8 @@ public struct SomaObservationWindow: Codable, Equatable, Sendable, JSONValueConv
         phoneState: PhoneState,
         couplingState: CouplingState,
         personState: PersonState,
-        worldState: WorldState = WorldState()
+        worldState: WorldState = WorldState(),
+        radioState: RadioState? = nil
     ) {
         self.deviceId = deviceId
         self.seq = seq
@@ -242,10 +324,11 @@ public struct SomaObservationWindow: Codable, Equatable, Sendable, JSONValueConv
         self.couplingState = couplingState
         self.personState = personState
         self.worldState = worldState
+        self.radioState = radioState
     }
 
     public func toJSONValue() -> JSONValue {
-        .object([
+        var obj: [String: JSONValue] = [
             "device_id": .string(deviceId),
             "seq": .int(seq),
             "prev_device_hash": prevDeviceHash.map { .string($0) } ?? .null,
@@ -254,7 +337,11 @@ public struct SomaObservationWindow: Codable, Equatable, Sendable, JSONValueConv
             "coupling_state": couplingState.toJSONValue(),
             "person_state": personState.toJSONValue(),
             "world_state": worldState.toJSONValue(),
-        ])
+        ]
+        if let radioState {
+            obj["radio_state"] = radioState.toJSONValue()
+        }
+        return .object(obj)
     }
 }
 
