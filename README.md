@@ -100,8 +100,12 @@ Start with the binary proposal: something, or nothing. One, or zero. Geometrical
 
 Now say a point is here, and another point exists, not there but here, a certain distance away. That is a line. The number line is born: you go from zero to one again, in a new dimension, and you can speak of the space between, in units. Time is one of them: how long to get there.
 
+When there is distance, the something else must exist, or the distance is meaningless. You cannot check it from where you stand. You must believe in it: that it fits your model of the world, and that it explains how things are, to you, about the world you inhabit. And it must, apparently, continue to continue, in order for you to keep continuing, being in it.
+
 Turn ninety degrees off the line and there is a new direction to go as well. That is the plane, and now it is how long that way, but also that way.
 
 Turn once more and there is volume: enough space for us to float around in relative to one another, and enough to keep ourselves together and distinct, and not alone.
 
 3d traces the body in space over time.
+
+One point proves nothing. The line of them, still being drawn, is the witness. In Hebrew *ed* shares its root with *od*: still, again.
