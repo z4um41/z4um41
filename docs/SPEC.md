@@ -14,7 +14,7 @@
 4. **Custody & Exact-Action Gates (`api/custody.py`)**:
    - External credentials stay encrypted at rest (`AES-256-GCM` with `(being, name, version)` AAD).
    - World-changing actions require an exact-action gate bound to an inside pair-room `$event_id`.
-5. **ed, the witness (`witness/`)**:
+5. **3d, the witness (`witness/`)**:
    - Durable observations, receipts, and spatial/biometric anchors are packed into fixed power-of-two salted Merkle slots with indistinguishable fillers, signed with Ed25519, and optionally anchored via OpenTimestamps onto Bitcoin.
 6. **Client Continuum (All Backed by One Stack)**:
    - **POTS / Landline** (`outsides/face/pots.py`) → **Web Console & Voice Face** (`api/ui.py`, `outsides/face/`) → **Native iOS & Native Android** (`docs/MOBILE_PROTOCOL.md`).

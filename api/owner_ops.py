@@ -277,7 +277,7 @@ class OwnerOps:
 
     async def export_sovereignty_kit(self, actor: str, reason: str) -> dict[str, Any]:
         if self.witness is None:
-            raise Failure(503, "witness-unavailable", "ed (the witness) is not configured")
+            raise Failure(503, "witness-unavailable", "3d (the witness) is not configured")
         commits = self.witness.list_commits()
         disclosures: list[dict[str, Any]] = []
         for rec_file in sorted(self.witness.records_dir.glob("*.json")):

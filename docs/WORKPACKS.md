@@ -30,7 +30,7 @@ All workpacks target `z4um41` anchored on branch `main`. Each session should cre
 
 ---
 
-## Workpack C — Dual-Anchor ed (the witness) & Bitcoin OTS Upgrade Daemon
+## Workpack C — Dual-Anchor 3d (the witness) & Bitcoin OTS Upgrade Daemon
 - **Branch**: `feat/witness-ots-spv` (branched from `main`)
 - **Owned Files**: `witness/ots.py`, `witness/verify.py`, `witness/daemon.py`, `witness/device.py`, `tests/test_witness.py`, `tests/test_soma_witness.py`
 - **Specs to Read First**: `docs/SOMA_WITNESS.md`, `docs/SPEC.md`

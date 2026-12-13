@@ -1,6 +1,6 @@
 # ZAUM Open — Unified Sovereign Personal AI
 
-**ZAUM** is an open-source, self-sovereign Personal AI architecture built around strict structural separation between reasoning (**Insides**), external agency & interfaces (**Outsides**), and cryptographic accountability (**ed**, the witness).
+**ZAUM** is an open-source, self-sovereign Personal AI architecture built around strict structural separation between reasoning (**Insides**), external agency & interfaces (**Outsides**), and cryptographic accountability (**3d**, the witness).
 
 Rather than trusting one cloud vendor's opaque assistant with your keys, mail, voice, and memory, ZAUM puts **you** in control: every external credential stays encrypted in custody, every world-changing action requires an explicit exact-action gate bound to Matrix dialogue, every model call is explicitly routed & metered without silent fallbacks, and your entire history can be inspected, selectively edited, wiped, exported, and cryptographically verified offline.
 
@@ -18,7 +18,7 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
 4. **Outside Credential Custody & Exact-Action Gates (`api/custody.py`)**:
    - Secrets (`AES-256-GCM` with `(being, name, version)` AAD) are never exposed in list APIs and only released on audited calls with `Cache-Control: no-store`.
    - External side effects (`gmail.send`, `calendar.create_event`, `twilio.send_sms`, `prime.*`) require `/v1/outside/action-requests` bound to a verified pair-room `$event_id`, with owner/Prime approval (`Allow Once`, `Approve Standing`, or `Deny`) and `awake`/`asleep` kill-switches.
-5. **ed, the witness (`witness/`)**: the record of your own presence that you keep and you choose when to show. *Ed* is the Hebrew for witness: what stands so that it can be called on later.
+5. **3d, the witness (`witness/`)**: the record of your own presence that you keep and you choose when to show. Read it as *ed* (עֵד), the Hebrew for witness: what stands so that it can be called on later. Read it also as three dimensions; see [Why 3d](#why-3d).
    - Constant-size power-of-two salted Merkle slots padded with indistinguishable fillers, Ed25519 commit signatures, Merkle Mountain Range peaks, optional OpenTimestamps (2+ Bitcoin calendars), selective disclosure bundles, and offline verification CLI (`python -m witness.verify`).
 6. **Owner Sovereignty (`api/owner_ops.py` & `api/ui.py`)**:
    - First-Screen Console UI at `/` and `/v1/console`: live SVG Being Network + Sleep/Wake toggles, Always-Visible Spend Bar, Declared Credentials metadata, Pending Exact-Action Approvals, Witness status, 1-click Sovereignty Kit Export, and Voice Face drawer.
@@ -64,7 +64,7 @@ python -m witness.verify path/to/disclosure.json
 - `apis/` — Metered multi-provider model adapter (`apis/model/`) and standard shared inside store (`apis/being/`).
 - `inside/` — Inside runtime, gate adapter (`inside/gate.py`), and context assembly.
 - `outsides/` — Strictly severable outsides: `common/`, `null/`, `prime/`, `google/`, `imap/`, `face/`.
-- `witness/` — ed's cryptographic commit store, OTS client, selective disclosure exporter, offline verifier, and daemon.
+- `witness/` — 3d's cryptographic commit store, OTS client, selective disclosure exporter, offline verifier, and daemon.
 - `scripts/` — Turnkey idempotent bootstrap (`scripts/bootstrap.py`).
 - `docs/` & `openspec/` — Architecture notes, build plan, and OpenSpec change proposals.
 
@@ -93,3 +93,15 @@ Install dependencies into `.venv` and run the suite (Postgres tests require loca
 ## License
 
 Licensed under [0BSD](LICENSE) by `заумь`. Reuse, modify, and deploy freely with zero strings attached, provided as-is with no warranty or liability.
+
+## Why 3d
+
+Start with the binary proposal: something, or nothing. One, or zero. Geometrically that is the point, or no point: the zeroth dimension, counting the way computers count.
+
+Now say a point is here, and another point exists, not there but here, a certain distance away. That is a line. The number line is born: you go from zero to one again, in a new dimension, and you can speak of the space between, in units. Time is one of them: how long to get there.
+
+Turn ninety degrees off the line and there is a new direction to go as well. That is the plane, and now it is how long that way, but also that way.
+
+Turn once more and there is volume: enough space for us to float around in relative to one another, and enough to keep ourselves together.
+
+3d is the record of one body in that space, over time.

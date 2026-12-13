@@ -171,7 +171,7 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   </section>
 
   <section>
-    <h2>ed, the witness</h2>
+    <h2>3d, the witness</h2>
     <div id="witness-box"></div>
     <h2 style="margin-top:16px;">Voice &amp; Web Face</h2>
     <div id="face-drawer"></div>

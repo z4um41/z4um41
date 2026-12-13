@@ -1,7 +1,7 @@
 [project]
 name = "zaum"
 version = "0.2.0"
-description = "Sovereign, voice-first personal intelligence built on Matrix, Postgres, and ed, the witness you hold."
+description = "Sovereign, voice-first personal intelligence built on Matrix, Postgres, and 3d, the witness you hold."
 readme = "README.md"
 license = { text = "0BSD" }
 authors = [{ name = "заумь" }]
