@@ -22,6 +22,7 @@ from .handoff import (
 )
 from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, create_pipeline
 from .pots import ChallengeCard, PotsAuthError, PotsAuthPolicy, build_pots_incoming_twiml, build_pots_pin_twiml
+from .turn_taking import evaluate_turn_end
 from .twilio import build_voice_twiml, handle_media_stream, verify_twilio_signature
 from .web import render_face_html
 
@@ -117,6 +118,40 @@ def create_face_app(
                         "audio_b64": turn.audio_b64,
                         "audio_mime": turn.audio_mime,
                     })
+                elif kind == "utterance_check":
+                    text = str(msg.get("text", ""))
+                    silence_ms = int(msg.get("silence_ms") or 0)
+                    decision = evaluate_turn_end(text, silence_ms=silence_ms)
+                    await websocket.send_json({
+                        "type": "utterance_decision",
+                        "action": decision.action,
+                        "reason": decision.reason,
+                        "suggested_wait_ms": decision.suggested_wait_ms,
+                    })
+                elif kind == "partial_transcript":
+                    text = str(msg.get("text", ""))
+                    silence_ms = int(msg.get("silence_ms") or 0)
+                    decision = evaluate_turn_end(text, silence_ms=silence_ms)
+                    if decision.action == "wait":
+                        await websocket.send_json({
+                            "type": "turn_wait",
+                            "reason": decision.reason,
+                            "suggested_wait_ms": decision.suggested_wait_ms,
+                        })
+                    elif decision.action == "ignore":
+                        await websocket.send_json({
+                            "type": "turn_ignore",
+                            "reason": decision.reason,
+                        })
+                    else:
+                        turn = await active_pipeline.handle_text(text.strip(), txn_id=msg.get("txn_id"))
+                        await websocket.send_json({
+                            "type": "reply",
+                            "user_text": turn.user_text,
+                            "text": turn.reply_text,
+                            "audio_b64": turn.audio_b64,
+                            "audio_mime": turn.audio_mime,
+                        })
         except WebSocketDisconnect:
             pass
 
