@@ -159,7 +159,15 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
                 transport=self._stt_transport,
                 timeout_s=self._timeout_s,
             )
-            decoded = transcribed or f"<{len(audio_bytes)} bytes {mime_type}>"
+            if not transcribed:
+                return VoiceTurnResult(
+                    user_text="",
+                    reply_text="",
+                    audio_b64=None,
+                    audio_mime=None,
+                    meta={"ignored": "empty_transcript"},
+                )
+            decoded = transcribed
         else:
             decoded = audio_bytes.decode("utf-8", errors="ignore").strip() or f"<{len(audio_bytes)} bytes {mime_type}>"
         resolved_fmt = output_format
