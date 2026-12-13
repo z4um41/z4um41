@@ -1,4 +1,4 @@
-Approved: no
+Approved: yes
 
 # The trace of one person, and what it lets them prove
 
