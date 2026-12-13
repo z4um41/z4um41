@@ -102,6 +102,6 @@ Now say a point is here, and another point exists, not there but here, a certain
 
 Turn ninety degrees off the line and there is a new direction to go as well. That is the plane, and now it is how long that way, but also that way.
 
-Turn once more and there is volume: enough space for us to float around in relative to one another, and enough to keep ourselves together.
+Turn once more and there is volume: enough space for us to float around in relative to one another, and enough to keep ourselves together and separated.
 
 3d traces the body in space over time.
