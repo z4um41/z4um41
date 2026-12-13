@@ -18,3 +18,4 @@
 
 - [ ] 4.1 An outside that signs in to another install
 - [ ] 4.2 Loop ownership enforced in the scheduler
+- [ ] 4.3 Only the owner principal decides outside action requests and standing grants; insides relay (closes #2)

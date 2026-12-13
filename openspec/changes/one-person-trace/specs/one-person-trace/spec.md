@@ -75,8 +75,16 @@ A disclosure SHALL mark each entry as self-reported, device-signed, or attested 
 - **THEN** the disclosure shows that part as unobserved
 
 ### Requirement: Only the person answers an authentication prompt
-The system SHALL carry an authentication or approval prompt to the person and SHALL NOT answer one on their behalf. A recorded confirmation SHALL be the device's signed statement, never biometric data.
+The system SHALL carry an authentication or approval prompt to the person and SHALL NOT answer one on their behalf. Only the owner principal SHALL decide an outside action request or issue a standing grant. An inside, the prime's included, SHALL only relay such a request. A recorded confirmation SHALL be the device's signed statement, never biometric data.
 
 #### Scenario: A being could approve its own request
 - **WHEN** a being is the origin of a request that needs the person's approval
 - **THEN** no being can supply that approval
+
+#### Scenario: The prime's inside decides another being's request
+- **WHEN** the prime's inside submits a decision on an outside action request that a different being originated
+- **THEN** the decision is refused and the request stays pending for the owner
+
+#### Scenario: An inside issues a standing grant
+- **WHEN** any inside submits a standing grant, with or without constraints
+- **THEN** the grant is refused
