@@ -1,4 +1,4 @@
-# ZAUM Open — Unified Sovereign Personal AI
+# ZAUM — Unified Sovereign Personal AI
 
 **ZAUM** is an open-source, self-sovereign Personal AI architecture built around strict structural separation between reasoning (**Insides**), external agency & interfaces (**Outsides**), and cryptographic accountability (**3d**, the witness).
 
@@ -20,6 +20,7 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
    - External side effects (`gmail.send`, `calendar.create_event`, `twilio.send_sms`, `prime.*`) require `/v1/outside/action-requests` bound to a verified pair-room `$event_id`, with owner/Prime approval (`Allow Once`, `Approve Standing`, or `Deny`) and `awake`/`asleep` kill-switches.
 5. **3d, the witness (`witness/`)**: the record of your own presence, which you keep and you choose when to show. See [Why 3d](#why-3d).
    - Constant-size power-of-two salted Merkle slots padded with indistinguishable fillers, Ed25519 commit signatures, Merkle Mountain Range peaks, optional OpenTimestamps (2+ Bitcoin calendars), selective disclosure bundles, and offline verification CLI (`python -m witness.verify`).
+   - Entries stay private on your side. Only 32-byte SHA-256 commit digests go to the OpenTimestamps calendars, and a pending stamp never counts as confirmed (`witness/ots.py`).
 6. **Owner Sovereignty (`api/owner_ops.py` & `api/ui.py`)**:
    - First-Screen Console UI at `/` and `/v1/console`: live SVG Being Network + Sleep/Wake toggles, Always-Visible Spend Bar, Declared Credentials metadata, Pending Exact-Action Approvals, Witness status, 1-click Sovereignty Kit Export, and Voice Face drawer.
    - Factory Reset (`POST /v1/owner/factory-reset`), selective summary/grant/runtime edits (`/v1/owner/memory/{kind}`), and fail-closed offline-verified Sovereignty Kit import (`/v1/owner/import`).
@@ -43,6 +44,7 @@ Optional Docker Compose profiles:
 - `--profile google`: custody-backed Gmail/Calendar outside
 - `--profile imap`: read-only IMAP mail watcher (passes mail inward unjudged)
 - `--profile mock`: local mock chat server for offline testing
+- `--profile harness`: coding-harness outside for local repositories (`docs/HARNESS.md`)
 
 Generate or inspect local keys & configs standalone:
 
@@ -60,13 +62,43 @@ python -m witness.verify path/to/disclosure.json
 
 ## Project Layout
 
-- `api/` — Stateless FastAPI gateway, pluggable owner/outside auth (`auth.py`, `outside_identity.py`, `local_identity.py`), credential custody (`custody.py`), owner sovereignty (`owner_ops.py`), First-Screen Console (`ui.py`), DB migrations (`api/db/001`–`017`).
-- `apis/` — Metered multi-provider model adapter (`apis/model/`) and standard shared inside store (`apis/being/`).
+- `api/` — Stateless FastAPI gateway, pluggable owner/outside auth (`auth.py`, `outside_identity.py`, `local_identity.py`), credential custody (`custody.py`), owner sovereignty (`owner_ops.py`), First-Screen Console (`ui.py`), phone and world observations (`soma.py`), DB migrations (`api/db/001`–`018`).
+- `apis/` — Metered multi-provider model adapter (`apis/model/`), standard shared inside store (`apis/being/`), and memory API with embeddings and grants (`apis/memory/`).
 - `inside/` — Inside runtime, gate adapter (`inside/gate.py`), and context assembly.
-- `outsides/` — Strictly severable outsides: `common/`, `null/`, `prime/`, `google/`, `imap/`, `face/`.
-- `witness/` — 3d's cryptographic commit store, OTS client, selective disclosure exporter, offline verifier, and daemon.
+- `outsides/` — Strictly severable outsides: `common/`, `null/`, `prime/`, `remote_prime/`, `google/`, `imap/`, `face/`, `harness/`.
+- `history/` — Matrix history search, bounded passive recall, the per-searcher passive memory graph (`graph.py`), and the Postgres/pgvector Matrix memory queue (`matrix_queue.py`).
+- `witness/` — 3d's cryptographic commit store, OTS client, selective disclosure exporter, offline verifier, and daemon, plus signed sign-in receipts (`receipts.py`), hardware-key observation signing (`device.py`), and links from memory entries to commits (`provenance.py`).
+- `host/` — Per-person host control plane: provisioning, phone-to-phone onboarding, sponsorship, and deployment adapters for on-prem, AWS, and GCP.
+- `clients/` — Native iOS (`clients/ios/`) and Android (`clients/android/`) apps.
+- `deploy/` — Terraform skeletons for AWS and GCP, and release runbooks.
 - `scripts/` — Turnkey idempotent bootstrap (`scripts/bootstrap.py`).
 - `docs/` & `openspec/` — Architecture notes, build plan, and OpenSpec change proposals.
+
+---
+
+## Native Clients
+
+- **iOS** (`clients/ios/`): the `ZaumCore` Swift package and the `ZaumApp` SwiftUI app.
+- **Android** (`clients/android/`): the `zaum-core` Kotlin library and a Jetpack Compose app.
+
+Both pair with your API and Voice Face, show pending approvals and sleep switches, and sign `soma` observations on the device. Each client's README has build and test commands. The shared contract is in [`docs/MOBILE_PROTOCOL.md`](docs/MOBILE_PROTOCOL.md) and [`docs/SOMA_WITNESS.md`](docs/SOMA_WITNESS.md).
+
+---
+
+## Documentation
+
+Start with [`docs/README.md`](docs/README.md), which says which documents are current and which are historical. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/BUILD_PLAN.md`](docs/BUILD_PLAN.md) are the approved shape and plan.
+
+- [`docs/MATRIX_MEMORY.md`](docs/MATRIX_MEMORY.md): the Matrix memory queue and per-asker vector search.
+- [`docs/CORPORATE_DEPLOYMENT.md`](docs/CORPORATE_DEPLOYMENT.md): running on-prem, on AWS, or on GCP.
+- [`docs/HARNESS.md`](docs/HARNESS.md), [`docs/POTS_AUTH.md`](docs/POTS_AUTH.md), [`docs/SPONSORSHIP.md`](docs/SPONSORSHIP.md): the coding harness, telephone step-up authentication, and sponsored stacks.
+- `openspec/changes/`: one proposal per behavior change. The first line of each says whether Owner approved it. A proposal that reads `Approved: no` describes nothing that is built.
+
+---
+
+## Contributing
+
+Changes land by pull request. Before you add or change behavior, read [`AGENTS.md`](AGENTS.md) and `openspec/README.md`: implementation waits until Owner approves the change that covers it.
 
 ---
 
