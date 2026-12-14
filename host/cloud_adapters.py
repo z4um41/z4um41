@@ -1,9 +1,10 @@
 """Cloud-agnostic deployment adapters for On-Prem/Home, AWS, and GCP."""
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass, field
 import os
-from typing import Any, Literal, Mapping, Protocol
+from typing import Any, Callable, Literal, Mapping, Protocol
 
 DeploymentTarget = Literal["onprem", "aws", "gcp"]
 VALID_TARGETS: frozenset[str] = frozenset({"onprem", "aws", "gcp"})
@@ -93,6 +94,73 @@ class EnvSecretProvider:
     def get_secret(self, name: str) -> str | None:
         val = self._env.get(f"{self._prefix}{name}", "").strip()
         return val or None
+
+
+class GCPSecretProvider:
+    """Keyless GCP Secret Manager provider using ADC / GCE Metadata Server / OIDC (zero static keys)."""
+
+    def __init__(
+        self,
+        project_id: str,
+        *,
+        prefix: str = "",
+        version: str = "latest",
+        token_provider: Callable[[], str] | None = None,
+        http_get: Callable[[str, dict[str, str]], tuple[int, dict[str, Any]]] | None = None,
+    ) -> None:
+        if not project_id.strip():
+            raise CloudAdapterError("GCPSecretProvider requires a non-empty project_id")
+        self._project_id = project_id.strip()
+        self._prefix = prefix
+        self._version = version
+        self._token_provider = token_provider
+        self._http_get = http_get
+        self._cache: dict[str, str | None] = {}
+
+    @staticmethod
+    def _normalize_secret_id(name: str) -> str:
+        return name.strip().lower().replace("_", "-")
+
+    def _access_token(self) -> str:
+        if self._token_provider is not None:
+            return self._token_provider()
+        import google.auth
+        from google.auth.transport.requests import Request as GoogleAuthRequest
+
+        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        creds.refresh(GoogleAuthRequest())
+        if not creds.token:
+            raise CloudAdapterError("ADC returned an empty access token")
+        return str(creds.token)
+
+    def _fetch_json(self, url: str, headers: dict[str, str]) -> tuple[int, dict[str, Any]]:
+        if self._http_get is not None:
+            return self._http_get(url, headers)
+        import httpx
+
+        resp = httpx.get(url, headers=headers, timeout=10.0)
+        return resp.status_code, (resp.json() if resp.content else {})
+
+    def get_secret(self, name: str) -> str | None:
+        secret_id = f"{self._prefix}{self._normalize_secret_id(name)}"
+        if secret_id in self._cache:
+            return self._cache[secret_id]
+        url = (
+            f"https://secretmanager.googleapis.com/v1/projects/{self._project_id}"
+            f"/secrets/{secret_id}/versions/{self._version}:access"
+        )
+        token = self._access_token()
+        status, body = self._fetch_json(url, {"Authorization": f"Bearer {token}"})
+        if status == 404:
+            self._cache[secret_id] = None
+            return None
+        if status != 200:
+            raise CloudAdapterError(f"Secret Manager returned HTTP {status} for {secret_id}")
+        raw_b64 = (body.get("payload") or {}).get("data", "")
+        val = base64.b64decode(raw_b64).decode("utf-8").strip() if raw_b64 else ""
+        result = val or None
+        self._cache[secret_id] = result
+        return result
 
 
 class LocalTaskQueue:

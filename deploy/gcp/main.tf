@@ -44,7 +44,7 @@ resource "google_compute_firewall" "zaum_https" {
   }
 
   source_ranges = ["0.0.0.0/0"]
-  target_tags   = ["zaum-host"]
+  target_tags   = ["${var.name_prefix}-host"]
 }
 
 resource "google_compute_firewall" "zaum_ssh" {
@@ -58,7 +58,7 @@ resource "google_compute_firewall" "zaum_ssh" {
 
   # Defaults to Google IAP SSH range (35.235.240.0/20) so port 22 is never exposed publicly.
   source_ranges = [var.ssh_source_cidr]
-  target_tags   = ["zaum-host"]
+  target_tags   = ["${var.name_prefix}-host"]
 }
 
 # Optional managed Cloud SQL PostgreSQL 17 (set enable_cloud_sql = true for managed DB + PITR;
@@ -134,6 +134,23 @@ resource "google_storage_bucket_iam_member" "pg_backup_archive_prefix" {
   }
 }
 
+resource "google_storage_bucket_iam_member" "runtime_backup_create" {
+  bucket = google_storage_bucket.zaum_backups.name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.runtime.email}"
+}
+
+resource "google_storage_bucket_iam_member" "runtime_backup_archive_prefix" {
+  bucket = google_storage_bucket.zaum_backups.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.runtime.email}"
+  condition {
+    title       = "pgbackrest-prefix-only"
+    description = "Continuous archive tooling may manage objects only under pgbackrest/"
+    expression  = "resource.type == \"storage.googleapis.com/Bucket\" || resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.zaum_backups.name}/objects/pgbackrest/\")"
+  }
+}
+
 resource "google_secret_manager_secret" "host_admin_token" {
   secret_id = "${var.name_prefix}-host-admin-token"
   replication {
@@ -145,7 +162,7 @@ resource "google_compute_instance" "zaum_host" {
   name         = "${var.name_prefix}-host"
   machine_type = var.host_machine_type
   zone         = var.zone
-  tags         = ["zaum-host"]
+  tags         = ["${var.name_prefix}-host"]
 
   boot_disk {
     initialize_params {
@@ -162,8 +179,14 @@ resource "google_compute_instance" "zaum_host" {
   }
 
   service_account {
-    email  = google_service_account.pg_backup.email
+    email  = google_service_account.runtime.email
     scopes = ["cloud-platform"]
+  }
+
+  metadata = {
+    app-domain    = var.domain
+    tls-email     = var.tls_email
+    secret-prefix = var.secret_prefix
   }
 
   metadata_startup_script = <<-EOT
