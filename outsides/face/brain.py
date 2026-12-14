@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 import httpx
 
 from history.graph import Chunk, PassiveMemoryGraph
+from outsides.face.dossier import OwnerDossierStore, load_self_knowledge
 from outsides.face.dual_loop import ContinuousFaceInside
 from outsides.face.tools import FaceToolRegistry
 
@@ -290,11 +291,11 @@ class PersonalFaceBrain:
         self.max_history_turns = max_history_turns
         self._base_system_prompt = (
             system_prompt
-            or "You are Zaum, a concise, grounded personal voice assistant. "
-               "You are connected live to the user's Voice Face with hands-free listening, "
-               "voice barge-in interruption (the user can interrupt you at any time just by speaking), "
-               "persistent memory, bio, contacts, schedule, and web search. "
-               "Reply naturally in a few clear spoken sentences. If interrupted, pick up naturally from what the user just said."
+            or "You are a concise, grounded personal voice assistant running on this open-source deployment. "
+               "You are connected live to the owner's Voice Face with hands-free listening and voice barge-in interruption "
+               "(the owner can interrupt you at any time just by speaking). "
+               "Reply naturally in a few clear spoken sentences. If interrupted, pick up naturally from what they just said. "
+               "Be strictly honest about what tools and connectors are currently active — never claim capabilities you do not have."
         )
 
         self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
@@ -306,6 +307,7 @@ class PersonalFaceBrain:
         self.turns: list[BrainTurn] = []
         self.facts: list[dict[str, str]] = []
         self.last_app_open_at: str | None = None
+        self.dossier = OwnerDossierStore(memory_dir=self.memory_dir)
         self._load_persisted_memory()
 
         self.tools = FaceToolRegistry(
@@ -587,6 +589,7 @@ class PersonalFaceBrain:
         self.turns = []
         self.facts = []
         self.last_app_open_at = None
+        self.dossier.reset()
         self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
         self.graph.register_searcher(
             self._SEARCHER_ID,
@@ -627,7 +630,11 @@ class PersonalFaceBrain:
         return {"status": "reset", "turns": 0, "facts": 0}
 
     def _build_system_prompt(self, recalled: Sequence[str], *, awareness: Mapping[str, Any] | None = None) -> str:
-        sections = [self._base_system_prompt]
+        sections = [
+            self._base_system_prompt,
+            load_self_knowledge(side_role="Face Outside", pair_name="prime"),
+            self.dossier.render_prompt_section(),
+        ]
         sa = awareness if awareness is not None else self.situational_awareness()
         sa_lines = [
             f"- Current UTC time: {sa['current_time_utc']}",
@@ -791,6 +798,7 @@ class PersonalFaceBrain:
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
         extracted = extract_user_facts(user_text)
         added_facts = self._merge_facts(extracted, now)
+        dossier_updates = self.dossier.ingest_from_utterance(user_text)
 
         user_turn = BrainTurn(
             turn_id=user_turn_id,
@@ -838,7 +846,8 @@ class PersonalFaceBrain:
                 "rung": rung,
                 "recalled_count": len(recalled),
                 "facts_count": len(self.facts),
-                "bio_updated": resolution.bio_updated,
+                "bio_updated": resolution.bio_updated or bool(dossier_updates),
+                "dossier_updates": dossier_updates,
                 "inference_skipped": resolution.inference_skipped,
                 "tool": resolution.tool_result.tool if resolution.tool_result else None,
             },

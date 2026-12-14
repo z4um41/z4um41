@@ -809,12 +809,23 @@ final class AppState {
         guard !segments.isEmpty else { return }
         let spoken = spokenSoFarWords()
 
-        // Strip only LEADING echoed tokens so the user's full opening phrase ("Wait, can you...")
-        // is preserved intact once they begin speaking.
-        let trailing = Array(segments.drop(while: { seg in
-            let cleaned = Self.normalizeWord(seg.text)
-            return cleaned.isEmpty || isEchoToken(seg.text, against: spoken)
-        }))
+        // Strip only LEADING echoed tokens (including 1-letter bridges like "a" before an echo word)
+        // so the user's full opening phrase ("Wait, can you...") is preserved intact once they speak.
+        var startIdx = 0
+        while startIdx < segments.count {
+            let cleaned = Self.normalizeWord(segments[startIdx].text)
+            if cleaned.isEmpty || isEchoToken(segments[startIdx].text, against: spoken) {
+                startIdx += 1
+            } else if cleaned.count == 1,
+                      startIdx + 1 < segments.count,
+                      isEchoToken(segments[startIdx + 1].text, against: spoken)
+            {
+                startIdx += 1
+            } else {
+                break
+            }
+        }
+        let trailing = Array(segments.dropFirst(startIdx))
         guard !trailing.isEmpty else { return }
 
         let meaningful = trailing.filter { seg in
