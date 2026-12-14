@@ -32,7 +32,7 @@ from . import tools as broker
 from . import memory as memory_reads, context as context_reads
 from .schemas import OutsideIdentity, MemoryTool, MemorySearch, MemoryResult, MemoryToolResult, ContextResult, ContextAccess
 from .problems import Problem, Failure, response, event
-from . import gate, custody, owner_ops, qr, soma, ui
+from . import connectors, gate, custody, owner_ops, qr, soma, ui
 from witness.store import WitnessStore
 from .schemas import ModelCall, CallResult, QuoteResult, Funding, Envelope, NoticeAmount, Stop, Health, Pointers, Spend
 
@@ -393,6 +393,89 @@ def create_app(*, startup=lifespan):
             {'api': api_url, 'face': face_url, 'has_token': bool(token), 'svg': svg},
             headers={'Cache-Control': 'no-store'},
         )
+
+    def _oauth_signing_key() -> bytes:
+        custody_store = getattr(app.state, 'custody', None)
+        if custody_store is not None and getattr(custody_store, '_key', None):
+            return custody_store._key
+        tok = getattr(app.state.auth, 'owner_token', None) or 'local-oauth-state-key'
+        return tok.encode('utf-8')
+
+    @app.get('/v1/connectors', response_model=dict, dependencies=[Depends(principal)])
+    async def list_connectors_route(request: Request):
+        require(request, 'owner')
+        items = await connectors.list_connectors(getattr(app.state, 'custody', None))
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'connectors': items}, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/v1/connectors/{connector_id}/connect', response_model=dict, dependencies=[Depends(principal)])
+    async def start_connector_connect(connector_id: str, request: Request):
+        require(request, 'owner')
+        body: dict = {}
+        try:
+            raw = await request.body()
+            if raw:
+                body = json.loads(raw)
+        except Exception:
+            body = {}
+        base = str(request.base_url).rstrip('/')
+        callback_url = f"{base}/me/{connector_id}/callback"
+        res = connectors.start_connect(
+            connector_id,
+            callback_url=callback_url,
+            signing_key=_oauth_signing_key(),
+            return_scheme=body.get('return_scheme'),
+        )
+        from fastapi.responses import JSONResponse
+        return JSONResponse(res, headers={'Cache-Control': 'no-store'})
+
+    @app.get('/me/{connector_id}/callback', response_class=HTMLResponse)
+    async def connector_oauth_callback(
+        connector_id: str,
+        request: Request,
+        code: str = Query(default=''),
+        state: str = Query(default=''),
+        error: str = Query(default=''),
+    ):
+        from starlette.responses import RedirectResponse
+        from urllib.parse import urlencode
+        if error:
+            return HTMLResponse(
+                f"<!doctype html><html><body style='background:#0b0e14;color:#e6edf3;font-family:sans-serif;padding:40px;'>"
+                f"<h2>Connection cancelled</h2><p>{error}</p><p><a href='/' style='color:#58a6ff;'>Back to Owner Console</a></p></body></html>",
+                status_code=400,
+                headers={'Cache-Control': 'no-store'},
+            )
+        if not code or not state:
+            raise Failure(400, 'missing-oauth-params', 'Missing OAuth code or state')
+        base = str(request.base_url).rstrip('/')
+        callback_url = f"{base}/me/{connector_id}/callback"
+        res = await connectors.finish_callback(
+            connector_id,
+            code=code,
+            state=state,
+            callback_url=callback_url,
+            custody_store=getattr(app.state, 'custody', None),
+            signing_key=_oauth_signing_key(),
+        )
+        ret_scheme = res.get('return_scheme')
+        if ret_scheme:
+            qs = urlencode({'connector': connector_id, 'status': 'connected'})
+            return RedirectResponse(f"{ret_scheme}://connector-callback?{qs}", status_code=302)
+        return HTMLResponse(
+            f"<!doctype html><html><body style='background:#0b0e14;color:#e6edf3;font-family:sans-serif;padding:40px;'>"
+            f"<h2>{res['name']} connected</h2>"
+            f"<p>Encrypted credential saved in custody (v{res['version']}).</p>"
+            f"<p><a href='/' style='color:#58a6ff;'>Return to Owner Console</a></p></body></html>",
+            headers={'Cache-Control': 'no-store'},
+        )
+
+    @app.post('/v1/connectors/{connector_id}/disconnect', response_model=dict, dependencies=[Depends(principal)])
+    async def disconnect_connector_route(connector_id: str, request: Request):
+        require(request, 'owner')
+        res = await connectors.disconnect_connector(connector_id, getattr(app.state, 'custody', None))
+        from fastapi.responses import JSONResponse
+        return JSONResponse(res, headers={'Cache-Control': 'no-store'})
 
     @app.get('/v1/funding/spend', response_model=Spend, dependencies=[Depends(principal)])
     async def spend(request: Request):

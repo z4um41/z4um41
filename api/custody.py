@@ -226,6 +226,23 @@ class CustodyStore:
         event("credential-declared", status=200, actor=being)
         return {"name": name, "version": new_version, "receipt_event_id": receipt_event_id}
 
+    async def delete_credential(self, being: str, name: str, *, operation: str | None = None) -> bool:
+        op = operation or f"revoke-{being}-{name}-{int(time.time() * 1000)}"
+        async with self.pool.acquire() as conn, conn.transaction():
+            deleted = await conn.execute(
+                "DELETE FROM api.outside_credentials WHERE being=$1 AND name=$2",
+                being, name,
+            )
+            count = int(deleted.split()[-1]) if deleted else 0
+            if count > 0:
+                await self._write_receipt(
+                    conn, being, "credential_revoked", op,
+                    {"being": being, "name": name, "deleted_versions": count},
+                )
+        if count > 0:
+            event("credential-revoked", status=200, actor=being)
+        return count > 0
+
     async def list_credentials(self, being: str | None = None) -> list[dict[str, Any]]:
         query = (
             "SELECT DISTINCT ON (being, name) being, name, version, provider, kind, expires_at, "

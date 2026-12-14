@@ -119,6 +119,30 @@ public struct ZaumAPIClient: Sendable {
         return try await request("GET", path: "/v1/soma/state", queryItems: queryItems, authenticated: true)
     }
 
+    public func startConnectorOAuth(id: String, returnScheme: String = "zaum") async throws -> ConnectorConnectResponse {
+        struct Payload: Encodable {
+            let return_scheme: String
+        }
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await request(
+            "POST",
+            path: "/v1/connectors/\(encoded)/connect",
+            body: Payload(return_scheme: returnScheme),
+            authenticated: true
+        )
+    }
+
+    public func disconnectConnector(id: String) async throws -> ConnectorDisconnectResponse {
+        struct Empty: Encodable {}
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await request(
+            "POST",
+            path: "/v1/connectors/\(encoded)/disconnect",
+            body: Empty(),
+            authenticated: true
+        )
+    }
+
     private func request<Response: Decodable>(
         _ method: String,
         path: String,

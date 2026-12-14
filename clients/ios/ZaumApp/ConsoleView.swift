@@ -1,8 +1,12 @@
+import AuthenticationServices
 import SwiftUI
+import UIKit
 import ZaumCore
 
 struct ConsoleView: View {
     @Environment(AppState.self) private var appState
+    @State private var authSession: ASWebAuthenticationSession?
+    @State private var authPresenter = WebAuthPresenter()
 
     private var palette: BrandPalette { BrandPalette(config: appState.brand) }
 
@@ -35,6 +39,9 @@ struct ConsoleView: View {
 
                         if let snap = appState.console {
                             spendCard(snap)
+                            if let connectors = snap.connectors, !connectors.isEmpty {
+                                connectorsCard(connectors)
+                            }
                             approvalsCard(snap)
                             beingsCard(snap)
                             witnessCard(snap)
@@ -102,6 +109,79 @@ struct ConsoleView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12).fill(palette.surfaceElevated))
+    }
+
+    private func connectorsCard(_ connectors: [ConnectorSummary]) -> some View {
+        BrandGlassCard(palette: palette) {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Connectors (Outsides)", systemImage: "link.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.accentSecondary)
+                    .textCase(.uppercase)
+
+                ForEach(connectors) { conn in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(conn.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.textPrimary)
+                                Circle()
+                                    .fill(conn.connected ? palette.listening : palette.textSecondary.opacity(0.4))
+                                    .frame(width: 7, height: 7)
+                            }
+                            Text(conn.description)
+                                .font(.caption2)
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                        Spacer()
+                        if conn.connected {
+                            Button("Disconnect") {
+                                Task { await appState.disconnectConnector(id: conn.id) }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.recording)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.recording.opacity(0.15)))
+                        } else if conn.kind == "oauth" && conn.configured {
+                            Button("Connect") {
+                                Task { await launchConnectorOAuth(id: conn.id) }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.accent))
+                        } else if conn.kind == "oauth" {
+                            Text("Setup Env")
+                                .font(.caption2)
+                                .foregroundStyle(palette.textSecondary)
+                        } else {
+                            Text("API")
+                                .font(.caption2)
+                                .foregroundStyle(palette.textSecondary)
+                        }
+                    }
+                    .padding(11)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(palette.surfaceElevated))
+                }
+            }
+        }
+    }
+
+    private func launchConnectorOAuth(id: String) async {
+        guard let url = await appState.requestConnectorAuthURL(id: id) else { return }
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "zaum") { _, _ in
+            Task { @MainActor in
+                self.authSession = nil
+                await appState.refreshConsole()
+            }
+        }
+        session.presentationContextProvider = authPresenter
+        session.prefersEphemeralWebBrowserSession = false
+        self.authSession = session
+        session.start()
     }
 
     private func approvalsCard(_ snap: ConsoleSnapshot) -> some View {
@@ -252,5 +332,18 @@ struct ConsoleView: View {
                 }
             }
         }
+    }
+}
+
+@MainActor
+private final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
+        if let window = scene?.windows.first(where: { $0.isKeyWindow }) ?? scene?.windows.first {
+            return window
+        }
+        return ASPresentationAnchor()
     }
 }
