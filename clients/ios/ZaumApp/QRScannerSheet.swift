@@ -87,7 +87,7 @@ private final class QRCameraViewController: UIViewController, AVCaptureMetadataO
     var onCode: ((String) -> Void)?
     var onError: ((String) -> Void)?
 
-    private let session = AVCaptureSession()
+    nonisolated(unsafe) private let session = AVCaptureSession()
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var hasDelivered = false
 
@@ -120,9 +120,10 @@ private final class QRCameraViewController: UIViewController, AVCaptureMetadataO
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        if session.isRunning {
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                self?.session.stopRunning()
+        let captureSession = session
+        if captureSession.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async {
+                captureSession.stopRunning()
             }
         }
     }
@@ -154,23 +155,26 @@ private final class QRCameraViewController: UIViewController, AVCaptureMetadataO
         view.layer.addSublayer(layer)
         previewLayer = layer
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.session.startRunning()
+        let captureSession = session
+        DispatchQueue.global(qos: .userInitiated).async {
+            captureSession.startRunning()
         }
     }
 
-    func metadataOutput(
+    nonisolated func metadataOutput(
         _ output: AVCaptureMetadataOutput,
         didOutput metadataObjects: [AVMetadataObject],
         from connection: AVCaptureConnection
     ) {
-        guard !hasDelivered,
-              let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+        guard let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
               let value = readable.stringValue else {
             return
         }
-        hasDelivered = true
-        session.stopRunning()
-        onCode?(value)
+        MainActor.assumeIsolated {
+            guard !hasDelivered else { return }
+            hasDelivered = true
+            session.stopRunning()
+            onCode?(value)
+        }
     }
 }
