@@ -55,6 +55,8 @@ declare -A SECRET_MAP=(
   ["github-oauth-client-secret"]="GITHUB_OAUTH_CLIENT_SECRET"
   ["slack-oauth-client-id"]="SLACK_OAUTH_CLIENT_ID"
   ["slack-oauth-client-secret"]="SLACK_OAUTH_CLIENT_SECRET"
+  ["github-issues-token"]="GITHUB_ISSUES_TOKEN"
+  ["app-github-repo"]="APP_GITHUB_REPO"
 )
 
 for secret_slug in "${!SECRET_MAP[@]}"; do
