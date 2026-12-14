@@ -1,4 +1,5 @@
 import SwiftUI
+import ZaumCore
 
 @main
 struct ZaumApp: App {
@@ -8,13 +9,16 @@ struct ZaumApp: App {
         WindowGroup {
             ContentView()
                 .environment(appState)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(appState.brand.style.preferDarkMode ? .dark : nil)
+                .tint(BrandPalette(config: appState.brand).accent)
         }
     }
 }
 
 struct ContentView: View {
     @Environment(AppState.self) private var appState
+
+    private var palette: BrandPalette { BrandPalette(config: appState.brand) }
 
     var body: some View {
         Group {
@@ -34,13 +38,15 @@ struct ContentView: View {
                         }
                     OnboardingView(isSettingsMode: true)
                         .tabItem {
-                            Label("Pairing", systemImage: "link.circle")
+                            Label("Brand & Pair", systemImage: "slider.horizontal.3")
                         }
                 }
+                .tint(palette.accent)
             } else {
                 OnboardingView(isSettingsMode: false)
             }
         }
+        .background(palette.background.ignoresSafeArea())
         .task {
             await appState.bootstrapOnLaunch()
         }

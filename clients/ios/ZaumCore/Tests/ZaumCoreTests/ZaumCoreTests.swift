@@ -357,4 +357,27 @@ struct ZaumCoreTests {
         }
         #expect(voice.transcript.contains(where: { $0.role == .zaum && $0.text.contains("hello from ios live e2e") }))
     }
+
+    @Test("BrandConfig supports whitelabel JSON round-trip, presets, and hex RGB parsing")
+    func brandConfigWhitelabelRoundTrip() throws {
+        let defaultBrand = BrandConfig.zaumObsidian
+        #expect(defaultBrand.identity.appName == "ZAUM")
+        #expect(defaultBrand.identity.wordmark == "заумь")
+        #expect(BrandConfig.builtInPresets.count >= 4)
+        #expect(BrandConfig.preset(id: "corporate-slate")?.identity.markStyle == "monogram")
+
+        var custom = BrandConfig.corporateSlate
+        custom.identity.appName = "Acme AI"
+        custom.identity.organizationName = "Acme Corp"
+        custom.palette.accentHex = "#FF5500"
+        let encoded = try JSONEncoder().encode(custom)
+        let decoded = try BrandConfig.decode(from: encoded)
+        #expect(decoded == custom)
+
+        let rgb = try #require(BrandConfig.parseHexRGB("#FF5500"))
+        #expect(abs(rgb.0 - 1.0) < 0.001)
+        #expect(abs(rgb.1 - (85.0 / 255.0)) < 0.001)
+        #expect(abs(rgb.2 - 0.0) < 0.001)
+        #expect(BrandConfig.parseHexRGB("not-a-hex") == nil)
+    }
 }
