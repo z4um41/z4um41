@@ -1,0 +1,30 @@
+{
+  "presetId": "zaum-obsidian",
+  "identity": {
+    "appName": "ZAUM",
+    "wordmark": "заумь",
+    "assistantName": "Zaum",
+    "tagline": "Sovereign personal intelligence",
+    "organizationName": "",
+    "markStyle": "sigil",
+    "symbolName": "waveform"
+  },
+  "palette": {
+    "backgroundHex": "#07080D",
+    "surfaceHex": "#11131C",
+    "surfaceElevatedHex": "#1A1D2B",
+    "accentHex": "#7C6CFF",
+    "accentSecondaryHex": "#2DD4BF",
+    "speakingHex": "#A855F7",
+    "listeningHex": "#10B981",
+    "recordingHex": "#F43F5E",
+    "warningHex": "#F59E0B",
+    "textPrimaryHex": "#F4F6FB",
+    "textSecondaryHex": "#8E95A9"
+  },
+  "style": {
+    "cornerRadius": 20,
+    "orbStyle": "aurora",
+    "preferDarkMode": true
+  }
+}
