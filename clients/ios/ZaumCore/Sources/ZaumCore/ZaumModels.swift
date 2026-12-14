@@ -528,10 +528,57 @@ public struct WitnessSummary: Codable, Equatable, Sendable {
     }
 }
 
+public struct ConnectorSummary: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var description: String
+    public var kind: String
+    public var configured: Bool
+    public var missingEnv: [String]?
+    public var connected: Bool
+    public var version: Int?
+    public var updatedAt: String?
+
+    public enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case description
+        case kind
+        case configured
+        case missingEnv = "missing_env"
+        case connected
+        case version
+        case updatedAt = "updated_at"
+    }
+}
+
+public struct ConnectorConnectResponse: Codable, Equatable, Sendable {
+    public var connectorId: String
+    public var authorizeUrl: String
+    public var callbackUrl: String
+
+    public enum CodingKeys: String, CodingKey {
+        case connectorId = "connector_id"
+        case authorizeUrl = "authorize_url"
+        case callbackUrl = "callback_url"
+    }
+}
+
+public struct ConnectorDisconnectResponse: Codable, Equatable, Sendable {
+    public var connectorId: String
+    public var disconnected: Bool
+
+    public enum CodingKeys: String, CodingKey {
+        case connectorId = "connector_id"
+        case disconnected
+    }
+}
+
 public struct ConsoleSnapshot: Codable, Equatable, Sendable {
     public var network: ConsoleNetwork
     public var spend: SpendSummary
     public var credentials: [CredentialMeta]
+    public var connectors: [ConnectorSummary]?
     public var pendingActions: [PendingAction]
     public var recentReceipts: [OutsideReceipt]
     public var witness: WitnessSummary
@@ -541,6 +588,7 @@ public struct ConsoleSnapshot: Codable, Equatable, Sendable {
         case network
         case spend
         case credentials
+        case connectors
         case pendingActions = "pending_actions"
         case recentReceipts = "recent_receipts"
         case witness
