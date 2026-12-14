@@ -279,6 +279,29 @@ final class AppState {
         }
     }
 
+    func requestConnectorAuthURL(id: String) async -> URL? {
+        errorMessage = nil
+        do {
+            let client = try makeClient()
+            let res = try await client.startConnectorOAuth(id: id, returnScheme: "zaum")
+            return URL(string: res.authorizeUrl)
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    func disconnectConnector(id: String) async {
+        errorMessage = nil
+        do {
+            let client = try makeClient()
+            _ = try await client.disconnectConnector(id: id)
+            await refreshConsole()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func decideAction(_ action: PendingAction, decision: ActionDecision, grantStanding: Bool) async {
         isBusy = true
         defer { isBusy = false }

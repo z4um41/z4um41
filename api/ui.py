@@ -11,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from starlette.responses import HTMLResponse
 
 from apis.model import envelope
+from . import connectors
 from .custody import CustodyStore
 from witness.store import WitnessStore
 
@@ -62,6 +63,7 @@ async def console_snapshot(
         })
 
     credentials = await custody_store.list_credentials(None) if custody_store is not None else []
+    connector_list = await connectors.list_connectors(custody_store)
     pending_actions = await custody_store.pending_requests(None) if custody_store is not None else []
     recent_receipts = await custody_store.recent_receipts(None, limit=30) if custody_store is not None else []
 
@@ -102,6 +104,7 @@ async def console_snapshot(
             "per_being": per_being,
         },
         "credentials": credentials,
+        "connectors": connector_list,
         "pending_actions": pending_actions,
         "recent_receipts": recent_receipts,
         "witness": witness_info,
@@ -182,7 +185,9 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   </section>
 
   <section>
-    <h2>Pending Exact-Action Approvals</h2>
+    <h2>Connectors (Outsides)</h2>
+    <div id="connectors-list"></div>
+    <h2 style="margin-top:16px;">Pending Exact-Action Approvals</h2>
     <div id="pending-actions"></div>
     <h2 style="margin-top:16px;">Declared Credentials (Metadata Only)</h2>
     <div id="credentials-list"></div>
@@ -229,6 +234,16 @@ async function decideAction(reqId, decision, grantStanding) {{
   }});
   await refresh();
 }}
+async function connectOutside(id) {{
+  const res = await apiJson('/v1/connectors/' + encodeURIComponent(id) + '/connect', {{method: 'POST', body: '{{}}'}});
+  if (res && res.authorize_url) {{
+    window.location.href = res.authorize_url;
+  }}
+}}
+async function disconnectOutside(id) {{
+  await apiJson('/v1/connectors/' + encodeURIComponent(id) + '/disconnect', {{method: 'POST', body: '{{}}'}});
+  await refresh();
+}}
 async function exportKit() {{
   const kit = await apiJson('/v1/owner/export', {{method: 'POST', body: JSON.stringify({{reason: 'console 1-click export'}})}});
   const blob = new Blob([JSON.stringify(kit, null, 2)], {{type: 'application/json'}});
@@ -268,6 +283,23 @@ function render() {{
     return '<div class="card row"><div><strong>' + esc(n.being) + '</strong> <span class="muted">(' + esc(n.state) + ')</span><div class="mono muted">' + esc(n.room) + '</div></div>' +
       '<button class="' + (n.state === 'asleep' ? 'ok' : 'warn') + '" onclick="toggleSleep(\\'' + esc(n.being) + '\\', \\'' + next + '\\')">' + (n.state === 'asleep' ? 'Wake' : 'Sleep') + '</button></div>';
   }}).join('') || '<div class="muted">No beings registered yet.</div>';
+
+  const conns = STATE.connectors || [];
+  document.getElementById('connectors-list').innerHTML = conns.map(c => {{
+    let action = '';
+    if (c.connected) {{
+      action = '<button class="bad" onclick="disconnectOutside(\\'' + esc(c.id) + '\\')">Disconnect</button>';
+    }} else if (c.kind === 'oauth' && c.configured) {{
+      action = '<button class="ok" onclick="connectOutside(\\'' + esc(c.id) + '\\')">Connect</button>';
+    }} else if (c.kind === 'oauth') {{
+      action = '<span class="muted">Set ' + esc((c.missing_env || []).join(', ')) + '</span>';
+    }} else {{
+      action = '<span class="muted">API / Custody</span>';
+    }}
+    const badge = c.connected ? '<span style="color:var(--ok);">● Connected</span>' : '<span class="muted">○ Not connected</span>';
+    return '<div class="card row"><div><strong>' + esc(c.name) + '</strong> ' + badge +
+      '<div class="muted">' + esc(c.description) + '</div></div><div>' + action + '</div></div>';
+  }}).join('') || '<div class="muted">No connectors registered.</div>';
 
   const pending = STATE.pending_actions || [];
   document.getElementById('pending-actions').innerHTML = pending.map(p =>

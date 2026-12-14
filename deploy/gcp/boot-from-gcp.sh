@@ -49,6 +49,12 @@ declare -A SECRET_MAP=(
   ["huggingface-api-key"]="HUGGINGFACE_API_KEY"
   ["elevenlabs-api-key"]="ELEVENLABS_API_KEY"
   ["elevenlabs-voice-id"]="ELEVENLABS_VOICE_ID"
+  ["google-oauth-client-id"]="GOOGLE_OAUTH_CLIENT_ID"
+  ["google-oauth-client-secret"]="GOOGLE_OAUTH_CLIENT_SECRET"
+  ["github-oauth-client-id"]="GITHUB_OAUTH_CLIENT_ID"
+  ["github-oauth-client-secret"]="GITHUB_OAUTH_CLIENT_SECRET"
+  ["slack-oauth-client-id"]="SLACK_OAUTH_CLIENT_ID"
+  ["slack-oauth-client-secret"]="SLACK_OAUTH_CLIENT_SECRET"
 )
 
 for secret_slug in "${!SECRET_MAP[@]}"; do
