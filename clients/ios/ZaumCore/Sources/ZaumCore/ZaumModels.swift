@@ -560,6 +560,18 @@ public enum OutsideSleepState: String, Codable, Sendable {
 
 // MARK: - Voice Face WebSocket Models (`outsides/face/app.py`)
 
+public struct VoiceHistoryItem: Codable, Equatable, Sendable {
+    public var role: String
+    public var text: String
+    public var timestamp: String?
+
+    public init(role: String, text: String, timestamp: String? = nil) {
+        self.role = role
+        self.text = text
+        self.timestamp = timestamp
+    }
+}
+
 public struct VoiceEvent: Codable, Equatable, Sendable {
     public var type: String
     public var text: String?
@@ -570,6 +582,9 @@ public struct VoiceEvent: Codable, Equatable, Sendable {
     public var audioMime: String?
     public var reason: String?
     public var suggestedWaitMs: Int?
+    public var silent: Bool?
+    public var scope: String?
+    public var history: [VoiceHistoryItem]?
 
     public enum CodingKeys: String, CodingKey {
         case type
@@ -581,5 +596,8 @@ public struct VoiceEvent: Codable, Equatable, Sendable {
         case audioMime = "audio_mime"
         case reason
         case suggestedWaitMs = "suggested_wait_ms"
+        case silent
+        case scope
+        case history
     }
 }
