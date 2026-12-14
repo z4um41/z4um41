@@ -270,3 +270,73 @@ def test_elevenlabs_pipeline_with_brain_stt_and_create_face_app_auto(monkeypatch
     assert isinstance(auto_app.state.brain, PersonalFaceBrain)
     assert auto_app.state.brain.provider == "anthropic"
     assert auto_app.state.pipeline.brain is auto_app.state.brain
+
+
+def test_contextual_opening_situational_awareness_and_resets(tmp_path):
+    """Contextual WS mode skips canned greetings, injects situational awareness, and supports conversation vs full reset."""
+    seen_systems: list[str] = []
+
+    def llm_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sys_msg = next((m["content"] for m in body["messages"] if m["role"] == "system"), "")
+        seen_systems.append(sys_msg)
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "Welcome back — ready to pick up on your project."}}],
+        })
+
+    def el_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"MP3-OPENING", headers={"content-type": "audio/mpeg"})
+
+    brain = PersonalFaceBrain(
+        memory_dir=tmp_path / "ctx_mem",
+        openai_api_key="oai-key",
+        transport=httpx.MockTransport(llm_handler),
+    )
+    pipe = ElevenLabsVoicePipeline(
+        api_key="el-key",
+        transport=httpx.MockTransport(el_handler),
+        brain=brain,
+    )
+    app = create_face_app(pipeline=pipe)
+
+    with TestClient(app) as tc:
+        with tc.websocket_connect("/ws/voice?mode=contextual") as ws:
+            ready = ws.receive_json()
+            assert ready["type"] == "ready"
+            assert ready["history"] == []
+            assert "current_time_utc" in ready["situational_awareness"]
+
+            # Fresh open develops contextual greeting via LLM (not canned)
+            ws.send_json({"type": "open"})
+            opening = ws.receive_json()
+            assert opening["type"] == "opening"
+            assert opening["silent"] is False
+            assert "Welcome back" in opening["text"]
+            assert any("Situational awareness:" in s for s in seen_systems)
+
+            # Store a user fact in conversation
+            ws.send_json({"type": "text", "text": "Remember that I prefer tea over coffee."})
+            reply = ws.receive_json()
+            assert reply["type"] == "reply"
+            saved_facts = len(brain.facts)
+            assert saved_facts >= 1
+
+            # Quick reopen (<5 min) stays silent
+            ws.send_json({"type": "open"})
+            quiet = ws.receive_json()
+            assert quiet["type"] == "opening"
+            assert quiet["silent"] is True
+
+            # Conversation reset clears turns but keeps user facts/bio
+            ws.send_json({"type": "reset", "scope": "conversation"})
+            ack = ws.receive_json()
+            assert ack == {"type": "reset_ack", "scope": "conversation"}
+            assert len(brain.turns) == 0
+            assert len(brain.facts) == saved_facts
+
+            # Full memory reset wipes facts too
+            ws.send_json({"type": "reset", "scope": "memory"})
+            ack2 = ws.receive_json()
+            assert ack2 == {"type": "reset_ack", "scope": "memory"}
+            assert len(brain.turns) == 0
+            assert len(brain.facts) == 0
