@@ -6,8 +6,8 @@ variable "region" {
 
 variable "name_prefix" {
   type        = string
-  default     = "zaum"
-  description = "Resource name prefix"
+  default     = "agent"
+  description = "Neutral resource name prefix (set to your personal or business slug)"
 }
 
 variable "vpc_cidr" {

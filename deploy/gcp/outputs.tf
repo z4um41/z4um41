@@ -19,8 +19,21 @@ output "archives_bucket" {
   value = google_storage_bucket.agent_archives.name
 }
 
+output "runtime_service_account_email" {
+  value = google_service_account.runtime.email
+}
+
+output "runtime_service_account_unique_id" {
+  value       = google_service_account.runtime.unique_id
+  description = "Pass this to deploy/aws var.bedrock_google_sa_unique_id for keyless cross-cloud AWS Bedrock OIDC"
+}
+
 output "backup_service_account_email" {
   value = google_service_account.pg_backup.email
+}
+
+output "github_wif_provider" {
+  value = var.github_oidc_repository != "" ? google_iam_workload_identity_pool_provider.github[0].name : ""
 }
 
 output "being_archive_service_accounts" {

@@ -34,6 +34,15 @@ def test_gcp_and_aws_terraform_skeletons_exist_and_are_clean():
     assert "startsWith" in gcp_beings
     assert "being_inside_ed25519" in gcp_beings
 
+    gcp_secrets = (ROOT / "deploy/gcp/secrets.tf").read_text(encoding="utf-8")
+    assert "google_iam_workload_identity_pool" in gcp_secrets
+    assert "token.actions.githubusercontent.com" in gcp_secrets
+    assert "roles/secretmanager.secretAccessor" in gcp_secrets
+
+    gcp_runner = (ROOT / "deploy/gcp/boot-from-gcp.sh").read_text(encoding="utf-8")
+    assert "/run/app-secrets" in gcp_runner
+    assert "gcloud secrets versions access latest" in gcp_runner
+
     aws_main = (ROOT / "deploy/aws/main.tf").read_text(encoding="utf-8")
     assert "aws_db_instance" in aws_main and 'engine_version          = "17"' in aws_main
     assert "aws_s3_bucket" in aws_main
