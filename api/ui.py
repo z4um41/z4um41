@@ -145,6 +145,13 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   svg#network-svg {{ width: 100%; height: 260px; background: #0a0d13; border: 1px solid var(--border); border-radius: 8px; }}
   .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }}
   .muted {{ color: var(--muted); font-size: 12px; }}
+  .modal-backdrop {{ display: none; position: fixed; inset: 0; background: rgba(5, 7, 11, 0.78);
+                     backdrop-filter: blur(6px); z-index: 50; align-items: center; justify-content: center; padding: 20px; }}
+  .modal-backdrop.open {{ display: flex; }}
+  .modal {{ background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+            max-width: 380px; width: 100%; padding: 20px; text-align: center; }}
+  .qr-frame {{ display: inline-block; background: #fff; padding: 12px; border-radius: 12px; margin: 14px 0; }}
+  .qr-frame svg {{ display: block; width: 220px; height: 220px; }}
 </style>
 </head>
 <body>
@@ -152,10 +159,21 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   <div class="brand">ZAUM // OWNER CONSOLE</div>
   <div id="spend-bar" class="spend-bar">Loading spend...</div>
   <div>
+    <button id="pair-qr-btn">Pair Phone (QR)</button>
     <button id="refresh-btn">Refresh</button>
     <button id="export-btn" class="ok">Export Sovereignty Kit</button>
   </div>
 </header>
+<div id="qr-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qr-title">
+  <div class="modal">
+    <h2 id="qr-title" style="margin-bottom:6px;">Pair Mobile App</h2>
+    <div class="muted">Open ZAUM on iOS &rarr; <strong>Scan QR Code</strong></div>
+    <div id="qr-frame" class="qr-frame">Loading...</div>
+    <div id="qr-meta" class="mono muted" style="word-break:break-all; margin-bottom:12px;"></div>
+    <div class="muted" style="margin-bottom:14px;">Keep this QR private &mdash; it encodes your owner bearer token.</div>
+    <button id="qr-close-btn">Close</button>
+  </div>
+</div>
 <main>
   <section>
     <h2>Being Network &amp; Sleep Boundaries</h2>
@@ -280,6 +298,24 @@ function render() {{
     '<div class="card"><div class="row"><strong>' + esc(r.being) + ' // ' + esc(r.kind) + '</strong><span class="mono muted">' + esc(r.matrix_event_id) + '</span></div></div>'
   ).join('') || '<div class="muted">No outside receipts yet.</div>';
 }}
+async function showPairingQr() {{
+  const modal = document.getElementById('qr-modal');
+  const frame = document.getElementById('qr-frame');
+  const meta = document.getElementById('qr-meta');
+  frame.textContent = 'Generating QR...';
+  meta.textContent = '';
+  modal.classList.add('open');
+  try {{
+    const data = await apiJson('/v1/owner/pairing-qr');
+    frame.innerHTML = data.svg;
+    meta.textContent = 'API: ' + data.api + (data.face && data.face !== data.api ? ' | Face: ' + data.face : '');
+  }} catch (e) {{
+    modal.classList.remove('open');
+  }}
+}}
+document.getElementById('pair-qr-btn').addEventListener('click', showPairingQr);
+document.getElementById('qr-close-btn').addEventListener('click', () => document.getElementById('qr-modal').classList.remove('open'));
+document.getElementById('qr-modal').addEventListener('click', (e) => {{ if (e.target.id === 'qr-modal') e.target.classList.remove('open'); }});
 document.getElementById('refresh-btn').addEventListener('click', refresh);
 document.getElementById('export-btn').addEventListener('click', exportKit);
 if (STATE) {{ render(); }} else {{ refresh(); }}

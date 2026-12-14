@@ -32,7 +32,7 @@ from . import tools as broker
 from . import memory as memory_reads, context as context_reads
 from .schemas import OutsideIdentity, MemoryTool, MemorySearch, MemoryResult, MemoryToolResult, ContextResult, ContextAccess
 from .problems import Problem, Failure, response, event
-from . import gate, custody, owner_ops, soma, ui
+from . import gate, custody, owner_ops, qr, soma, ui
 from witness.store import WitnessStore
 from .schemas import ModelCall, CallResult, QuoteResult, Funding, Envelope, NoticeAmount, Stop, Health, Pointers, Spend
 
@@ -377,6 +377,22 @@ def create_app(*, startup=lifespan):
             witness_store=getattr(app.state, 'witness', None),
         )
         return ui.render_console_html(snap)
+
+    @app.get('/v1/owner/pairing-qr', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_pairing_qr(request: Request):
+        require(request, 'owner')
+        api_url = str(request.base_url).rstrip('/')
+        face_url = (os.environ.get('ZAUM_FACE_URL') or api_url).rstrip('/')
+        token = getattr(app.state.auth, 'owner_token', None) or ''
+        payload: dict[str, str] = {'api': api_url, 'face': face_url}
+        if token:
+            payload['token'] = token
+        svg = qr.render_qr_svg(json.dumps(payload, separators=(',', ':')))
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            {'api': api_url, 'face': face_url, 'has_token': bool(token), 'svg': svg},
+            headers={'Cache-Control': 'no-store'},
+        )
 
     @app.get('/v1/funding/spend', response_model=Spend, dependencies=[Depends(principal)])
     async def spend(request: Request):
