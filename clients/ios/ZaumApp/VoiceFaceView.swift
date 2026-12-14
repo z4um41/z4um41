@@ -33,52 +33,116 @@ struct VoiceFaceView: View {
     @State private var recordingURL: URL?
     @State private var vadTask: Task<Void, Never>?
 
+    private var palette: BrandPalette { BrandPalette(config: appState.brand) }
+
     var body: some View {
         @Bindable var state = appState
         NavigationStack {
-            VStack(spacing: 0) {
-                statusBar
+            ZStack {
+                palette.background.ignoresSafeArea()
+                RadialGradient(
+                    colors: [orbColor.opacity(0.18), palette.accentSecondary.opacity(0.05), .clear],
+                    center: .bottom,
+                    startRadius: 30,
+                    endRadius: 420
+                )
+                .ignoresSafeArea()
+                .animation(.easeInOut(duration: 0.45), value: orbColor)
 
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(appState.voiceClient.transcript) { item in
-                                transcriptBubble(item)
-                                    .id(item.id)
+                VStack(spacing: 0) {
+                    statusBar
+
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 14) {
+                                if appState.voiceClient.transcript.isEmpty && appState.voiceClient.livePartialText.isEmpty {
+                                    emptyHero
+                                }
+                                ForEach(appState.voiceClient.transcript) { item in
+                                    transcriptBubble(item)
+                                        .id(item.id)
+                                }
+                                if !appState.voiceClient.livePartialText.isEmpty {
+                                    liveStreamingBubble(appState.voiceClient.livePartialText)
+                                        .id("live-partial-bubble")
+                                }
                             }
-                            if !appState.voiceClient.livePartialText.isEmpty {
-                                liveStreamingBubble(appState.voiceClient.livePartialText)
-                                    .id("live-partial-bubble")
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 14)
+                        }
+                        .onChange(of: appState.voiceClient.transcript.count) {
+                            if appState.voiceClient.transcript.last?.role == .zaum && isRecording {
+                                cancelActiveRecording()
+                            }
+                            if let last = appState.voiceClient.transcript.last {
+                                withAnimation {
+                                    proxy.scrollTo(last.id, anchor: .bottom)
+                                }
                             }
                         }
-                        .padding()
+                        .onChange(of: appState.voiceClient.livePartialText) { _, newText in
+                            if !newText.isEmpty {
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    proxy.scrollTo("live-partial-bubble", anchor: .bottom)
+                                }
+                            }
+                        }
                     }
-                    .onChange(of: appState.voiceClient.transcript.count) {
-                        if appState.voiceClient.transcript.last?.role == .zaum && isRecording {
-                            cancelActiveRecording()
-                        }
-                        if let last = appState.voiceClient.transcript.last {
-                            withAnimation {
-                                proxy.scrollTo(last.id, anchor: .bottom)
-                            }
-                        }
-                    }
-                    .onChange(of: appState.voiceClient.livePartialText) { _, newText in
-                        if !newText.isEmpty {
-                            withAnimation(.easeOut(duration: 0.15)) {
-                                proxy.scrollTo("live-partial-bubble", anchor: .bottom)
-                            }
-                        }
+
+                    voiceOrbDeck
+
+                    composerBar
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        BrandSigil(config: appState.brand, size: 22)
+                        Text(appState.brand.identity.wordmark)
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
+                            .tracking(1.5)
+                            .foregroundStyle(palette.textPrimary)
                     }
                 }
-
-                Divider()
-
-                voiceOrbDeck
-
-                composerBar
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("New Conversation (Keep Bio)") {
+                            appState.stopSpeech(interrupted: false)
+                            cancelActiveRecording()
+                            Task {
+                                try? await appState.voiceClient.sendReset(scope: "conversation")
+                            }
+                        }
+                        Button("Clear Chat Screen") {
+                            appState.voiceClient.clearLocalTranscript()
+                        }
+                        Button("Full Wipe (Turns + Bio + Facts)…", role: .destructive) {
+                            showResetMemoryConfirm = true
+                        }
+                        Divider()
+                        Button("Reconnect Voice") {
+                            hasRequestedOpening = false
+                            appState.connectVoice()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.textPrimary)
+                    }
+                    .accessibilityLabel("Reset or Reconnect")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        state.speechOutputEnabled.toggle()
+                    } label: {
+                        Image(systemName: state.speechOutputEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(state.speechOutputEnabled ? palette.accentSecondary : palette.textSecondary)
+                    }
+                    .accessibilityLabel(state.speechOutputEnabled ? "Disable voice playback" : "Enable voice playback")
+                }
             }
-            .navigationTitle("Voice Face")
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = handsFreeActive
                 appState.enableVoiceBargeIn = handsFreeActive
@@ -145,7 +209,7 @@ struct VoiceFaceView: View {
                 UIApplication.shared.isIdleTimerDisabled = false
                 stopHandsFree()
             }
-            .alert("Reset ZAUM Memory?", isPresented: $showResetMemoryConfirm) {
+            .alert("Reset \(appState.brand.identity.appName) Memory?", isPresented: $showResetMemoryConfirm) {
                 Button("Reset Memory", role: .destructive) {
                     appState.stopSpeech(interrupted: false)
                     cancelActiveRecording()
@@ -157,178 +221,170 @@ struct VoiceFaceView: View {
             } message: {
                 Text("This clears persisted conversation turns, extracted facts, bio, and session state for a fresh test.")
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("New Conversation (Keep Bio)") {
-                            appState.stopSpeech(interrupted: false)
-                            cancelActiveRecording()
-                            Task {
-                                try? await appState.voiceClient.sendReset(scope: "conversation")
-                            }
-                        }
-                        Button("Clear Chat Screen") {
-                            appState.voiceClient.clearLocalTranscript()
-                        }
-                        Button("Full Wipe (Turns + Bio + Facts)…", role: .destructive) {
-                            showResetMemoryConfirm = true
-                        }
-                        Divider()
-                        Button("Reconnect Voice") {
-                            hasRequestedOpening = false
-                            appState.connectVoice()
-                        }
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption)
-                    }
-                    .accessibilityLabel("Reset or Reconnect")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Toggle("TTS", isOn: $state.speechOutputEnabled)
-                        .toggleStyle(.button)
-                        .font(.caption)
-                }
-            }
         }
+    }
+
+    private var emptyHero: some View {
+        VStack(spacing: 12) {
+            BrandSigil(config: appState.brand, size: 58)
+            Text(appState.brand.identity.tagline)
+                .font(.subheadline)
+                .foregroundStyle(palette.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 56)
+        .padding(.bottom, 24)
     }
 
     private var statusBar: some View {
         HStack {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 9, height: 9)
-            Text(statusText)
-                .font(.caption.monospaced())
+            BrandStatusPill(text: statusText, dotColor: statusColor, palette: palette)
             Spacer()
             if handsFreeActive {
-                Button("Mute") {
+                Button {
                     stopHandsFree()
+                } label: {
+                    Label("Mute", systemImage: "mic.slash.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(palette.surfaceElevated))
                 }
-                .font(.caption)
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(Color(.secondarySystemBackground))
     }
 
     private var statusColor: Color {
         switch appState.voiceClient.connectionState {
-        case .live: return .green
-        case .connecting: return .yellow
-        case .failed: return .red
-        case .disconnected: return .gray
+        case .live: return palette.listening
+        case .connecting: return palette.warning
+        case .failed: return palette.recording
+        case .disconnected: return palette.textSecondary
         }
     }
 
     private var statusText: String {
         switch appState.voiceClient.connectionState {
-        case .live(let mode): return "Voice Live (\(mode))"
-        case .connecting: return "Connecting..."
-        case .failed(let msg): return "Error: \(msg)"
-        case .disconnected: return "Disconnected"
+        case .live(let mode): return "LIVE · \(mode.uppercased())"
+        case .connecting: return "CONNECTING…"
+        case .failed(let msg): return "ERROR: \(msg)"
+        case .disconnected: return "DISCONNECTED"
         }
     }
 
     @ViewBuilder
     private func transcriptBubble(_ item: VoiceTranscriptItem) -> some View {
+        let isUser = item.role == .you
+        let speakerLabel = isUser ? "YOU" : (item.role == .zaum ? appState.brand.identity.assistantName.uppercased() : "SYSTEM")
         HStack {
-            if item.role == .you { Spacer(minLength: 36) }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.role.rawValue.uppercased())
-                    .font(.caption2.bold())
-                    .foregroundStyle(.secondary)
+            if isUser { Spacer(minLength: 40) }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(speakerLabel)
+                    .font(.caption2.weight(.bold))
+                    .tracking(0.8)
+                    .foregroundStyle(isUser ? .white.opacity(0.78) : palette.accentSecondary)
                 Text(item.text)
                     .font(.body)
+                    .foregroundStyle(isUser ? .white : palette.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(12)
-            .background(bubbleColor(item.role))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            if item.role != .you { Spacer(minLength: 36) }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                Group {
+                    if isUser {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [palette.accent, palette.accent.opacity(0.82)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(palette.surface.opacity(0.92))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.09), lineWidth: 1)
+                            )
+                    }
+                }
+            )
+            if !isUser { Spacer(minLength: 40) }
         }
     }
 
     @ViewBuilder
     private func liveStreamingBubble(_ text: String) -> some View {
         HStack {
-            Spacer(minLength: 36)
-            VStack(alignment: .leading, spacing: 4) {
+            Spacer(minLength: 40)
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(waitingForMoreThought ? Color.orange : Color.red)
+                        .fill(waitingForMoreThought ? palette.warning : palette.recording)
                         .frame(width: 6, height: 6)
                     Text(waitingForMoreThought ? "YOU · GO ON…" : "YOU · LIVE")
-                        .font(.caption2.bold())
-                        .foregroundStyle(.secondary)
+                        .font(.caption2.weight(.bold))
+                        .tracking(0.8)
+                        .foregroundStyle(palette.textSecondary)
                 }
                 Text(text)
                     .font(.body)
+                    .foregroundStyle(palette.textPrimary)
             }
-            .padding(12)
-            .background(Color.blue.opacity(0.16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.blue.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(palette.accent.opacity(0.18))
             )
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-    }
-
-    private func bubbleColor(_ role: VoiceTranscriptItem.Role) -> Color {
-        switch role {
-        case .you: return Color.blue.opacity(0.25)
-        case .zaum: return Color(.secondarySystemBackground)
-        case .system: return Color.orange.opacity(0.2)
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(palette.accent.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
+            )
         }
     }
 
     private var voiceOrbDeck: some View {
-        VStack(spacing: 6) {
+        let activeLevel = appState.isAssistantSpeaking ? appState.bargeInVoiceLevel : voiceLevel
+        return VStack(spacing: 8) {
             Button {
                 handleOrbTap()
             } label: {
-                ZStack {
-                    let activeLevel = appState.isAssistantSpeaking ? appState.bargeInVoiceLevel : voiceLevel
-                    Circle()
-                        .fill(orbColor.opacity((isRecording || appState.isAssistantSpeaking) ? 0.25 : 0.14))
-                        .frame(width: 84 + activeLevel * 28, height: 84 + activeLevel * 28)
-                        .animation(.easeOut(duration: 0.1), value: activeLevel)
-                    Circle()
-                        .fill(orbColor)
-                        .frame(width: 68, height: 68)
-                        .shadow(color: orbColor.opacity(0.45), radius: isRecording ? 14 : 6)
-                    if appState.voiceClient.isAwaitingReply && !isRecording {
-                        ProgressView()
-                            .tint(.white)
-                    } else {
-                        Image(systemName: orbIcon)
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(.white)
-                    }
-                }
+                AuroraVoiceOrb(
+                    color: orbColor,
+                    secondaryColor: palette.accentSecondary,
+                    level: activeLevel,
+                    icon: orbIcon,
+                    isActive: isRecording || appState.isAssistantSpeaking,
+                    isThinking: appState.voiceClient.isAwaitingReply && !isRecording
+                )
             }
             .buttonStyle(.plain)
             .accessibilityLabel(orbCaption)
 
             Text(orbCaption)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(speechDetected ? .red : .secondary)
+                .foregroundStyle(speechDetected ? palette.recording : palette.textSecondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
-        .background(Color(.systemBackground))
+        .padding(.top, 4)
+        .padding(.bottom, 6)
     }
 
     private var orbColor: Color {
-        if waitingForMoreThought { return .orange }
-        if speechDetected { return .red }
-        if isRecording { return .green }
-        if appState.isAssistantSpeaking { return .purple }
-        if appState.voiceClient.isAwaitingReply { return .indigo }
-        return .accentColor
+        if waitingForMoreThought { return palette.warning }
+        if speechDetected { return palette.recording }
+        if isRecording { return palette.listening }
+        if appState.isAssistantSpeaking { return palette.speaking }
+        if appState.voiceClient.isAwaitingReply { return palette.accent }
+        return palette.accent
     }
 
     private var orbIcon: String {
@@ -348,20 +404,33 @@ struct VoiceFaceView: View {
     }
 
     private var composerBar: some View {
-        HStack(spacing: 8) {
-            TextField("Or type to ZAUM...", text: $draftText)
-                .textFieldStyle(.roundedBorder)
+        HStack(spacing: 10) {
+            TextField("Message \(appState.brand.identity.assistantName)…", text: $draftText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    Capsule()
+                        .fill(palette.surfaceElevated.opacity(0.95))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1))
+                )
+                .foregroundStyle(palette.textPrimary)
                 .onSubmit { sendTextTurn() }
 
-            Button("Send") {
+            Button {
                 sendTextTurn()
+            } label: {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 32))
+                    .foregroundStyle(
+                        draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? palette.textSecondary.opacity(0.45)
+                            : palette.accent
+                    )
             }
-            .buttonStyle(.borderedProminent)
             .disabled(draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color(.systemBackground))
     }
 
     private func scheduleContextualOpen(delayMs: Int = 750) {

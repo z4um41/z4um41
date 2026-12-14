@@ -49,6 +49,7 @@ final class AppState {
     var faceBaseURLString: String
     var bearerToken: String
     var deviceId: String
+    var brand: BrandConfig = .zaumObsidian
 
     private(set) var isPaired: Bool = false
     private(set) var healthStatus: String?
@@ -128,10 +129,38 @@ final class AppState {
         self.bearerToken = storedToken
         self.deviceId = savedDevice
         self.isPaired = !storedToken.isEmpty
+        self.brand = Self.loadInitialBrand(defaults: defaults)
 
         voiceClient.onAssistantSpeech = { [weak self] text, audioData in
             self?.playAssistantSpeech(text: text, wavData: audioData)
         }
+    }
+
+    private static func loadInitialBrand(defaults: UserDefaults) -> BrandConfig {
+        if let raw = defaults.data(forKey: "zaum.brandConfig"),
+           let decoded = try? BrandConfig.decode(from: raw)
+        {
+            return decoded
+        }
+        if let url = Bundle.main.url(forResource: "BrandConfig", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let decoded = try? BrandConfig.decode(from: data)
+        {
+            return decoded
+        }
+        return .zaumObsidian
+    }
+
+    func applyBrand(_ config: BrandConfig) {
+        self.brand = config
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: "zaum.brandConfig")
+        }
+    }
+
+    func resetBrandToDefault() {
+        UserDefaults.standard.removeObject(forKey: "zaum.brandConfig")
+        self.brand = Self.loadInitialBrand(defaults: UserDefaults.standard)
     }
 
     func bootstrapOnLaunch() async {
