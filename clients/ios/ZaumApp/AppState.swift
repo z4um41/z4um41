@@ -64,7 +64,9 @@ final class AppState {
     var speechOutputEnabled: Bool = true
     private(set) var isAssistantSpeaking: Bool = false
     private(set) var bargeInVoiceLevel: CGFloat = 0
+    private(set) var bargeInDebugLabel: String = ""
     var enableVoiceBargeIn: Bool = true
+    var onBeforeAssistantSpeech: (@MainActor () -> Void)?
     var onAssistantSpeechFinished: (@MainActor () -> Void)?
     var onAssistantBargeIn: (@MainActor (String) -> Void)?
     var errorMessage: String?
@@ -394,6 +396,7 @@ final class AppState {
         currentFullSpokenText = ""
         currentSpokenWords = []
         bargeInVoiceLevel = 0
+        bargeInDebugLabel = ""
     }
 
     private func spokenPrefix(for fullText: String, ratio: Double) -> String {
@@ -437,6 +440,7 @@ final class AppState {
             onAssistantSpeechFinished?()
             return
         }
+        onBeforeAssistantSpeech?()
         stopSpeech(interrupted: false)
         let generation = playbackGeneration
         currentFullSpokenText = text
@@ -535,19 +539,45 @@ final class AppState {
         do {
             try audioData.write(to: url)
             let file = try AVAudioFile(forReading: url)
-            let format = file.processingFormat
+            let sourceFormat = file.processingFormat
             let capacity = AVAudioFrameCount(max(file.length, 16384)) + 8192
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return false }
-            try file.read(into: buffer)
-            guard buffer.frameLength > 0, format.sampleRate > 0 else { return false }
+            guard let sourceBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: capacity) else { return false }
+            try file.read(into: sourceBuffer)
+            guard sourceBuffer.frameLength > 0, sourceFormat.sampleRate > 0 else { return false }
 
-            let duration = Double(buffer.frameLength) / format.sampleRate
             let engine = AVAudioEngine()
             let playerNode = AVAudioPlayerNode()
 
             try engine.inputNode.setVoiceProcessingEnabled(true)
+            let targetFormat = engine.mainMixerNode.outputFormat(forBus: 0)
+            guard targetFormat.sampleRate > 0, targetFormat.channelCount > 0 else { return false }
+
+            let playBuffer: AVAudioPCMBuffer
+            if sourceFormat.sampleRate == targetFormat.sampleRate && sourceFormat.channelCount == targetFormat.channelCount {
+                playBuffer = sourceBuffer
+            } else {
+                guard let converter = AVAudioConverter(from: sourceFormat, to: targetFormat) else { return false }
+                let ratio = targetFormat.sampleRate / sourceFormat.sampleRate
+                let outCapacity = AVAudioFrameCount(Double(sourceBuffer.frameLength) * ratio) + 1024
+                guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else { return false }
+                var convError: NSError?
+                var provided = false
+                converter.convert(to: converted, error: &convError) { _, outStatus in
+                    if provided {
+                        outStatus.pointee = .endOfStream
+                        return nil
+                    }
+                    provided = true
+                    outStatus.pointee = .haveData
+                    return sourceBuffer
+                }
+                guard convError == nil, converted.frameLength > 0 else { return false }
+                playBuffer = converted
+            }
+
+            let duration = Double(playBuffer.frameLength) / playBuffer.format.sampleRate
             engine.attach(playerNode)
-            engine.connect(playerNode, to: engine.mainMixerNode, format: format)
+            engine.connect(playerNode, to: engine.mainMixerNode, format: playBuffer.format)
 
             var request: SFSpeechAudioBufferRecognitionRequest?
             let recognizer: SFSpeechRecognizer?
@@ -568,22 +598,11 @@ final class AppState {
             self.bargeInBaselineSamples = []
             self.bargeInEchoFloor = nil
             self.bargeInHotSince = nil
+            self.bargeInDebugLabel = "VPIO · SPEECH BARGE-IN"
 
             Self.installBargeInTap(on: engine.inputNode, request: request) { [weak self] db in
                 Task { @MainActor in
                     guard let self, self.playbackGeneration == generation, self.isAssistantSpeaking else { return }
-                    let elapsed = Date().timeIntervalSince(self.bargeInStartedAt)
-                    if elapsed < 0.35 { return }
-                    if self.bargeInEchoFloor == nil {
-                        if db > -110.0 {
-                            self.bargeInBaselineSamples.append(db)
-                        }
-                        if elapsed >= 0.65 || self.bargeInBaselineSamples.count >= 8 {
-                            let sorted = self.bargeInBaselineSamples.sorted()
-                            self.bargeInEchoFloor = sorted.isEmpty ? -48.0 : sorted[sorted.count / 2]
-                        }
-                        return
-                    }
                     let floor = self.bargeInEchoFloor ?? -48.0
                     self.bargeInVoiceLevel = CGFloat(max(0, min(1, (db - floor) / 22.0)))
                 }
@@ -600,23 +619,11 @@ final class AppState {
             self.isAssistantSpeaking = true
 
             if let recognizer, let request {
-                self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] heard in
+                self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] heard, maxConfidence in
                     Task { @MainActor in
                         guard let self, self.playbackGeneration == generation, self.isAssistantSpeaking else { return }
-                        guard Date().timeIntervalSince(self.bargeInStartedAt) >= 0.40 else { return }
-                        let rawTokens = heard.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-                        let nonEchoTokens = rawTokens.filter { token in
-                            let cleaned = token.lowercased()
-                                .replacingOccurrences(of: "'", with: "")
-                                .replacingOccurrences(of: "’", with: "")
-                                .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                            guard cleaned.count >= 2 else { return false }
-                            if self.currentSpokenWords.contains(cleaned) { return false }
-                            if cleaned.count >= 3 && self.currentSpokenWords.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
-                                return false
-                            }
-                            return true
-                        }
+                        guard Date().timeIntervalSince(self.bargeInStartedAt) >= 0.35 else { return }
+                        let nonEchoTokens = self.filterNonEchoTokens(heard)
                         let hasExplicit = nonEchoTokens.contains { token in
                             let cleaned = token.lowercased()
                                 .replacingOccurrences(of: "'", with: "")
@@ -624,15 +631,16 @@ final class AppState {
                                 .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
                             return Self.explicitInterruptWords.contains(cleaned)
                         }
-                        // With hardware VPIO AEC active, both explicit interrupt words AND any 2+ non-echo words work cleanly.
-                        if hasExplicit || nonEchoTokens.count >= 2 {
+                        let confidentWord = maxConfidence >= 0.45 && !nonEchoTokens.isEmpty
+                        // Interrupt purely on confident non-echo transcription (never raw volume/noise).
+                        if confidentWord || hasExplicit || nonEchoTokens.count >= 2 {
                             self.triggerBargeIn(generation: generation, heardPrefix: nonEchoTokens.joined(separator: " "))
                         }
                     }
                 }
             }
 
-            playerNode.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            playerNode.scheduleBuffer(playBuffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 Task { @MainActor in
                     self?.finishAssistantSpeech(generation: generation)
                 }
@@ -666,19 +674,24 @@ final class AppState {
 
     private func startBargeInListener(generation: Int) {
         stopBargeInListener()
+        bargeInDebugLabel = "BARGE: STARTING"
         Task { @MainActor in
-            // Let playback start cleanly before tapping inputNode.
+            // Let playback start cleanly after VoiceFaceView's recognizer is torn down.
             try? await Task.sleep(for: .milliseconds(450))
             guard self.playbackGeneration == generation, self.isAssistantSpeaking, self.enableVoiceBargeIn else { return }
 
             let engine = AVAudioEngine()
             let inputNode = engine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { return }
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                self.bargeInDebugLabel = "BARGE: NO MIC FMT"
+                return
+            }
 
             var request: SFSpeechAudioBufferRecognitionRequest?
             let recognizer: SFSpeechRecognizer?
-            if SFSpeechRecognizer.authorizationStatus() == .authorized,
+            let auth = SFSpeechRecognizer.authorizationStatus()
+            if auth == .authorized,
                let rec = SFSpeechRecognizer(locale: Locale.current),
                rec.isAvailable
             {
@@ -700,40 +713,8 @@ final class AppState {
             Self.installBargeInTap(on: inputNode, request: request) { [weak self] db in
                 Task { @MainActor in
                     guard let self, self.playbackGeneration == generation, self.isAssistantSpeaking else { return }
-                    let elapsed = Date().timeIntervalSince(self.bargeInStartedAt)
-                    if self.bargeInEchoFloor == nil {
-                        if db > -110.0 {
-                            self.bargeInBaselineSamples.append(db)
-                        }
-                        if elapsed >= 0.45 || self.bargeInBaselineSamples.count >= 12 {
-                            let sorted = self.bargeInBaselineSamples.sorted()
-                            // Use 75th percentile of speaker playback so ZAUM's own peaks stay below trigger.
-                            let idx = min(sorted.count - 1, (sorted.count * 3) / 4)
-                            self.bargeInEchoFloor = sorted.isEmpty ? -32.0 : sorted[max(0, idx)]
-                        }
-                        return
-                    }
-
-                    let floor = self.bargeInEchoFloor ?? -32.0
+                    let floor = self.bargeInEchoFloor ?? -34.0
                     self.bargeInVoiceLevel = CGFloat(max(0, min(1, (db - floor) / 20.0)))
-
-                    // On headphones, rely on clean SFSpeechRecognizer (zero speaker bleed).
-                    // On loudspeaker, also allow sustained louder speech above ZAUM's speaker peak to interrupt.
-                    if !self.isUsingHeadphones || !hasSpeechRecognizer {
-                        let triggerDb = min(-6.0, max(-18.0, floor + 7.5))
-                        if db > triggerDb {
-                            let now = Date()
-                            if let since = self.bargeInHotSince {
-                                if now.timeIntervalSince(since) >= 0.22 {
-                                    self.triggerBargeIn(generation: generation, heardPrefix: "")
-                                }
-                            } else {
-                                self.bargeInHotSince = now
-                            }
-                        } else {
-                            self.bargeInHotSince = nil
-                        }
-                    }
                 }
             }
 
@@ -742,24 +723,14 @@ final class AppState {
                 try engine.start()
                 self.bargeInEngine = engine
                 self.bargeInRequest = request
+                self.bargeInDebugLabel = hasSpeechRecognizer ? "LISTENING (STT)" : "STT UNAVAIL (\(auth.rawValue))"
                 if let recognizer, let request {
-                    let headphones = self.isUsingHeadphones
-                    self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] heard in
+                    self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] heard, maxConfidence in
                         Task { @MainActor in
                             guard let self, self.playbackGeneration == generation, self.isAssistantSpeaking else { return }
-                            let rawTokens = heard.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-                            let nonEchoTokens = rawTokens.filter { token in
-                                let cleaned = token.lowercased()
-                                    .replacingOccurrences(of: "'", with: "")
-                                    .replacingOccurrences(of: "’", with: "")
-                                    .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                                guard cleaned.count >= 2 else { return false }
-                                if self.currentSpokenWords.contains(cleaned) { return false }
-                                // Filter near-match echo stems (e.g. "sound" vs "sounded", "are" vs "arent").
-                                if cleaned.count >= 3 && self.currentSpokenWords.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
-                                    return false
-                                }
-                                return true
+                            let nonEchoTokens = self.filterNonEchoTokens(heard)
+                            if !nonEchoTokens.isEmpty {
+                                self.bargeInDebugLabel = "HEARD: \(nonEchoTokens.joined(separator: " ").prefix(18))"
                             }
                             let hasExplicit = nonEchoTokens.contains { token in
                                 let cleaned = token.lowercased()
@@ -768,20 +739,59 @@ final class AppState {
                                     .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
                                 return Self.explicitInterruptWords.contains(cleaned)
                             }
-                            if hasExplicit || (headphones && nonEchoTokens.count >= 2) {
-                                // Only pass through prefix when on headphones (zero echo bleed);
-                                // on loudspeaker, let the fresh post-interrupt recognizer capture cleanly.
-                                let prefix = headphones ? nonEchoTokens.joined(separator: " ") : ""
+                            let confidentWord = maxConfidence >= 0.45 && !nonEchoTokens.isEmpty
+                            if confidentWord || hasExplicit || nonEchoTokens.count >= 2 {
+                                let prefix = self.extractInterruptionPhrase(heard)
                                 self.triggerBargeIn(generation: generation, heardPrefix: prefix)
                             }
                         }
                     }
                 }
             } catch {
+                self.bargeInDebugLabel = "BARGE ERR: \(error.localizedDescription.prefix(16))"
                 engine.inputNode.removeTap(onBus: 0)
                 engine.stop()
             }
         }
+    }
+
+    private func isEchoToken(_ token: String) -> Bool {
+        let cleaned = token.lowercased()
+            .replacingOccurrences(of: "'", with: "")
+            .replacingOccurrences(of: "’", with: "")
+            .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard cleaned.count >= 2 else { return false }
+        if self.currentSpokenWords.contains(cleaned) { return true }
+        if cleaned.count >= 3 && self.currentSpokenWords.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
+            return true
+        }
+        return false
+    }
+
+    private func filterNonEchoTokens(_ heard: String) -> [String] {
+        let rawTokens = heard.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return rawTokens.filter { token in
+            let cleaned = token.lowercased()
+                .replacingOccurrences(of: "'", with: "")
+                .replacingOccurrences(of: "’", with: "")
+                .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+            return cleaned.count >= 2 && !isEchoToken(token)
+        }
+    }
+
+    /// Keeps only the user's trailing interruption phrase after ZAUM's own echoed words,
+    /// avoiding leaking echoed prefixes when a 1-letter word ("a") or numeral ("30" vs "thirty")
+    /// appears inside ZAUM's sentence.
+    private func extractInterruptionPhrase(_ heard: String) -> String {
+        let rawTokens = heard.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !rawTokens.isEmpty else { return "" }
+        if let lastEchoIdx = rawTokens.lastIndex(where: { isEchoToken($0) }) {
+            let afterEcho = rawTokens.dropFirst(lastEchoIdx + 1)
+            if !afterEcho.isEmpty {
+                return afterEcho.joined(separator: " ")
+            }
+        }
+        return rawTokens.drop(while: { isEchoToken($0) }).joined(separator: " ")
     }
 
     private func triggerBargeIn(generation: Int, heardPrefix: String) {
@@ -793,12 +803,14 @@ final class AppState {
     private nonisolated static func startBargeInRecognition(
         recognizer: SFSpeechRecognizer,
         request: SFSpeechAudioBufferRecognitionRequest,
-        onText: @escaping @Sendable (String) -> Void
+        onText: @escaping @Sendable (String, Float) -> Void
     ) -> SFSpeechRecognitionTask {
         recognizer.recognitionTask(with: request) { result, _ in
-            if let text = result?.bestTranscription.formattedString, !text.isEmpty {
-                onText(text)
-            }
+            guard let best = result?.bestTranscription else { return }
+            let text = best.formattedString
+            guard !text.isEmpty else { return }
+            let maxConf = best.segments.map(\.confidence).max() ?? 0
+            onText(text, maxConf)
         }
     }
 

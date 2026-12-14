@@ -23,6 +23,7 @@ struct VoiceFaceView: View {
     @State private var waitingForMoreThought: Bool = false
     @State private var lastCheckedText: String = ""
     @State private var bargeInPrefix: String = ""
+    @State private var micPermissionGranted: Bool = false
     @State private var speechRecognizerUnavailable: Bool = false
     @State private var openGraceTask: Task<Void, Never>?
     @State private var hasRequestedOpening: Bool = false
@@ -146,6 +147,11 @@ struct VoiceFaceView: View {
             .onAppear {
                 UIApplication.shared.isIdleTimerDisabled = handsFreeActive
                 appState.enableVoiceBargeIn = handsFreeActive
+                appState.onBeforeAssistantSpeech = {
+                    if isRecording {
+                        cancelActiveRecording()
+                    }
+                }
                 appState.onAssistantSpeechFinished = {
                     resumeHandsFreeAfterCooldown()
                 }
@@ -551,6 +557,16 @@ struct VoiceFaceView: View {
 
     private func startListeningCycle() {
         guard handsFreeActive, !isRecording, !appState.isAssistantSpeaking else { return }
+        // Fast synchronous path once permissions are already granted (eliminates handoff gap on barge-in).
+        if micPermissionGranted,
+           !speechRecognizerUnavailable,
+           SFSpeechRecognizer.authorizationStatus() == .authorized,
+           let recognizer = SFSpeechRecognizer(locale: Locale.current),
+           recognizer.isAvailable
+        {
+            startLiveSpeechRecognition(recognizer: recognizer)
+            return
+        }
         Task { @MainActor in
             let granted = await Self.requestRecordPermission()
             guard granted else {
@@ -558,6 +574,7 @@ struct VoiceFaceView: View {
                 appState.errorMessage = "Microphone permission is required for voice capture."
                 return
             }
+            micPermissionGranted = true
             guard handsFreeActive, !isRecording, !appState.isAssistantSpeaking else { return }
 
             var speechStatus = SFSpeechRecognizer.authorizationStatus()
