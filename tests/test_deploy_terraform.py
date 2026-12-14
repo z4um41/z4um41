@@ -24,14 +24,27 @@ def test_gcp_and_aws_terraform_skeletons_exist_and_are_clean():
     gcp_main = (ROOT / "deploy/gcp/main.tf").read_text(encoding="utf-8")
     assert "google_sql_database_instance" in gcp_main and "POSTGRES_17" in gcp_main
     assert "google_storage_bucket" in gcp_main
+    assert 'public_access_prevention    = "enforced"' in gcp_main
+    assert "pgbackrest-prefix-only" in gcp_main
     assert "google_secret_manager_secret" in gcp_main
     assert "google_compute_instance" in gcp_main
 
+    gcp_beings = (ROOT / "deploy/gcp/beings.tf").read_text(encoding="utf-8")
+    assert "google_storage_bucket" in gcp_beings and "agent_archives" in gcp_beings
+    assert "startsWith" in gcp_beings
+    assert "being_inside_ed25519" in gcp_beings
+
     aws_main = (ROOT / "deploy/aws/main.tf").read_text(encoding="utf-8")
-    assert "aws_db_instance" in aws_main and 'engine_version         = "17"' in aws_main
+    assert "aws_db_instance" in aws_main and 'engine_version          = "17"' in aws_main
     assert "aws_s3_bucket" in aws_main
+    assert "aws_s3_bucket_public_access_block" in aws_main
     assert "aws_secretsmanager_secret" in aws_main
     assert "aws_instance" in aws_main
+
+    aws_bedrock = (ROOT / "deploy/aws/bedrock.tf").read_text(encoding="utf-8")
+    assert "sts:AssumeRoleWithWebIdentity" in aws_bedrock
+    assert "bedrock:InvokeModel" in aws_bedrock
+    assert "bedrock:ListFoundationModels" in aws_bedrock
 
 
 def test_single_host_vps_deploy_kit_exists_and_is_clean():

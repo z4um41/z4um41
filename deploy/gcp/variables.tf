@@ -5,20 +5,20 @@ variable "project_id" {
 
 variable "region" {
   type        = string
-  default     = "us-central1"
+  default     = "us-west1"
   description = "GCP deployment region"
 }
 
 variable "zone" {
   type        = string
-  default     = "us-central1-a"
+  default     = "us-west1-b"
   description = "GCP compute zone"
 }
 
 variable "name_prefix" {
   type        = string
-  default     = "zaum-open"
-  description = "Resource name prefix"
+  default     = "zaum"
+  description = "Resource name prefix (short lowercase slug)"
 }
 
 variable "subnet_cidr" {
@@ -27,20 +27,44 @@ variable "subnet_cidr" {
   description = "Private VPC subnet CIDR"
 }
 
+variable "ssh_source_cidr" {
+  type        = string
+  default     = "35.235.240.0/20"
+  description = "CIDR allowed to SSH into the host VM (defaults to Google IAP SSH range)"
+}
+
+variable "enable_cloud_sql" {
+  type        = bool
+  default     = false
+  description = "Provision managed Cloud SQL PostgreSQL 17 with PITR (false = use Docker pgvector on host VM)"
+}
+
 variable "db_tier" {
   type        = string
   default     = "db-custom-2-4096"
-  description = "Cloud SQL Postgres tier"
+  description = "Cloud SQL Postgres tier (used only when enable_cloud_sql = true)"
 }
 
 variable "host_machine_type" {
   type        = string
-  default     = "e2-standard-4"
-  description = "Compute Engine host machine type"
+  default     = "e2-medium"
+  description = "Compute Engine host machine type (e2-small for personal, e2-medium/e2-standard-4 for multi-person)"
 }
 
 variable "boot_disk_gb" {
   type        = number
   default     = 100
   description = "Host VM boot disk size in GiB"
+}
+
+variable "nightly_backup_retention_days" {
+  type        = number
+  default     = 30
+  description = "Retention period in days for nightly/ database dumps in GCS"
+}
+
+variable "beings" {
+  type        = list(string)
+  default     = ["prime"]
+  description = "List of being slugs to provision isolated GCS archive prefixes and Ed25519 Secret Manager slots for"
 }
