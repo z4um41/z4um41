@@ -17,8 +17,46 @@ variable "zone" {
 
 variable "name_prefix" {
   type        = string
-  default     = "zaum"
-  description = "Resource name prefix (short lowercase slug)"
+  default     = "agent"
+  description = "Neutral resource name prefix (set to your personal or business slug)"
+}
+
+variable "domain" {
+  type        = string
+  default     = ""
+  description = "Your personal or business domain (e.g. assistant.example.com) passed to the host VM"
+}
+
+variable "tls_email" {
+  type        = string
+  default     = ""
+  description = "Email address for automatic Let's Encrypt TLS certificate notices"
+}
+
+variable "secret_prefix" {
+  type        = string
+  default     = ""
+  description = "Optional prefix for Secret Manager secret IDs (leave empty to use standard slugs like anthropic-api-key)"
+}
+
+variable "secret_names" {
+  type = list(string)
+  default = [
+    "anthropic-api-key",
+    "openai-api-key",
+    "gemini-api-key",
+    "openrouter-api-key",
+    "huggingface-api-key",
+    "elevenlabs-api-key",
+    "elevenlabs-voice-id",
+  ]
+  description = "Secret Manager secret slugs created and granted to the keyless runtime service account"
+}
+
+variable "github_oidc_repository" {
+  type        = string
+  default     = ""
+  description = "Optional GitHub repository (owner/repo) allowed to authenticate via keyless OIDC Workload Identity Federation"
 }
 
 variable "subnet_cidr" {

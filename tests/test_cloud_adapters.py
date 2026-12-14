@@ -1,10 +1,12 @@
 """Tests for cloud-agnostic deployment adapters (On-Prem, AWS, GCP)."""
 from __future__ import annotations
 
+import base64
 import pytest
 
 from host.cloud_adapters import (
     CloudAdapterError,
+    GCPSecretProvider,
     PARITY_MATRIX,
     create_deployment_bundle,
     resolve_deployment_target,
@@ -48,3 +50,25 @@ def test_create_bundle_onprem_aws_gcp():
     assert aws.target == "aws"
     assert aws.region == "us-west-2"
     assert "Bedrock" in aws.parity.inference
+
+
+def test_gcp_secret_provider_keyless_adc_and_caching():
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def fake_get(url: str, headers: dict[str, str]):
+        calls.append((url, headers))
+        if url.endswith("/secrets/anthropic-api-key/versions/latest:access"):
+            return 200, {"payload": {"data": base64.b64encode(b"sk-ant-test\n").decode("ascii")}}
+        return 404, {}
+
+    provider = GCPSecretProvider(
+        "demo-project-123",
+        token_provider=lambda: "oidc-access-token",
+        http_get=fake_get,
+    )
+    assert provider.get_secret("ANTHROPIC_API_KEY") == "sk-ant-test"
+    # Second call served from cache
+    assert provider.get_secret("anthropic-api-key") == "sk-ant-test"
+    assert provider.get_secret("MISSING_KEY") is None
+    assert len(calls) == 2
+    assert calls[0][1]["Authorization"] == "Bearer oidc-access-token"
