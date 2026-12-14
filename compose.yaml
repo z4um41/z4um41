@@ -161,6 +161,8 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+      APP_GITHUB_REPO: ${APP_GITHUB_REPO:-}
+      GITHUB_ISSUES_TOKEN: ${GITHUB_ISSUES_TOKEN:-}
     volumes:
       - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
     ports:

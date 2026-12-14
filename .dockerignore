@@ -1,6 +1,7 @@
 **
 !Dockerfile
 !LICENSE
+!README.md
 !requirements.txt
 !pyproject.toml
 !installation.example.json
