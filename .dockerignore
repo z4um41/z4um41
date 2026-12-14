@@ -69,6 +69,7 @@ witness/**
 outsides/**
 !outsides/*.py
 !outsides/*/*.py
+!outsides/slack/manifest.yaml
 !scripts/
 scripts/**
 !scripts/*.py
