@@ -52,6 +52,7 @@ final class AppState {
     var brand: BrandConfig = .zaumObsidian
 
     private(set) var isPaired: Bool = false
+    var selectedTab: Int = 0
     private(set) var healthStatus: String?
     private(set) var console: ConsoleSnapshot?
     private(set) var somaLatest: SomaLatestResponse?
@@ -109,22 +110,42 @@ final class AppState {
         let bootstrapFace = env["ZAUM_FACE_URL"] ?? bundleBootstrap("ZaumBootstrapFaceURL")
         let bootstrapToken = env["ZAUM_OWNER_TOKEN"] ?? bundleBootstrap("ZaumBootstrapOwnerToken")
 
-        if let bootstrapAPI, !bootstrapAPI.isEmpty {
+        let existingAPI = defaults.string(forKey: "zaum.apiBaseURL")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let existingFace = defaults.string(forKey: "zaum.faceBaseURL")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let existingToken = OwnerTokenStore.load()
+
+        let savedAPI: String
+        if !existingAPI.isEmpty {
+            savedAPI = existingAPI
+        } else if let bootstrapAPI, !bootstrapAPI.isEmpty {
             defaults.set(bootstrapAPI, forKey: "zaum.apiBaseURL")
+            savedAPI = bootstrapAPI
+        } else {
+            savedAPI = "http://localhost:8000"
         }
-        if let bootstrapFace, !bootstrapFace.isEmpty {
+
+        let savedFace: String
+        if !existingFace.isEmpty {
+            savedFace = existingFace
+        } else if let bootstrapFace, !bootstrapFace.isEmpty {
             defaults.set(bootstrapFace, forKey: "zaum.faceBaseURL")
+            savedFace = bootstrapFace
+        } else {
+            savedFace = "http://localhost:8090"
         }
-        let savedAPI = bootstrapAPI ?? defaults.string(forKey: "zaum.apiBaseURL") ?? "http://localhost:8000"
-        let savedFace = bootstrapFace ?? defaults.string(forKey: "zaum.faceBaseURL") ?? "http://localhost:8090"
+
         let savedDevice = defaults.string(forKey: "zaum.deviceId") ?? "iphone-\(UUID().uuidString.prefix(8).lowercased())"
         defaults.set(savedDevice, forKey: "zaum.deviceId")
 
-        let envToken = bootstrapToken ?? ""
-        if !envToken.isEmpty {
-            OwnerTokenStore.save(envToken)
+        let storedToken: String
+        if !existingToken.isEmpty {
+            storedToken = existingToken
+        } else if let bootstrapToken, !bootstrapToken.isEmpty {
+            OwnerTokenStore.save(bootstrapToken)
+            storedToken = bootstrapToken
+        } else {
+            storedToken = ""
         }
-        let storedToken = envToken.isEmpty ? OwnerTokenStore.load() : envToken
 
         self.apiBaseURLString = savedAPI
         self.faceBaseURLString = savedFace
@@ -224,6 +245,7 @@ final class AppState {
             UserDefaults.standard.set(client.config.faceBaseURL.absoluteString, forKey: "zaum.faceBaseURL")
             OwnerTokenStore.save(client.config.bearerToken)
             isPaired = true
+            selectedTab = 0
             connectVoice()
             await refreshSomaState()
         } catch {

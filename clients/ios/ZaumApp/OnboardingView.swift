@@ -33,6 +33,17 @@ struct OnboardingView: View {
             .navigationTitle(isSettingsMode ? "Brand & Pairing" : appState.brand.identity.appName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(palette.background.opacity(0.85), for: .navigationBar)
+            .toolbar {
+                if isSettingsMode {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Done") {
+                            appState.selectedTab = 0
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                    }
+                }
+            }
             .onAppear {
                 customOrgName = appState.brand.identity.organizationName
                 customAppName = appState.brand.identity.appName
@@ -290,6 +301,14 @@ struct OnboardingView: View {
 
     private var actionsCard: some View {
         VStack(spacing: 12) {
+            if let err = appState.errorMessage {
+                Text(err)
+                    .font(.footnote)
+                    .foregroundStyle(palette.recording)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 8)
+            }
+
             Button {
                 Task { await appState.pairAndConnect() }
             } label: {
