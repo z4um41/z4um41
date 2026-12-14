@@ -1,0 +1,46 @@
+# ZAUM Single-Host Production Reverse Proxy (Caddy 2)
+#
+# Automatic Let's Encrypt HTTPS + HTTP/3 + native WebSocket upgrades for:
+#   - Owner Console & ZAUM API  -> zaum-api:8000
+#   - Voice Face & Twilio POTS  -> face-outside:8090 (/ws/voice*, /v1/face/*, /twilio/*)
+#   - Matrix Client-Server API  -> synapse:8008 (/_matrix/*)
+#
+# Required environment variables:
+#   ZAUM_DOMAIN  e.g. zaum.example.com
+#   ZAUM_EMAIL   e.g. ops@example.com (for Let's Encrypt certificate notices)
+
+{
+	email {$ZAUM_EMAIL}
+}
+
+{$ZAUM_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	@face {
+		path /ws/voice /ws/voice/* /v1/face/* /twilio/*
+	}
+	handle @face {
+		reverse_proxy face-outside:8090 {
+			flush_interval -1
+		}
+	}
+
+	@matrix {
+		path /_matrix/*
+	}
+	handle @matrix {
+		reverse_proxy synapse:8008
+	}
+
+	handle {
+		reverse_proxy zaum-api:8000
+	}
+}

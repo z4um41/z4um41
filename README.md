@@ -118,7 +118,7 @@ Install dependencies into `.venv` and run the suite (Postgres tests require loca
 - **Isolated Host Control Plane (`host/`)**: Provisions one dedicated PostgreSQL DB pair (`synapse_<person_id>` + `zaum_<person_id>`), dedicated DB roles, dedicated Ed25519/custody/Synapse/owner keys, and an isolated Docker Compose stack & bridge network per person (`ZAUM_HOST_CONTROL_URL` + `ZAUM_HOST_ADMIN_TOKEN` on `outsides/face/`).
 - **Phone-to-Phone Voice Handoff (`POST /v1/face/handoff`)**: During a live call with someone else's ZAUM, Owner A's Face triggers `POST /v1/host/onboarding/sessions` to spin up Friend B's isolated stack immediately and returns TwiML transfer + single-use claim token (`POST /v1/host/onboarding/sessions/{id}/claim`).
 - **1-Click Self-Host Export (`POST /v1/host/people/{id}/export-bundle`)**: Downloads a standalone `.tar.gz` bundle containing only that person's `compose.yaml`, `postgres/init-dbs.sql`, `synapse/`, `credentials/`, `witness/`, and `README-SELFHOST.md` to move off hosted infrastructure in one command (`docker compose up -d`).
-- **Cloud Deployment Skeletons**: See `deploy/gcp/` (Cloud SQL Postgres 17 + GCS + Secret Manager + Compute Engine) and `deploy/aws/` (RDS Postgres 17 + S3 + Secrets Manager + EC2).
+- **Production Deployment Kits**: See `deploy/vps/` (fastest/cheapest single-host VPS with Caddy automatic HTTPS, UFW hardening, and encrypted `restic` backups — Hetzner, DigitalOcean, or single EC2), `deploy/aws/` (RDS Postgres 17 + S3 + Secrets Manager + EC2), and `deploy/gcp/` (Cloud SQL Postgres 17 + GCS + Secret Manager + Compute Engine).
 
 ---
 

@@ -1,0 +1,79 @@
+# Production single-host VPS overlay for ZAUM.
+#
+# Usage:
+#   docker compose -f compose.yaml -f deploy/vps/compose.prod.yaml up -d --build
+#
+# What this overlay changes relative to local compose.yaml:
+#   1. Adds Caddy 2 for automatic Let's Encrypt HTTPS on ports 80/443.
+#   2. Binds internal service ports (8000, 8008, 8090) to 127.0.0.1 only.
+#   3. Configures ZAUM_API_ORIGIN, ZAUM_SERVER_NAME, and ZAUM_FACE_URL for https://${ZAUM_DOMAIN}.
+#   4. Sets restart: unless-stopped on all long-running services.
+
+services:
+  bootstrap:
+    environment:
+      ZAUM_API_ORIGIN: https://${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
+      ZAUM_SERVER_NAME: ${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
+
+  postgres:
+    restart: unless-stopped
+
+  synapse:
+    restart: unless-stopped
+    ports: !override
+      - "127.0.0.1:8008:8008"
+
+  zaum-api:
+    restart: unless-stopped
+    entrypoint:
+      - uvicorn
+      - api.app:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips=172.16.0.0/12,10.0.0.0/8,127.0.0.1
+    environment:
+      ZAUM_FACE_URL: https://${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
+    ports: !override
+      - "127.0.0.1:8000:8000"
+
+  witness:
+    restart: unless-stopped
+
+  face-outside:
+    restart: unless-stopped
+    ports: !override
+      - "127.0.0.1:8090:8090"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      zaum-api:
+        condition: service_healthy
+      face-outside:
+        condition: service_healthy
+      synapse:
+        condition: service_healthy
+    environment:
+      ZAUM_DOMAIN: ${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
+      ZAUM_EMAIL: ${ZAUM_EMAIL:?Set ZAUM_EMAIL in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  caddy_data:
+  caddy_config:
