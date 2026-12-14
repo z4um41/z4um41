@@ -641,23 +641,11 @@ final class AppState {
             self.isAssistantSpeaking = true
 
             if let recognizer, let request {
-                self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] heard, maxConfidence in
+                self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] segments in
                     Task { @MainActor in
                         guard let self, self.playbackGeneration == generation, self.isAssistantSpeaking else { return }
                         guard Date().timeIntervalSince(self.bargeInStartedAt) >= 0.35 else { return }
-                        let nonEchoTokens = self.filterNonEchoTokens(heard)
-                        let hasExplicit = nonEchoTokens.contains { token in
-                            let cleaned = token.lowercased()
-                                .replacingOccurrences(of: "'", with: "")
-                                .replacingOccurrences(of: "’", with: "")
-                                .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                            return Self.explicitInterruptWords.contains(cleaned)
-                        }
-                        let confidentWord = maxConfidence >= 0.45 && !nonEchoTokens.isEmpty
-                        // Interrupt purely on confident non-echo transcription (never raw volume/noise).
-                        if confidentWord || hasExplicit || nonEchoTokens.count >= 2 {
-                            self.triggerBargeIn(generation: generation, heardPrefix: nonEchoTokens.joined(separator: " "))
-                        }
+                        self.evaluateBargeInSegments(segments, generation: generation)
                     }
                 }
             }
@@ -747,25 +735,10 @@ final class AppState {
                 self.bargeInRequest = request
                 self.bargeInDebugLabel = hasSpeechRecognizer ? "LISTENING (STT)" : "STT UNAVAIL (\(auth.rawValue))"
                 if let recognizer, let request {
-                    self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] heard, maxConfidence in
+                    self.bargeInTask = Self.startBargeInRecognition(recognizer: recognizer, request: request) { [weak self] segments in
                         Task { @MainActor in
                             guard let self, self.playbackGeneration == generation, self.isAssistantSpeaking else { return }
-                            let nonEchoTokens = self.filterNonEchoTokens(heard)
-                            if !nonEchoTokens.isEmpty {
-                                self.bargeInDebugLabel = "HEARD: \(nonEchoTokens.joined(separator: " ").prefix(18))"
-                            }
-                            let hasExplicit = nonEchoTokens.contains { token in
-                                let cleaned = token.lowercased()
-                                    .replacingOccurrences(of: "'", with: "")
-                                    .replacingOccurrences(of: "’", with: "")
-                                    .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-                                return Self.explicitInterruptWords.contains(cleaned)
-                            }
-                            let confidentWord = maxConfidence >= 0.45 && !nonEchoTokens.isEmpty
-                            if confidentWord || hasExplicit || nonEchoTokens.count >= 2 {
-                                let prefix = self.extractInterruptionPhrase(heard)
-                                self.triggerBargeIn(generation: generation, heardPrefix: prefix)
-                            }
+                            self.evaluateBargeInSegments(segments, generation: generation)
                         }
                     }
                 }
@@ -777,43 +750,71 @@ final class AppState {
         }
     }
 
-    private func isEchoToken(_ token: String) -> Bool {
-        let cleaned = token.lowercased()
+    private static func normalizeWord(_ token: String) -> String {
+        token.lowercased()
             .replacingOccurrences(of: "'", with: "")
             .replacingOccurrences(of: "’", with: "")
             .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+    }
+
+    /// Returns only the words ZAUM has actually spoken so far (plus a small 4-word timing slack),
+    /// so future words in ZAUM's reply don't falsely suppress the user's normal vocabulary.
+    private func spokenSoFarWords() -> Set<String> {
+        let allWords = currentFullSpokenText.split(whereSeparator: { $0.isWhitespace })
+        guard !allWords.isEmpty else { return currentSpokenWords }
+        let ratio = currentPlaybackRatio() ?? 1.0
+        let spokenCount = max(4, min(allWords.count, Int(ceil(Double(allWords.count) * ratio)) + 4))
+        return Set(
+            allWords.prefix(spokenCount)
+                .map { Self.normalizeWord(String($0)) }
+                .filter { $0.count >= 2 }
+        )
+    }
+
+    private func isEchoToken(_ token: String, against spoken: Set<String>) -> Bool {
+        let cleaned = Self.normalizeWord(token)
         guard cleaned.count >= 2 else { return false }
-        if self.currentSpokenWords.contains(cleaned) { return true }
-        if cleaned.count >= 3 && self.currentSpokenWords.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
+        if Self.explicitInterruptWords.contains(cleaned) { return false }
+        if spoken.contains(cleaned) { return true }
+        if cleaned.count >= 4 && spoken.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
             return true
         }
         return false
     }
 
-    private func filterNonEchoTokens(_ heard: String) -> [String] {
-        let rawTokens = heard.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        return rawTokens.filter { token in
-            let cleaned = token.lowercased()
-                .replacingOccurrences(of: "'", with: "")
-                .replacingOccurrences(of: "’", with: "")
-                .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-            return cleaned.count >= 2 && !isEchoToken(token)
-        }
-    }
+    private func evaluateBargeInSegments(_ segments: [(text: String, confidence: Float)], generation: Int) {
+        guard !segments.isEmpty else { return }
+        let spoken = spokenSoFarWords()
 
-    /// Keeps only the user's trailing interruption phrase after ZAUM's own echoed words,
-    /// avoiding leaking echoed prefixes when a 1-letter word ("a") or numeral ("30" vs "thirty")
-    /// appears inside ZAUM's sentence.
-    private func extractInterruptionPhrase(_ heard: String) -> String {
-        let rawTokens = heard.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        guard !rawTokens.isEmpty else { return "" }
-        if let lastEchoIdx = rawTokens.lastIndex(where: { isEchoToken($0) }) {
-            let afterEcho = rawTokens.dropFirst(lastEchoIdx + 1)
-            if !afterEcho.isEmpty {
-                return afterEcho.joined(separator: " ")
-            }
+        // Strip only LEADING echoed tokens so the user's full opening phrase ("Wait, can you...")
+        // is preserved intact once they begin speaking.
+        let trailing = Array(segments.drop(while: { seg in
+            let cleaned = Self.normalizeWord(seg.text)
+            return cleaned.isEmpty || isEchoToken(seg.text, against: spoken)
+        }))
+        guard !trailing.isEmpty else { return }
+
+        let meaningful = trailing.filter { seg in
+            let cleaned = Self.normalizeWord(seg.text)
+            return cleaned.count >= 2 && !isEchoToken(seg.text, against: spoken)
         }
-        return rawTokens.drop(while: { isEchoToken($0) }).joined(separator: " ")
+        guard !meaningful.isEmpty else { return }
+
+        let phrase = trailing.map(\.text).joined(separator: " ")
+        self.bargeInDebugLabel = "HEARD: \(phrase.prefix(18))"
+
+        let hasExplicit = meaningful.contains { Self.explicitInterruptWords.contains(Self.normalizeWord($0.text)) }
+        // Require confidence on a 3+ char non-echo word (blocks 2-letter acoustic glitches like "de").
+        let confidentSubstantiveWord = meaningful.contains {
+            Self.normalizeWord($0.text).count >= 3 && $0.confidence >= 0.55
+        }
+        let multiWordWithSubstantive = meaningful.count >= 2 && meaningful.contains {
+            Self.normalizeWord($0.text).count >= 3
+        }
+
+        if hasExplicit || confidentSubstantiveWord || multiWordWithSubstantive {
+            self.triggerBargeIn(generation: generation, heardPrefix: phrase)
+        }
     }
 
     private func triggerBargeIn(generation: Int, heardPrefix: String) {
@@ -825,14 +826,12 @@ final class AppState {
     private nonisolated static func startBargeInRecognition(
         recognizer: SFSpeechRecognizer,
         request: SFSpeechAudioBufferRecognitionRequest,
-        onText: @escaping @Sendable (String, Float) -> Void
+        onSegments: @escaping @Sendable ([(text: String, confidence: Float)]) -> Void
     ) -> SFSpeechRecognitionTask {
         recognizer.recognitionTask(with: request) { result, _ in
-            guard let best = result?.bestTranscription else { return }
-            let text = best.formattedString
-            guard !text.isEmpty else { return }
-            let maxConf = best.segments.map(\.confidence).max() ?? 0
-            onText(text, maxConf)
+            guard let best = result?.bestTranscription, !best.segments.isEmpty else { return }
+            let segs = best.segments.map { (text: $0.substring, confidence: $0.confidence) }
+            onSegments(segs)
         }
     }
 
