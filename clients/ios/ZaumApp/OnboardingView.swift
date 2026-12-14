@@ -8,6 +8,8 @@ struct OnboardingView: View {
     @State private var customOrgName: String = ""
     @State private var customAppName: String = ""
     @State private var customAccentHex: String = ""
+    @State private var showQRScanner: Bool = false
+    @State private var qrErrorMessage: String?
 
     private var palette: BrandPalette { BrandPalette(config: appState.brand) }
 
@@ -36,6 +38,26 @@ struct OnboardingView: View {
                 customAppName = appState.brand.identity.appName
                 customAccentHex = appState.brand.palette.accentHex
             }
+            .sheet(isPresented: $showQRScanner) {
+                QRScannerSheet(palette: palette) { raw in
+                    handleScannedQR(raw)
+                }
+            }
+        }
+    }
+
+    private func handleScannedQR(_ raw: String) {
+        do {
+            let payload = try PairingPayload.parse(raw)
+            qrErrorMessage = nil
+            appState.apiBaseURLString = payload.apiURL
+            appState.faceBaseURLString = payload.faceURL
+            if let token = payload.bearerToken {
+                appState.bearerToken = token
+                Task { await appState.pairAndConnect() }
+            }
+        } catch {
+            qrErrorMessage = error.localizedDescription
         }
     }
 
@@ -77,10 +99,32 @@ struct OnboardingView: View {
     private func endpointsCard(state: Bindable<AppState>) -> some View {
         BrandGlassCard(palette: palette) {
             VStack(alignment: .leading, spacing: 14) {
-                Label("Connection", systemImage: "network")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.accentSecondary)
-                    .textCase(.uppercase)
+                HStack {
+                    Label("Connection", systemImage: "network")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accentSecondary)
+                        .textCase(.uppercase)
+                    Spacer()
+                    Button {
+                        qrErrorMessage = nil
+                        showQRScanner = true
+                    } label: {
+                        Label("Scan QR", systemImage: "qrcode.viewfinder")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule().fill(palette.accent.opacity(0.14))
+                            )
+                    }
+                }
+
+                if let qrErrorMessage {
+                    Text(qrErrorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(palette.recording)
+                }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("API Endpoint")

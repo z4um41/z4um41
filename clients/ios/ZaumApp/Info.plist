@@ -42,6 +42,8 @@
 	<string>Transcribe your voice live on-device for hands-free conversation with ZAUM.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Record phone motion and barometer telemetry for your signed soma state model.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan the Pair Phone QR code from your ZAUM Owner Console to connect in one tap.</string>
 	<key>ZaumBootstrapAPIURL</key>
 	<string>$(ZAUM_BOOTSTRAP_API_URL)</string>
 	<key>ZaumBootstrapFaceURL</key>
