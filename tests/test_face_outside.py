@@ -22,7 +22,8 @@ def test_face_web_ws_speaks_first_twilio_twiml_media_and_handoff():
     with TestClient(app) as client:
         html = client.get("/")
         assert html.status_code == 200
-        assert "ZAUM // VOICE &amp; CHAT FACE" in html.text
+        assert 'id="being"' in html.text
+        assert "Living presence" in html.text
 
         # Browser WebSocket speaks first immediately upon connect
         with client.websocket_connect("/ws/voice") as ws:
@@ -168,3 +169,28 @@ def test_twilio_webhook_signature_verification_and_enforcement(monkeypatch):
     app_dev = create_face_app()
     with TestClient(app_dev) as tc:
         assert tc.post("/twilio/voice", headers={"Host": "voice.zaum.local"}).status_code == 200
+
+
+
+def test_face_visitor_isolation(tmp_path):
+    from outsides.face.brain import PersonalFaceBrain
+
+    owner_brain = PersonalFaceBrain(memory_dir=tmp_path)
+    app = create_face_app(brain=owner_brain)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/voice?mode=contextual&visitor_id=alice_01") as ws_a:
+            ready_a = ws_a.receive_json()
+            assert ready_a["type"] == "ready"
+            assert ready_a["history"] == []
+            ws_a.send_json({"type": "text", "text": "my name is Alice"})
+            reply_a = ws_a.receive_json()
+            assert reply_a["type"] == "reply"
+
+        with client.websocket_connect("/ws/voice?mode=contextual&visitor_id=bob_02") as ws_b:
+            ready_b = ws_b.receive_json()
+            assert ready_b["type"] == "ready"
+            assert ready_b["history"] == []
+
+        # Owner brain remains untouched by public visitors
+        assert owner_brain.turns == []
+        assert (tmp_path / "visitors" / "alice_01" / "turns.jsonl").is_file()
