@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from outsides.common import ZaumOutsideClient
+from .drafts import DraftApprovalStore, render_full_slack_blocks
 from .prime_messages import PrimeMessageApprovalError, PrimeMessageBroker
 from .security import (
     ReleaseGate,
@@ -17,6 +18,7 @@ from .security import (
     validate_bot_token,
     verify_slack_signature,
 )
+from .window import RollingSlackWindow, SlackWindowMessage
 
 
 def create_slack_app(
@@ -45,6 +47,8 @@ def create_slack_app(
     app.state.events_received: list[dict[str, Any]] = []
     app.state.stopped_sessions: set[str] = set()
     app.state.reactions: list[dict[str, Any]] = []
+    app.state.rolling_window = RollingSlackWindow()
+    app.state.draft_store = DraftApprovalStore()
     app.state._background_tasks: set[asyncio.Task[Any]] = set()
 
     def _verify_request(request: Request, raw_body: bytes) -> None:
@@ -138,6 +142,12 @@ def create_slack_app(
         if ev_type == "message" and str(event.get("channel_type") or "") == "im":
             user = str(event.get("user") or "unknown")
             text = str(event.get("text") or "").strip()
+            ch = str(event.get("channel") or f"D_{user}")
+            ts = str(event.get("ts") or event_id)
+            app.state.rolling_window.append(
+                ch,
+                SlackWindowMessage(ts=ts, user=user, text=text, thread_ts=event.get("thread_ts")),
+            )
             _schedule_inside_handoff(f"[Slack DM from {user}] {text}", transaction_id=f"slack-{event_id}")
             return JSONResponse({"ok": True, "queued": True, "route": "dm"})
 
@@ -183,6 +193,28 @@ def create_slack_app(
         if not channel_id.startswith("D"):
             raise HTTPException(status_code=403, detail="Draft approvals are only accepted in direct messages")
 
+        if app.state.draft_store.get(draft_id) is not None:
+            decision_map = {
+                "zaum_draft_confirm": "confirmed",
+                "zaum_draft_edit": "edited",
+                "zaum_draft_skip": "skipped",
+            }
+            mapped = decision_map.get(action_id)
+            if mapped is None:
+                raise HTTPException(status_code=400, detail=f"Unsupported draft action: {action_id}")
+            decided_draft = app.state.draft_store.decide(
+                draft_id,
+                decision=mapped,
+                actor=user_id,
+                source="slack",
+            )
+            return JSONResponse({
+                "ok": True,
+                "draft_id": decided_draft.draft_id,
+                "status": decided_draft.status,
+                "decided_via": decided_draft.decided_via,
+            })
+
         if prime_broker is None:
             raise HTTPException(status_code=501, detail="Prime message approval broker is not configured")
 
@@ -200,6 +232,46 @@ def create_slack_app(
             "draft_id": decided.draft_id,
             "status": decided.status,
             "matrix_event_id": decided.matrix_event_id,
+        })
+
+    @app.get("/v1/slack/drafts")
+    async def list_pending_drafts(person_id: str | None = None, turn_id: str | None = None) -> JSONResponse:
+        pending = app.state.draft_store.list_pending(person_id=person_id, turn_id=turn_id)
+        return JSONResponse({
+            "drafts": [
+                {
+                    "draft_id": d.draft_id,
+                    "person_id": d.person_id,
+                    "turn_id": d.turn_id,
+                    "target_channel": d.target_channel,
+                    "body": d.body,
+                    "status": d.status,
+                    "blocks": render_full_slack_blocks(d.body, draft_id=d.draft_id, include_buttons=True),
+                }
+                for d in pending
+            ]
+        })
+
+    @app.post("/v1/slack/drafts/{draft_id}/decision")
+    async def decide_draft_web(draft_id: str, request: Request) -> JSONResponse:
+        body = await request.json()
+        try:
+            decided = app.state.draft_store.decide(
+                draft_id,
+                decision=str(body.get("decision") or ""),
+                actor=str(body.get("actor") or "owner"),
+                source="web",
+                edited_body=body.get("edited_body"),
+            )
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Unknown draft") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        return JSONResponse({
+            "ok": True,
+            "draft_id": decided.draft_id,
+            "status": decided.status,
+            "decided_via": decided.decided_via,
         })
 
     return app
