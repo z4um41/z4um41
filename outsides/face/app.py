@@ -76,6 +76,7 @@ def create_face_app(
     app = FastAPI(title="ZAUM Unified Voice & Web Face", version="1")
     app.state.pipeline = active_pipeline
     app.state.brain = active_brain if active_brain is not None else getattr(active_pipeline, "brain", None)
+    app.state.visitor_brains: dict[str, PersonalFaceBrain] = {}
     app.state.client = client
     app.state.handoff = active_handoff
     app.state.pots_policy = pots_policy
@@ -132,11 +133,29 @@ def create_face_app(
             return await synth(text)
         return base64.b64encode(f"MOCK_WAV:{text}".encode("utf-8")).decode("ascii"), "audio/wav"
 
+    def _get_session_brain(visitor_id: str | None) -> tuple[PersonalFaceBrain | None, bool]:
+        base = app.state.brain
+        if base is None:
+            return None, False
+        slug = PersonalFaceBrain.sanitize_visitor_id(visitor_id or "")
+        if not slug:
+            return base, False
+        cache: dict[str, PersonalFaceBrain] = app.state.visitor_brains
+        existing = cache.get(slug)
+        if existing is not None:
+            return existing, True
+        if len(cache) >= 128:
+            cache.pop(next(iter(cache)))
+        isolated = base.for_visitor(slug)
+        cache[slug] = isolated
+        return isolated, True
+
     @app.websocket("/ws/voice")
     async def ws_voice(websocket: WebSocket) -> None:
         await websocket.accept()
         contextual = websocket.query_params.get("mode", "").strip().lower() == "contextual"
-        brain_ref = app.state.brain
+        visitor_id = websocket.query_params.get("visitor_id", "").strip()
+        brain_ref, is_visitor = _get_session_brain(visitor_id)
         if contextual:
             await websocket.send_json({
                 "type": "ready",
@@ -156,8 +175,17 @@ def create_face_app(
                     await websocket.send_json({"type": "clear"})
                 elif kind == "open":
                     immediate = str(msg.get("immediate_text") or "").strip() or None
+                    raw_arrival = msg.get("arrival_context")
+                    arrival_ctx: dict[str, Any] = dict(raw_arrival) if isinstance(raw_arrival, dict) else {}
+                    accept_lang = websocket.headers.get("accept-language", "").split(",")[0].strip()
+                    if accept_lang and "language" not in arrival_ctx:
+                        arrival_ctx["language"] = accept_lang
                     if brain_ref is not None:
-                        opening = await brain_ref.plan_opening(immediate_user_text=immediate)
+                        opening = await brain_ref.plan_opening(
+                            immediate_user_text=immediate,
+                            is_visitor=is_visitor,
+                            arrival_context=arrival_ctx or None,
+                        )
                     elif immediate:
                         turn = await active_pipeline.handle_text(immediate, txn_id=msg.get("txn_id"))
                         await websocket.send_json({
@@ -192,14 +220,26 @@ def create_face_app(
                             brain_ref.reset_conversation()
                     await websocket.send_json({"type": "reset_ack", "scope": scope})
                 elif kind == "text":
-                    turn = await active_pipeline.handle_text(str(msg.get("text", "")), txn_id=msg.get("txn_id"))
-                    await websocket.send_json({
-                        "type": "reply",
-                        "user_text": turn.user_text,
-                        "text": turn.reply_text,
-                        "audio_b64": turn.audio_b64,
-                        "audio_mime": turn.audio_mime,
-                    })
+                    user_text = str(msg.get("text", ""))
+                    if is_visitor and brain_ref is not None:
+                        reply = await brain_ref.respond(user_text)
+                        audio_b64, audio_mime = await _synthesize_text(reply.text)
+                        await websocket.send_json({
+                            "type": "reply",
+                            "user_text": user_text,
+                            "text": reply.text,
+                            "audio_b64": audio_b64,
+                            "audio_mime": audio_mime,
+                        })
+                    else:
+                        turn = await active_pipeline.handle_text(user_text, txn_id=msg.get("txn_id"))
+                        await websocket.send_json({
+                            "type": "reply",
+                            "user_text": turn.user_text,
+                            "text": turn.reply_text,
+                            "audio_b64": turn.audio_b64,
+                            "audio_mime": turn.audio_mime,
+                        })
                 elif kind == "audio":
                     raw = base64.b64decode(msg.get("audio_b64", ""))
                     turn = await active_pipeline.handle_audio(raw, mime_type=msg.get("mime_type", "audio/wav"), txn_id=msg.get("txn_id"))

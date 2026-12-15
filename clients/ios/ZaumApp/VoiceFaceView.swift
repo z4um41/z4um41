@@ -28,6 +28,9 @@ struct VoiceFaceView: View {
     @State private var openGraceTask: Task<Void, Never>?
     @State private var hasRequestedOpening: Bool = false
     @State private var showResetMemoryConfirm: Bool = false
+    @State private var showDrawer: Bool = false
+    @State private var drawerTab: Int = 0
+    @State private var presenceSeed: Double = Double(Calendar.current.component(.hour, from: Date()) * 17 + Calendar.current.component(.minute, from: Date())) / 408.0
 
     // Fallback AVAudioRecorder + Whisper WAV state
     @State private var recorder: AVAudioRecorder?
@@ -36,198 +39,291 @@ struct VoiceFaceView: View {
 
     private var palette: BrandPalette { BrandPalette(config: appState.brand) }
 
+    private var activeCaption: String {
+        let partial = appState.voiceClient.livePartialText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !partial.isEmpty {
+            return partial
+        }
+        return appState.voiceClient.transcript.last(where: { $0.role == .zaum })?.text ?? ""
+    }
+
+    private var isCaptionFromUser: Bool {
+        !appState.voiceClient.livePartialText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
-        @Bindable var state = appState
-        NavigationStack {
-            ZStack {
-                palette.background.ignoresSafeArea()
-                RadialGradient(
-                    colors: [orbColor.opacity(0.18), palette.accentSecondary.opacity(0.05), .clear],
-                    center: .bottom,
-                    startRadius: 30,
-                    endRadius: 420
+        let activeLevel = appState.isAssistantSpeaking ? appState.bargeInVoiceLevel : voiceLevel
+        ZStack {
+            palette.background.ignoresSafeArea()
+            RadialGradient(
+                colors: [orbColor.opacity(0.16), palette.accentSecondary.opacity(0.05), .clear],
+                center: .center,
+                startRadius: 24,
+                endRadius: 380
+            )
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.6), value: orbColor)
+
+            // Full-screen pure presence — zero buttons, zero chrome
+            VStack(spacing: 0) {
+                Spacer()
+
+                PresenceBeingView(
+                    primaryColor: orbColor,
+                    secondaryColor: palette.accentSecondary,
+                    level: activeLevel,
+                    isListening: isRecording || speechDetected,
+                    isThinking: appState.voiceClient.isAwaitingReply && !isRecording,
+                    isSpeaking: appState.isAssistantSpeaking,
+                    isMuted: !handsFreeActive && !appState.isAssistantSpeaking && !appState.voiceClient.isAwaitingReply,
+                    seed: presenceSeed
                 )
-                .ignoresSafeArea()
-                .animation(.easeInOut(duration: 0.45), value: orbColor)
+                .frame(width: 340, height: 340)
+                .contentShape(Circle())
+                .onTapGesture {
+                    handleOrbTap()
+                }
+                .accessibilityLabel(orbCaption)
 
-                VStack(spacing: 0) {
-                    statusBar
+                // Soft fading live caption (no bubble, no box)
+                Text(activeCaption)
+                    .font(.system(size: 18, weight: .light, design: .default))
+                    .lineSpacing(5)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(isCaptionFromUser ? palette.textSecondary : palette.textPrimary.opacity(0.90))
+                    .padding(.horizontal, 28)
+                    .frame(minHeight: 72, alignment: .top)
+                    .opacity(activeCaption.isEmpty ? 0 : 1)
+                    .animation(.easeInOut(duration: 0.45), value: activeCaption)
 
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                if appState.voiceClient.transcript.isEmpty && appState.voiceClient.livePartialText.isEmpty {
-                                    emptyHero
-                                }
-                                ForEach(appState.voiceClient.transcript) { item in
-                                    transcriptBubble(item)
-                                        .id(item.id)
-                                }
-                                if !appState.voiceClient.livePartialText.isEmpty {
-                                    liveStreamingBubble(appState.voiceClient.livePartialText)
-                                        .id("live-partial-bubble")
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                        }
-                        .onChange(of: appState.voiceClient.transcript.count) {
-                            if appState.voiceClient.transcript.last?.role == .zaum && isRecording {
-                                cancelActiveRecording()
-                            }
-                            if let last = appState.voiceClient.transcript.last {
-                                withAnimation {
-                                    proxy.scrollTo(last.id, anchor: .bottom)
-                                }
-                            }
-                        }
-                        .onChange(of: appState.voiceClient.livePartialText) { _, newText in
-                            if !newText.isEmpty {
-                                withAnimation(.easeOut(duration: 0.15)) {
-                                    proxy.scrollTo("live-partial-bubble", anchor: .bottom)
-                                }
-                            }
-                        }
-                    }
+                Spacer()
 
-                    voiceOrbDeck
-
-                    composerBar
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 8) {
-                        BrandSigil(config: appState.brand, size: 22)
-                        Text(appState.brand.identity.wordmark)
-                            .font(.system(size: 17, weight: .semibold, design: .rounded))
-                            .tracking(1.5)
-                            .foregroundStyle(palette.textPrimary)
+                // Whisper-quiet hairline affordance to pull up the drawer
+                Capsule()
+                    .fill(.white.opacity(0.16))
+                    .frame(width: 38, height: 4)
+                    .padding(.vertical, 14)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        showDrawer = true
                     }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("New Conversation (Keep Bio)") {
-                            appState.stopSpeech(interrupted: false)
-                            cancelActiveRecording()
-                            Task {
-                                try? await appState.voiceClient.sendReset(scope: "conversation")
-                            }
+                    .accessibilityLabel("Open conversation and controls")
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 28, coordinateSpace: .local)
+                    .onEnded { value in
+                        if value.translation.height < -44 {
+                            showDrawer = true
                         }
-                        Button("Clear Chat Screen") {
-                            appState.voiceClient.clearLocalTranscript()
-                        }
-                        Button("Full Wipe (Turns + Bio + Facts)…", role: .destructive) {
-                            showResetMemoryConfirm = true
-                        }
-                        Divider()
-                        Button("Reconnect Voice") {
-                            hasRequestedOpening = false
-                            appState.connectVoice()
-                        }
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.textPrimary)
                     }
-                    .accessibilityLabel("Reset or Reconnect")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        state.speechOutputEnabled.toggle()
-                    } label: {
-                        Image(systemName: state.speechOutputEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(state.speechOutputEnabled ? palette.accentSecondary : palette.textSecondary)
-                    }
-                    .accessibilityLabel(state.speechOutputEnabled ? "Disable voice playback" : "Enable voice playback")
-                }
-            }
-            .onAppear {
-                UIApplication.shared.isIdleTimerDisabled = handsFreeActive
-                appState.enableVoiceBargeIn = handsFreeActive
-                appState.onBeforeAssistantSpeech = {
-                    if isRecording {
-                        cancelActiveRecording()
-                    }
-                }
-                appState.onAssistantSpeechFinished = {
-                    resumeHandsFreeAfterCooldown()
-                }
-                appState.onAssistantBargeIn = { heardPrefix in
-                    guard handsFreeActive else { return }
-                    bargeInPrefix = heardPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
-                    startListeningCycle()
-                }
-                appState.voiceClient.onReady = {
-                    scheduleContextualOpen()
-                }
-                appState.voiceClient.onResetAck = { scope in
-                    appState.stopSpeech(interrupted: false)
-                    cancelActiveRecording()
-                    hasRequestedOpening = false
-                    if scope == "memory" || scope == "conversation" {
-                        scheduleContextualOpen(delayMs: 250)
-                    } else if handsFreeActive {
-                        resumeHandsFreeAfterCooldown()
-                    }
-                }
-                appState.voiceClient.onTurnWait = { _, _ in
-                    awaitingTurnDecision = false
-                    waitingForMoreThought = true
-                }
-                appState.voiceClient.onTurnIgnore = { _ in
-                    awaitingTurnDecision = false
-                    waitingForMoreThought = false
-                    lastCheckedText = ""
-                    speechDetected = false
-                    lastSpeechUpdate = nil
-                }
-                if handsFreeActive && !appState.isAssistantSpeaking && !isRecording && !appState.voiceClient.isAwaitingReply {
-                    if case .live = appState.voiceClient.connectionState, !hasRequestedOpening {
-                        scheduleContextualOpen()
-                    } else {
-                        resumeHandsFreeAfterCooldown()
-                    }
-                }
-            }
-            .onChange(of: appState.isAssistantSpeaking) { _, speaking in
-                if speaking && isRecording {
-                    cancelActiveRecording()
-                }
-            }
-            .onChange(of: appState.voiceClient.isAwaitingReply) { wasWaiting, nowWaiting in
-                if wasWaiting && !nowWaiting {
-                    awaitingTurnDecision = false
-                    if !appState.isAssistantSpeaking && !isRecording {
-                        resumeHandsFreeAfterCooldown()
-                    }
-                }
-            }
-            .onChange(of: handsFreeActive) { _, active in
-                UIApplication.shared.isIdleTimerDisabled = active
-                appState.enableVoiceBargeIn = active
-            }
-            .onDisappear {
-                openGraceTask?.cancel()
-                openGraceTask = nil
-                UIApplication.shared.isIdleTimerDisabled = false
-                stopHandsFree()
-            }
-            .alert("Reset \(appState.brand.identity.appName) Memory?", isPresented: $showResetMemoryConfirm) {
-                Button("Reset Memory", role: .destructive) {
-                    appState.stopSpeech(interrupted: false)
-                    cancelActiveRecording()
-                    Task {
-                        try? await appState.voiceClient.sendReset(scope: "memory")
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This clears persisted conversation turns, extracted facts, bio, and session state for a fresh test.")
+            )
+        }
+        .sheet(isPresented: $showDrawer) {
+            powerDrawerSheet
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(palette.background)
+        }
+        .onChange(of: appState.selectedTab) { _, tab in
+            if tab == 0 && showDrawer {
+                showDrawer = false
             }
         }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = handsFreeActive
+            appState.enableVoiceBargeIn = handsFreeActive
+            appState.onBeforeAssistantSpeech = {
+                if isRecording {
+                    cancelActiveRecording()
+                }
+            }
+            appState.onAssistantSpeechFinished = {
+                resumeHandsFreeAfterCooldown()
+            }
+            appState.onAssistantBargeIn = { heardPrefix in
+                guard handsFreeActive else { return }
+                bargeInPrefix = heardPrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                startListeningCycle()
+            }
+            appState.voiceClient.onReady = {
+                scheduleContextualOpen()
+            }
+            appState.voiceClient.onResetAck = { scope in
+                appState.stopSpeech(interrupted: false)
+                cancelActiveRecording()
+                hasRequestedOpening = false
+                if scope == "memory" || scope == "conversation" {
+                    scheduleContextualOpen(delayMs: 250)
+                } else if handsFreeActive {
+                    resumeHandsFreeAfterCooldown()
+                }
+            }
+            appState.voiceClient.onTurnWait = { _, _ in
+                awaitingTurnDecision = false
+                waitingForMoreThought = true
+            }
+            appState.voiceClient.onTurnIgnore = { _ in
+                awaitingTurnDecision = false
+                waitingForMoreThought = false
+                lastCheckedText = ""
+                speechDetected = false
+                lastSpeechUpdate = nil
+            }
+            if handsFreeActive && !appState.isAssistantSpeaking && !isRecording && !appState.voiceClient.isAwaitingReply {
+                if case .live = appState.voiceClient.connectionState, !hasRequestedOpening {
+                    scheduleContextualOpen()
+                } else {
+                    resumeHandsFreeAfterCooldown()
+                }
+            }
+        }
+        .onChange(of: appState.isAssistantSpeaking) { _, speaking in
+            if speaking && isRecording {
+                cancelActiveRecording()
+            }
+        }
+        .onChange(of: appState.voiceClient.isAwaitingReply) { wasWaiting, nowWaiting in
+            if wasWaiting && !nowWaiting {
+                awaitingTurnDecision = false
+                if !appState.isAssistantSpeaking && !isRecording {
+                    resumeHandsFreeAfterCooldown()
+                }
+            }
+        }
+        .onChange(of: handsFreeActive) { _, active in
+            UIApplication.shared.isIdleTimerDisabled = active
+            appState.enableVoiceBargeIn = active
+        }
+        .onDisappear {
+            openGraceTask?.cancel()
+            openGraceTask = nil
+            UIApplication.shared.isIdleTimerDisabled = false
+            stopHandsFree()
+        }
+        .alert("Reset \(appState.brand.identity.appName) Memory?", isPresented: $showResetMemoryConfirm) {
+            Button("Reset Memory", role: .destructive) {
+                appState.stopSpeech(interrupted: false)
+                cancelActiveRecording()
+                Task {
+                    try? await appState.voiceClient.sendReset(scope: "memory")
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This clears persisted conversation turns, extracted facts, bio, and session state for a fresh test.")
+        }
+    }
+
+    private var powerDrawerSheet: some View {
+        @Bindable var state = appState
+        return TabView(selection: $drawerTab) {
+            NavigationStack {
+                ZStack {
+                    palette.background.ignoresSafeArea()
+                    VStack(spacing: 0) {
+                        statusBar
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 14) {
+                                    if appState.voiceClient.transcript.isEmpty && appState.voiceClient.livePartialText.isEmpty {
+                                        emptyHero
+                                    }
+                                    ForEach(appState.voiceClient.transcript) { item in
+                                        transcriptBubble(item)
+                                            .id(item.id)
+                                    }
+                                    if !appState.voiceClient.livePartialText.isEmpty {
+                                        liveStreamingBubble(appState.voiceClient.livePartialText)
+                                            .id("live-partial-bubble")
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                            }
+                            .onChange(of: appState.voiceClient.transcript.count) {
+                                if let last = appState.voiceClient.transcript.last {
+                                    withAnimation {
+                                        proxy.scrollTo(last.id, anchor: .bottom)
+                                    }
+                                }
+                            }
+                        }
+                        composerBar
+                    }
+                }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { showDrawer = false }
+                            .foregroundStyle(palette.accent)
+                    }
+                    ToolbarItem(placement: .principal) {
+                        Text("Transcript")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.textPrimary)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Button("New Conversation (Keep Bio)") {
+                                appState.stopSpeech(interrupted: false)
+                                cancelActiveRecording()
+                                Task {
+                                    try? await appState.voiceClient.sendReset(scope: "conversation")
+                                }
+                            }
+                            Button("Clear Chat Screen") {
+                                appState.voiceClient.clearLocalTranscript()
+                            }
+                            Button("Full Wipe (Turns + Bio + Facts)…", role: .destructive) {
+                                showResetMemoryConfirm = true
+                            }
+                            Divider()
+                            Button("Reconnect Voice") {
+                                hasRequestedOpening = false
+                                appState.connectVoice()
+                            }
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.textPrimary)
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            state.speechOutputEnabled.toggle()
+                        } label: {
+                            Image(systemName: state.speechOutputEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(state.speechOutputEnabled ? palette.accentSecondary : palette.textSecondary)
+                        }
+                    }
+                }
+            }
+            .tabItem {
+                Label("Chat", systemImage: "text.bubble")
+            }
+            .tag(0)
+
+            ConsoleView()
+                .tabItem {
+                    Label("Console", systemImage: "shield.lefthalf.filled")
+                }
+                .tag(1)
+
+            SomaWitnessView()
+                .tabItem {
+                    Label("Soma", systemImage: "sensor.tag.radiowaves.forward.fill")
+                }
+                .tag(2)
+
+            OnboardingView(isSettingsMode: true)
+                .tabItem {
+                    Label("Brand & Pair", systemImage: "slider.horizontal.3")
+                }
+                .tag(3)
+        }
+        .tint(palette.accent)
     }
 
     private var emptyHero: some View {

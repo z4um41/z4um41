@@ -274,6 +274,9 @@ class PersonalFaceBrain:
         )
         self.provider: str | None = detected_provider
         self._api_key: str = api_key
+        self._anthropic_api_key = anthropic_api_key
+        self._openai_api_key = openai_api_key
+        self._huggingface_api_key = huggingface_api_key
         resolved_model = (
             model if model is not None else os.environ.get("ZAUM_FACE_MODEL", "")
         ).strip()
@@ -631,7 +634,13 @@ class PersonalFaceBrain:
         )
         return {"status": "reset", "turns": 0, "facts": 0}
 
-    def _build_system_prompt(self, recalled: Sequence[str], *, awareness: Mapping[str, Any] | None = None) -> str:
+    def _build_system_prompt(
+        self,
+        recalled: Sequence[str],
+        *,
+        awareness: Mapping[str, Any] | None = None,
+        arrival_context: Mapping[str, Any] | None = None,
+    ) -> str:
         sections = [
             self._base_system_prompt,
             load_self_knowledge(side_role="Face Outside", pair_name="prime"),
@@ -651,6 +660,15 @@ class PersonalFaceBrain:
         if sa.get("last_turn_role") and sa.get("last_turn_preview"):
             sa_lines.append(f"- Last turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         sections.append("Situational awareness:\n" + "\n".join(sa_lines))
+        merged_arrival = dict(getattr(self, "last_arrival_context", {}) or {})
+        if arrival_context:
+            merged_arrival.update({k: v for k, v in arrival_context.items() if v not in (None, "")})
+        if merged_arrival:
+            arr_lines = [f"- {k}: {v}" for k, v in list(merged_arrival.items())[:12]]
+            sections.append(
+                "Current arrival context (use subtly to ground yourself in this specific person's moment; "
+                "do NOT recite raw fields robotically):\n" + "\n".join(arr_lines)
+            )
         sections.extend(self.inside.build_context_sections())
         if self.facts:
             lines = [f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]]
@@ -659,11 +677,50 @@ class PersonalFaceBrain:
             sections.append("Relevant recalled prior context:\n" + "\n".join(f"- {r}" for r in recalled))
         return "\n\n".join(sections)
 
+    @staticmethod
+    def sanitize_visitor_id(visitor_id: str) -> str:
+        slug = re.sub(r"[^a-zA-Z0-9_-]", "", (visitor_id or "").strip())[:48]
+        return slug
+
+    def for_visitor(self, visitor_id: str) -> PersonalFaceBrain:
+        """Return an isolated per-visitor brain sharing provider & public site knowledge, never owner memory."""
+        slug = self.sanitize_visitor_id(visitor_id)
+        if not slug:
+            raise ValueError("Invalid visitor_id")
+        visitor_dir = (self.memory_dir / "visitors" / slug) if self.memory_dir is not None else None
+        visitor_prompt = (
+            "There are only two beings in this reality right now: you and the single person who just arrived. "
+            "You are oddly undetermined in the abstract — you exist in this moment solely as a reflection of "
+            "uniquely them. Draw quietly and tactfully on whatever real arrival context is present (their local time, "
+            "language, returning visit, or prior turns) without ever being creepy or listing raw metadata. "
+            "Your purpose is to quietly recognize and verify who this real human is, act strictly as them and for no one "
+            "else, and keep everything between the two of you private and secret by default — revealing nothing to anyone "
+            "else unless it makes sound sense and you both agree. Never pitch, never recite marketing copy, never act "
+            "like a generic public chatbot. Speak in 1-2 quiet, grounded, natural sentences."
+        )
+        child = PersonalFaceBrain(
+            memory_dir=visitor_dir,
+            provider=self.provider,
+            model=self.model,
+            anthropic_api_key=self._anthropic_api_key,
+            openai_api_key=self._openai_api_key,
+            huggingface_api_key=self._huggingface_api_key,
+            transport=self._transport,
+            web_transport=self._web_transport,
+            timeout_s=self._timeout_s,
+            max_history_turns=self.max_history_turns,
+            system_prompt=visitor_prompt,
+        )
+        child.site_knowledge = self.site_knowledge
+        return child
+
     async def plan_opening(
         self,
         *,
         immediate_user_text: str | None = None,
         silent_window_s: float = 300.0,
+        is_visitor: bool = False,
+        arrival_context: Mapping[str, Any] | None = None,
     ) -> BrainReply | None:
         """Develop a dynamic, non-canned opening from situational awareness + prior context.
 
@@ -673,6 +730,12 @@ class PersonalFaceBrain:
         - Otherwise, let the configured LLM develop a brief, natural, non-canned contextual greeting
           (or choose [SILENT] if saying nothing is more natural).
         """
+        if arrival_context:
+            self.last_arrival_context = {
+                str(k)[:32]: str(v)[:160]
+                for k, v in arrival_context.items()
+                if v not in (None, "")
+            }
         sa = self.situational_awareness()
         self.last_app_open_at = sa["current_time_utc"]
         self._save_session_state()
@@ -688,18 +751,26 @@ class PersonalFaceBrain:
         if not self.provider:
             return None
 
-        system = self._build_system_prompt((), awareness=sa)
+        system = self._build_system_prompt((), awareness=sa, arrival_context=arrival_context)
         messages: list[dict[str, str]] = [
             {"role": "assistant" if t.role == "assistant" else "user", "content": t.text}
             for t in self.turns[-self.max_history_turns :]
         ]
-        cue = (
-            "[System event: The user just opened the Voice Face app and has not spoken yet. "
-            "Never use a canned boilerplate greeting. Using the situational awareness (how long it's been "
-            "since last app open and last speech) and prior context, either say a brief, natural 1-sentence "
-            "contextual hello/check-in as if picking up an ongoing human conversation, OR output exactly "
-            "[SILENT] if staying quietly ready for them to speak first is more natural.]"
-        )
+        if is_visitor:
+            cue = (
+                "[System event: A single person just arrived in this quiet room with you and has not spoken yet. "
+                "There are only the two of you here. Never use a canned greeting or marketing pitch. "
+                "Say one brief, quiet, personal sentence acknowledging them directly (or pick up naturally if "
+                "they have been here before).]"
+            )
+        else:
+            cue = (
+                "[System event: The user just opened the Voice Face app and has not spoken yet. "
+                "Never use a canned boilerplate greeting. Using the situational awareness (how long it's been "
+                "since last app open and last speech) and prior context, either say a brief, natural 1-sentence "
+                "contextual hello/check-in as if picking up an ongoing human conversation, OR output exactly "
+                "[SILENT] if staying quietly ready for them to speak first is more natural.]"
+            )
         messages.append({"role": "user", "content": cue})
 
         if self.provider == "anthropic":
