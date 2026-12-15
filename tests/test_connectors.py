@@ -49,7 +49,7 @@ def test_list_connectors_and_unconfigured_guard():
     custody = _FakeCustody()
     items = asyncio.run(connectors.list_connectors(custody, env={}))
     by_id = {c["id"]: c for c in items}
-    assert set(by_id) >= {"google", "github", "slack", "imap"}
+    assert set(by_id) >= {"google", "github", "slack", "notion", "granola", "mcp", "imap"}
     assert by_id["google"]["configured"] is False
     assert by_id["google"]["connected"] is False
     assert "GOOGLE_OAUTH_CLIENT_ID" in by_id["google"]["missing_env"]
@@ -120,3 +120,35 @@ def test_owner_console_html_renders_connectors_section():
     html = ui.render_console_html(None).body.decode("utf-8")
     assert "Connectors (Outsides)" in html
     assert "/v1/connectors/" in html
+
+
+def test_isolated_watcher_supervisor_keeps_healthy_watchers_running():
+    from outsides.common.watchers import IsolatedWatcherSupervisor
+
+    sup = IsolatedWatcherSupervisor()
+    ran: list[str] = []
+
+    async def google_ok():
+        ran.append("google")
+
+    async def notion_boom():
+        raise RuntimeError("notion token expired")
+
+    async def slack_ok():
+        ran.append("slack")
+
+    sup.register("google", google_ok)
+    sup.register("notion", notion_boom)
+    sup.register("slack", slack_ok)
+
+    res = asyncio.run(sup.tick_all())
+    assert set(ran) == {"google", "slack"}
+    assert res["google"]["ok"] is True
+    assert res["slack"]["ok"] is True
+    assert res["notion"]["ok"] is False
+    assert res["notion"]["status"] == "degraded"
+
+    snap = sup.health_snapshot()
+    assert snap["notion"]["consecutive_failures"] == 1
+    assert "notion token expired" in snap["notion"]["last_error"]
+    assert snap["google"]["status"] == "ok"
