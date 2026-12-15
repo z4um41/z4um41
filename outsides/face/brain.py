@@ -16,6 +16,7 @@ import httpx
 from history.graph import Chunk, PassiveMemoryGraph
 from outsides.face.dossier import OwnerDossierStore, load_self_knowledge
 from outsides.face.dual_loop import ContinuousFaceInside
+from outsides.face.site_ingest import PublicSiteKnowledgeStore
 from outsides.face.tools import FaceToolRegistry
 
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
@@ -308,6 +309,7 @@ class PersonalFaceBrain:
         self.facts: list[dict[str, str]] = []
         self.last_app_open_at: str | None = None
         self.dossier = OwnerDossierStore(memory_dir=self.memory_dir)
+        self.site_knowledge = PublicSiteKnowledgeStore(memory_dir=self.memory_dir)
         self._load_persisted_memory()
 
         self.tools = FaceToolRegistry(
@@ -635,6 +637,9 @@ class PersonalFaceBrain:
             load_self_knowledge(side_role="Face Outside", pair_name="prime"),
             self.dossier.render_prompt_section(),
         ]
+        site_section = self.site_knowledge.render_prompt_section()
+        if site_section:
+            sections.append(site_section)
         sa = awareness if awareness is not None else self.situational_awareness()
         sa_lines = [
             f"- Current UTC time: {sa['current_time_utc']}",
