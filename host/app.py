@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .onboarding import OnboardingCoordinator, OnboardingError
+from .operator_views import ModelPolicyStore, build_setup_status_rows, render_operator_console_html
 from .portal import render_sponsor_portal_html, sanitize_sponsor_summary
 from .provisioner import DryRunRuntime, PersonProvisioner, RuntimeDriver
 from .sponsorship import SponsorshipManager
@@ -47,6 +48,13 @@ class SponsorshipChargeRequest(Input):
     is_cloud_model: bool = True
 
 
+class ModelPolicyUpdateRequest(Input):
+    inside_model: str | None = Field(default=None, max_length=120)
+    outside_model: str | None = Field(default=None, max_length=120)
+    cost_floor_mode: str | None = Field(default=None, max_length=32)
+    local_models_only: bool | None = None
+
+
 def create_host_app(
     *,
     root_dir: str | Path,
@@ -64,12 +72,16 @@ def create_host_app(
     provisioner = PersonProvisioner(root, store, runtime=runtime or DryRunRuntime(), base_domain=base_domain)
     coordinator = OnboardingCoordinator(store, provisioner, public_host_url=public_host_url, ttl_s=onboarding_ttl_s)
     sponsorships = SponsorshipManager(store)
+    model_policies = ModelPolicyStore()
 
     app = FastAPI(title="ZAUM Host Control Plane", version="1")
     app.state.store = store
     app.state.provisioner = provisioner
     app.state.coordinator = coordinator
     app.state.sponsorships = sponsorships
+    app.state.model_policies = model_policies
+    app.state.connected_connectors: dict[str, list[str]] = {}
+    app.state.trusted_link_patterns: list[str] = []
 
     def require_admin(request: Request) -> None:
         auth = request.headers.get("authorization", "")
@@ -188,5 +200,52 @@ def create_host_app(
             return sponsorships.enable_guest_byok(guest_person_id)
         except KeyError:
             raise HTTPException(status_code=404, detail=f"No sponsorship for {guest_person_id!r}") from None
+
+    @app.put("/v1/host/people/{person_id}/model-policy", dependencies=[Depends(require_admin)])
+    async def update_person_model_policy(person_id: str, body: ModelPolicyUpdateRequest) -> dict[str, Any]:
+        try:
+            pol = model_policies.set(
+                person_id,
+                inside_model=body.inside_model,
+                outside_model=body.outside_model,
+                cost_floor_mode=body.cost_floor_mode,
+                local_models_only=body.local_models_only,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return {"person_id": person_id, "model_policy": pol.to_dict()}
+
+    @app.get("/v1/host/operator/setup-status", dependencies=[Depends(require_admin)])
+    async def operator_setup_status() -> JSONResponse:
+        rows = build_setup_status_rows(
+            store.list_people(),
+            policies=model_policies,
+            connected_by_person=app.state.connected_connectors,
+        )
+        return JSONResponse(
+            {"people": rows, "trusted_link_patterns": list(app.state.trusted_link_patterns)},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/v1/host/operator/console", dependencies=[Depends(require_admin)])
+    async def operator_console_html() -> Response:
+        rows = build_setup_status_rows(
+            store.list_people(),
+            policies=model_policies,
+            connected_by_person=app.state.connected_connectors,
+        )
+        html = render_operator_console_html(
+            rows,
+            trusted_link_patterns=app.state.trusted_link_patterns,
+        )
+        return Response(
+            content=html,
+            media_type="text/html",
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     return app
