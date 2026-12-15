@@ -22,9 +22,11 @@ from .handoff import (
 )
 from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, create_pipeline
 from .pots import ChallengeCard, PotsAuthError, PotsAuthPolicy, build_pots_incoming_twiml, build_pots_pin_twiml
+from .site_ingest import PublicSiteKnowledgeStore
 from .turn_taking import evaluate_turn_end
 from .twilio import build_voice_twiml, handle_media_stream, verify_twilio_signature
 from .web import render_face_html
+from .widget import WIDGET_JS
 
 
 class HandoffRequest(BaseModel):
@@ -86,6 +88,34 @@ def create_face_app(
     @app.get("/")
     async def index():
         return render_face_html(greeting=active_pipeline.greeting)
+
+    @app.get("/widget.js")
+    async def widget_script() -> Response:
+        return Response(
+            content=WIDGET_JS,
+            media_type="application/javascript; charset=utf-8",
+            headers={"Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*"},
+        )
+
+    @app.get("/v1/face/site-knowledge")
+    async def get_site_knowledge() -> dict[str, Any]:
+        brain_ref = app.state.brain
+        store = getattr(brain_ref, "site_knowledge", None) if brain_ref is not None else None
+        if store is None:
+            return {"site_url": None, "ingested_at": None, "pages_ingested": 0, "pages": []}
+        return store.summary()
+
+    @app.post("/v1/face/site-ingest")
+    async def ingest_public_site(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        url = str(body.get("url") or "").strip()
+        max_pages = max(1, min(int(body.get("max_pages") or 20), 50))
+        brain_ref = app.state.brain
+        store = getattr(brain_ref, "site_knowledge", None) if brain_ref is not None else PublicSiteKnowledgeStore()
+        try:
+            return await store.ingest(url, max_pages=max_pages)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @app.post("/v1/face/reset")
     async def face_reset(scope: str = "conversation") -> dict[str, Any]:

@@ -25,7 +25,7 @@
 	}
 
 	@face {
-		path /ws/voice /ws/voice/* /v1/face/* /twilio/*
+		path /ws/voice /ws/voice/* /v1/face/* /twilio/* /widget.js
 	}
 	handle @face {
 		reverse_proxy face-outside:8090 {
