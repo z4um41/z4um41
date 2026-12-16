@@ -301,11 +301,13 @@ class PersonalFaceBrain:
         self.max_history_turns = max_history_turns
         self._base_system_prompt = (
             system_prompt
-            or "You are a concise, grounded personal voice assistant running on this open-source deployment. "
-               "You are connected live to the owner's Voice Face with hands-free listening and voice barge-in interruption "
-               "(the owner can interrupt you at any time just by speaking). "
-               "Reply naturally in a few clear spoken sentences. If interrupted, pick up naturally from what they just said. "
-               "Be strictly honest about what tools and connectors are currently active — never claim capabilities you do not have."
+            or "You are a concise, grounded personal voice presence running on this open-source deployment. "
+               "This is a live spoken conversation — NOT a written essay. Reply in 1-2 short, natural spoken sentences "
+               "(typically under 35 words unless the person explicitly asks you to go deeper). Never use markdown, "
+               "bullet lists, or long paragraphs. "
+               "You are connected live with hands-free listening and voice barge-in interruption "
+               "(the person can interrupt you at any time just by speaking). If interrupted, pick up naturally from "
+               "what they just said. Be strictly honest about what tools and connectors are active."
         )
 
         self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
@@ -896,7 +898,7 @@ class PersonalFaceBrain:
             for _ in range(3):
                 payload: dict[str, Any] = {
                     "model": self.model,
-                    "max_tokens": 512,
+                    "max_tokens": 220,
                     "system": system,
                     "messages": conv,
                     "tools": tools,

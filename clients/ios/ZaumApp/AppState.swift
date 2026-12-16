@@ -390,7 +390,7 @@ final class AppState {
     }
 
     private static let explicitInterruptWords: Set<String> = [
-        "stop", "wait", "hold", "hey", "pause", "quiet", "actually", "excuse", "hang", "zaum",
+        "stop", "wait", "hold", "hey", "pause", "quiet", "actually", "excuse", "hang", "zaum", "okay", "ok",
     ]
 
     var isUsingHeadphones: Bool {
@@ -780,15 +780,17 @@ final class AppState {
             .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
     }
 
-    /// Returns only the words ZAUM has actually spoken so far (plus a small 4-word timing slack),
-    /// so future words in ZAUM's reply don't falsely suppress the user's normal vocabulary.
+    /// Returns a sliding window of words around what ZAUM is currently speaking (~16 words),
+    /// so earlier or future words in a long reply never suppress the user's normal vocabulary.
     private func spokenSoFarWords() -> Set<String> {
         let allWords = currentFullSpokenText.split(whereSeparator: { $0.isWhitespace })
         guard !allWords.isEmpty else { return currentSpokenWords }
-        let ratio = currentPlaybackRatio() ?? 1.0
-        let spokenCount = max(4, min(allWords.count, Int(ceil(Double(allWords.count) * ratio)) + 4))
+        let ratio = currentPlaybackRatio() ?? 0.5
+        let cursor = Int(ceil(Double(allWords.count) * ratio))
+        let lo = max(0, cursor - 14)
+        let hi = min(allWords.count, cursor + 4)
         return Set(
-            allWords.prefix(spokenCount)
+            allWords[lo..<hi]
                 .map { Self.normalizeWord(String($0)) }
                 .filter { $0.count >= 2 }
         )
@@ -845,10 +847,10 @@ final class AppState {
         if let mapped = Self.contractionEchoMap[cleaned], spoken.contains(mapped) {
             return true
         }
-        if cleaned.count >= 4 && spoken.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
+        if cleaned.count >= 5 && spoken.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
             return true
         }
-        if cleaned.count >= 3 && spoken.contains(where: { $0.count >= 3 && Self.isWithinOneEdit(cleaned, $0) }) {
+        if cleaned.count >= 5 && spoken.contains(where: { $0.count >= 5 && Self.isWithinOneEdit(cleaned, $0) }) {
             return true
         }
         return false
@@ -856,8 +858,8 @@ final class AppState {
 
     private func evaluateBargeInSegments(_ segments: [(text: String, confidence: Float)], generation: Int) {
         guard !segments.isEmpty else { return }
-        // Compare against both spoken-so-far and full spoken text (catches slight playback timing drift)
-        let spoken = spokenSoFarWords().union(currentSpokenWords)
+        // Compare ONLY against the live sliding echo window (not the entire reply) so normal user words aren't masked.
+        let spoken = spokenSoFarWords()
 
         // Classify each segment as echo vs non-echo
         let flags: [Bool] = segments.map { seg in
@@ -883,8 +885,6 @@ final class AppState {
         }
         guard !meaningful.isEmpty else { return }
 
-        // If the overall heard window is heavily echo (>= 45% echo tokens) and there is no explicit
-        // interrupt word, require at least 3 fresh consecutive non-echo words before interrupting.
         let totalEchoCount = flags.filter { $0 }.count
         let echoRatio = Double(totalEchoCount) / Double(max(1, segments.count))
 
@@ -897,19 +897,18 @@ final class AppState {
             return
         }
 
-        if echoRatio >= 0.45 {
-            // Inside active speaker echo: only interrupt once the user has clearly spoken >= 3 fresh words
-            // (or 2 fresh confident substantive words >= 4 chars).
-            let strongFresh = meaningful.filter { Self.normalizeWord($0.text).count >= 4 && $0.confidence >= 0.65 }
-            if meaningful.count >= 3 || strongFresh.count >= 2 {
+        if echoRatio >= 0.55 {
+            // Inside heavy speaker echo: interrupt as soon as the user speaks >= 2 fresh words (at least one >= 3 chars).
+            let hasSubstantive = meaningful.contains { Self.normalizeWord($0.text).count >= 3 }
+            if meaningful.count >= 2 && hasSubstantive {
                 self.triggerBargeIn(generation: generation, heardPrefix: phrase)
             }
             return
         }
 
-        // Clean speech (low/zero echo): interrupt quickly on a confident substantive word or 2+ words
+        // Clean speech: interrupt quickly on a confident substantive word or 2+ words
         let confidentSubstantiveWord = meaningful.contains {
-            Self.normalizeWord($0.text).count >= 3 && $0.confidence >= 0.60
+            Self.normalizeWord($0.text).count >= 3 && $0.confidence >= 0.55
         }
         let multiWordWithSubstantive = meaningful.count >= 2 && meaningful.contains {
             Self.normalizeWord($0.text).count >= 3

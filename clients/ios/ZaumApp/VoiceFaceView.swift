@@ -78,23 +78,40 @@ struct VoiceFaceView: View {
                     isMuted: !handsFreeActive && !appState.isAssistantSpeaking && !appState.voiceClient.isAwaitingReply,
                     seed: presenceSeed
                 )
-                .frame(width: 340, height: 340)
+                .frame(width: 280, height: 280)
                 .contentShape(Circle())
                 .onTapGesture {
                     handleOrbTap()
                 }
                 .accessibilityLabel(orbCaption)
 
-                // Soft fading live caption (no bubble, no box)
-                Text(activeCaption)
-                    .font(.system(size: 18, weight: .light, design: .default))
-                    .lineSpacing(5)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(isCaptionFromUser ? palette.textSecondary : palette.textPrimary.opacity(0.90))
-                    .padding(.horizontal, 28)
-                    .frame(minHeight: 72, alignment: .top)
+                // Soft fading live caption — auto-scrolls smoothly so long turns never clip
+                ScrollViewReader { captionProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            Text(activeCaption)
+                                .font(.system(size: 18, weight: .light, design: .default))
+                                .lineSpacing(5)
+                                .multilineTextAlignment(.center)
+                                .foregroundStyle(isCaptionFromUser ? palette.textSecondary : palette.textPrimary.opacity(0.92))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity)
+                            Color.clear
+                                .frame(height: 1)
+                                .id("caption-bottom")
+                        }
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 8)
+                    }
+                    .frame(maxHeight: 190)
                     .opacity(activeCaption.isEmpty ? 0 : 1)
-                    .animation(.easeInOut(duration: 0.45), value: activeCaption)
+                    .animation(.easeInOut(duration: 0.35), value: activeCaption)
+                    .onChange(of: activeCaption) { _, _ in
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            captionProxy.scrollTo("caption-bottom", anchor: .bottom)
+                        }
+                    }
+                }
 
                 Spacer()
 
