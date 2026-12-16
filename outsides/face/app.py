@@ -276,14 +276,26 @@ def create_face_app(
                             "reason": decision.reason,
                         })
                     else:
-                        turn = await active_pipeline.handle_text(text.strip(), txn_id=msg.get("txn_id"))
-                        await websocket.send_json({
-                            "type": "reply",
-                            "user_text": turn.user_text,
-                            "text": turn.reply_text,
-                            "audio_b64": turn.audio_b64,
-                            "audio_mime": turn.audio_mime,
-                        })
+                        clean_text = text.strip()
+                        if is_visitor and brain_ref is not None:
+                            reply = await brain_ref.respond(clean_text)
+                            audio_b64, audio_mime = await _synthesize_text(reply.text)
+                            await websocket.send_json({
+                                "type": "reply",
+                                "user_text": clean_text,
+                                "text": reply.text,
+                                "audio_b64": audio_b64,
+                                "audio_mime": audio_mime,
+                            })
+                        else:
+                            turn = await active_pipeline.handle_text(clean_text, txn_id=msg.get("txn_id"))
+                            await websocket.send_json({
+                                "type": "reply",
+                                "user_text": turn.user_text,
+                                "text": turn.reply_text,
+                                "audio_b64": turn.audio_b64,
+                                "audio_mime": turn.audio_mime,
+                            })
         except WebSocketDisconnect:
             pass
 
