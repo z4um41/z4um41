@@ -943,6 +943,7 @@ class PersonalFaceBrain:
                     },
                     "required": ["title", "body"],
                 },
+                "cache_control": {"type": "ephemeral"},
             },
         ]
 
@@ -1143,7 +1144,9 @@ class PersonalFaceBrain:
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
         extracted = extract_user_facts(user_text)
         added_facts = self._merge_facts(extracted, now)
-        dossier_updates = self.dossier.ingest_from_utterance(user_text)
+        # Dossier updates are handled deliberately via the update_owner_dossier tool
+        # rather than brittle regex auto-extraction on live speech transcripts.
+        dossier_updates: list[dict[str, Any]] = []
 
         user_turn = BrainTurn(
             turn_id=user_turn_id,
