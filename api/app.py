@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import asyncpg
 import httpx
-from fastapi import FastAPI, Request, Depends, Query
+from fastapi import FastAPI, Request, Response, Depends, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
@@ -33,7 +33,10 @@ from . import memory as memory_reads, context as context_reads
 from .schemas import OutsideIdentity, MemoryTool, MemorySearch, MemoryResult, MemoryToolResult, ContextResult, ContextAccess
 from .problems import Problem, Failure, response, event
 from . import connectors, gate, custody, owner_ops, qr, soma, ui
+from witness.disclosure import export_disclosure
 from witness.store import WitnessStore
+from witness.verify import VerificationError, verify_bundle
+from .schemas import WitnessDisclosure, WitnessRecords
 from .schemas import ModelCall, CallResult, QuoteResult, Funding, Envelope, NoticeAmount, Stop, Health, Pointers, Spend
 
 
@@ -83,7 +86,13 @@ async def lifespan(app):
         witness_dir = os.environ.get('ZAUM_WITNESS_DIR') or config.get('witness_dir')
         app.state.witness = WitnessStore(witness_dir) if witness_dir else None
         app.state.owner_ops = owner_ops.OwnerOps(app.state.pool, witness=app.state.witness, custody=app.state.custody)
-        app.state.soma = soma.SomaStore(app.state.pool, witness=app.state.witness)
+        # 'daemon': this API only reads the witness store, and the witness daemon commits observations.
+        # 'api': observations are committed here as they arrive.
+        witness_writer = os.environ.get('ZAUM_WITNESS_WRITER') or config.get('witness_writer', 'api')
+        if witness_writer not in ('api', 'daemon'):
+            raise ValueError("witness_writer must be 'api' or 'daemon'")
+        app.state.soma = soma.SomaStore(app.state.pool,
+            witness=app.state.witness if witness_writer == 'api' else None)
         app.state.provider_keys = models.read_provider_keys()
         settings = runtime_config.installation()['model_api']
         app.state.provider_timeout_s = float(settings['provider_timeout_s'])
@@ -631,6 +640,40 @@ def create_app(*, startup=lifespan):
         require(request, 'owner', 'inside')
         return await require_soma().latest_state(device_id)
 
+    def require_witness():
+        store = getattr(app.state, 'witness', None)
+        if store is None:
+            raise Failure(503, 'witness-unavailable', '3d (the witness) is not configured')
+        return store
+
+    @app.get('/v1/witness/records', response_model=WitnessRecords, dependencies=[Depends(principal)])
+    async def list_witness_records(request: Request, result: Response):
+        """List what the owner can disclose: kinds, IDs and commits. Salts and entry bodies stay in the store."""
+        person = require(request, 'owner')
+        records = await asyncio.to_thread(require_witness().list_private_records)
+        result.headers['Cache-Control'] = 'no-store'
+        event('witness-records-listed', status=200, actor=person.subject)
+        return {'records': records}
+
+    @app.post('/v1/witness/disclose', response_model=dict, dependencies=[Depends(principal)])
+    async def disclose_witness_record(body: WitnessDisclosure, request: Request, result: Response):
+        """Return one entry with its salt and Merkle path, checked by the same verifier a reader runs."""
+        person = require(request, 'owner')
+        store = require_witness()
+        def export():
+            bundle = export_disclosure(store, body.kind, body.record_id)
+            verify_bundle(bundle)
+            return bundle
+        try:
+            bundle = await asyncio.to_thread(export)
+        except FileNotFoundError:
+            raise Failure(404, 'witness-record', 'No witnessed record has this kind and ID') from None
+        except VerificationError:
+            raise Failure(500, 'witness-verification', 'The stored record fails verification; nothing was disclosed') from None
+        result.headers['Cache-Control'] = 'no-store'
+        event('witness-disclosed', status=200, actor=person.subject)
+        return bundle
+
     # Middleware enforces auth even on docs and unknown routes. Describe the same contract.
     original = app.openapi
     def openapi():
@@ -649,7 +692,7 @@ def create_app(*, startup=lifespan):
                     [{'OutsideSVID': []}] if path in ('/v1/identity', '/v1/dialogue/events', '/v1/outside/action-requests', '/v1/outside/actions') or path.startswith('/v1/credentials/') or (path == '/v1/dialogue' and operation is operations.get('post')) or (path == '/v1/credentials' and operation is operations.get('put')) else
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
-                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/')) or path in ('/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
+                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/', '/v1/witness/')) or path in ('/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
                     [{'OutsideSVID': []}, {}] if path in ('/v1/credentials', '/v1/soma/observations') else
                     [{'MatrixToken': []}, {}] if path in ('/v1/funding', '/v1/beings/{being}/outside-state', '/v1/soma/state') else
                     [{'MatrixToken': []}, {}, {'HomeserverToken': []}, {'OutsideSVID': []}])

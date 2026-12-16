@@ -128,6 +128,7 @@ services:
       ZAUM_INSTALLATION_CONFIG: /data/installation.json
       CREDENTIALS_DIRECTORY: /data/credentials
       ZAUM_WITNESS_DIR: /data/witness
+      ZAUM_WITNESS_WRITER: daemon
       ZAUM_FACE_URL: http://localhost:{face_port}
     volumes:
       - ./:/data

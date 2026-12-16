@@ -39,6 +39,7 @@ def owner_env():
             "010_child_processes",
             "016_outside_custody",
             "017_owner_sovereignty",
+            "018_soma_observations",
         ):
             c.psql((ROOT / "api/db" / f"{name}.sql").read_text(), database="zaum_models")
         c.psql(

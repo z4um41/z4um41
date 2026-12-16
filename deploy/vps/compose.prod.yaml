@@ -8,6 +8,7 @@
 #   2. Binds internal service ports (8000, 8008, 8090) to 127.0.0.1 only.
 #   3. Configures ZAUM_API_ORIGIN, ZAUM_SERVER_NAME, and ZAUM_FACE_URL for https://${ZAUM_DOMAIN}.
 #   4. Sets restart: unless-stopped on all long-running services.
+#   5. Makes the witness daemon the only writer of the 3d commit chain (ZAUM_WITNESS_WRITER).
 
 services:
   bootstrap:
@@ -36,6 +37,7 @@ services:
       - --forwarded-allow-ips=172.16.0.0/12,10.0.0.0/8,127.0.0.1
     environment:
       ZAUM_DOMAIN: ${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
+      ZAUM_WITNESS_WRITER: daemon
       ZAUM_FACE_URL: https://${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
     ports: !override
       - "127.0.0.1:8000:8000"

@@ -136,6 +136,7 @@ def verify_bundle(
         "entry_id": entry.get("id"),
         "device_verified": device_verified,
         "ots_status": "confirmed" if ots_confirmed else ("pending" if ots_proofs else "none"),
+        "ots_op_tree_verified": any(p["op_tree_verified"] for p in confirmed),
         "attestation": resolved_attestation,
         "unobserved_intervals": resolved_intervals,
     }
@@ -144,7 +145,7 @@ def verify_bundle(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify a ZAUM 3d (witness) disclosure bundle offline.")
     parser.add_argument("bundle", type=Path, help="Path to disclosure JSON bundle")
-    parser.add_argument("--btc-headers", type=Path, default=None, help="Optional JSON map of Bitcoin block height -> {hash}")
+    parser.add_argument("--btc-headers", type=Path, default=None, help="Optional JSON map of Bitcoin block height -> {hash, merkle_root}; merkle_root makes the verifier replay the OTS op-tree")
     parser.add_argument("--require-confirmed", action="store_true", help="Fail unless an OTS proof is Bitcoin-confirmed")
     args = parser.parse_args(argv)
     try:

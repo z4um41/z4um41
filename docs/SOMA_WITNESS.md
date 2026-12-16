@@ -28,6 +28,23 @@ Each signed window submitted to `POST /v1/soma/observations` contains:
   - HTTP `404` / `202` (or incomplete/unverified payloads) keep `"status": "pending"` and **never** promote to `"confirmed"`.
   - When a completed Bitcoin attestation payload (JSON or binary OTS BitcoinBlockHeaderAttestation) is returned, it is verified through `confirm_proof(...)` (including optional `btc_headers` verification) before marking `"status": "confirmed"` with `btc_block_height` and `btc_block_hash`, and persisted atomically via `store.save_ots_proofs(...)`.
 - The single-writer daemon exposes `upgrade_tick(store, ...)` and runs opportunistic upgrades in `tick_once(..., upgrade_pending=True)` without blocking or failing commit ticks.
+- When a Bitcoin header carries `merkle_root`, `confirm_proof(...)` replays the proof's op-tree from the commit hash and refuses the proof unless it ends at that root. `merkle_root` is hex, in either byte order. A verifier that passes headers without `merkle_root` compares only the height and block hash, which does not tie the proof to the commit. The verification summary reports which check ran in `ots_op_tree_verified`.
+- A calendar's upgrade starts at the pending commitment. `upgrade_proof(...)` prefixes it with the stored pending path, so a saved proof always starts at the commit hash.
+
+## Who writes the chain (`witness/store.py` + `witness/daemon.py`)
+
+- Each commit holds an exclusive `flock` on `.lock` in the store directory, so concurrent writers extend one chain. Files are replaced whole, and `HEAD` moves last.
+- `ZAUM_WITNESS_WRITER` (or `witness_writer` in the API configuration) names the writer of observations:
+  - `daemon`, set in `deploy/vps/compose.prod.yaml` and in hosted stacks (`host/provisioner.py`): the API stores observations with `witness_commit_hash` NULL. The daemon commits them on its next tick and writes the commit hash back. One tick holds at most `ZAUM_WITNESS_SLOTS` entries across receipts and observations, oldest first.
+  - `api`, the default when the setting is absent, as in the local `compose.yaml`: each ingest commits its observations before it returns.
+- The daemon checks each observation's device signature before it commits. It logs an observation that fails and leaves it unanchored.
+
+## Selective disclosure over HTTP (`api/app.py`)
+
+Both routes accept only the owner.
+
+- `GET /v1/witness/records` lists the `kind`, `record_id` and `commit_hash` of each entry you can disclose. It never returns salts or entry bodies.
+- `POST /v1/witness/disclose` with `{"kind": ..., "record_id": ...}` returns the disclosure bundle for that one entry, after the API verifies it. Save the response and check it offline with `python -m witness.verify`.
 
 ## Provenance Memory (`witness/provenance.py`)
 

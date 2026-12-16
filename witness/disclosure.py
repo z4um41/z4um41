@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import json
 from datetime import datetime, timezone
 from typing import Any
 
@@ -138,11 +137,9 @@ def export_disclosure(
     attestation: dict[str, Any] | None = None,
     unobserved_intervals: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    key = f"{kind}__{record_id}".replace("/", "_")
-    rec_path = store.records_dir / f"{key}.json"
-    if not rec_path.is_file():
+    meta = store.read_private_record(kind, record_id)
+    if meta is None:
         raise FileNotFoundError(f"No witnessed record for {kind}:{record_id}")
-    meta = json.loads(rec_path.read_text(encoding="utf-8"))
     commit = store.read_commit(meta["commit_hash"])
     ots_proofs = store.load_ots_proofs().get(meta["commit_hash"], [])
 
