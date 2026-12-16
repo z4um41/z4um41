@@ -44,7 +44,9 @@ def test_face_brain_injects_readme_pair_identity_and_preserves_dossier_on_conv_r
     brain.dossier.update_field("preferred_address", "Sam", status="confirmed")
 
     system = brain._build_system_prompt(())
-    assert "Face Outside" in system
+    assert "prime pair" in system
+    assert "Matrix bio" in system
+    assert "Memory primitives:" in system
     assert "README.md" in system
     assert "Living Owner Dossier" in system
     assert "Sam [confirmed]" in system

@@ -9,10 +9,13 @@ import math
 import os
 from pathlib import Path
 import re
+import time
 from typing import Any, Mapping, Sequence
 
 import httpx
 
+from apis.model.judge import LocalTraceEmitter
+from apis.model.otel import DecisionSpan, SpanEmitter, new_span_id, new_trace_id
 from history.graph import Chunk, PassiveMemoryGraph
 from outsides.face.dossier import (
     OwnerDossierStore,
@@ -301,13 +304,11 @@ class PersonalFaceBrain:
         self.max_history_turns = max_history_turns
         self._base_system_prompt = (
             system_prompt
-            or "You are a concise, grounded personal voice presence running on this open-source deployment. "
-               "This is a live spoken conversation — NOT a written essay. Reply in 1-2 short, natural spoken sentences "
-               "(typically under 35 words unless the person explicitly asks you to go deeper). Never use markdown, "
-               "bullet lists, or long paragraphs. "
-               "You are connected live with hands-free listening and voice barge-in interruption "
-               "(the person can interrupt you at any time just by speaking). If interrupted, pick up naturally from "
-               "what they just said. Be strictly honest about what tools and connectors are active."
+            or "System & Role:\n"
+               "You are the live voice outside of the prime pair in this open-source personal AI system "
+               "(read README.md with read_repo_file if you need system details). "
+               "This loop handles real-time spoken conversation with the person here; your slower counterpart "
+               "runs on the inside of the same pair."
         )
 
         self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
@@ -321,6 +322,15 @@ class PersonalFaceBrain:
         self.last_app_open_at: str | None = None
         self.dossier = OwnerDossierStore(memory_dir=self.memory_dir)
         self.site_knowledge = PublicSiteKnowledgeStore(memory_dir=self.memory_dir)
+        otlp_ep = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
+        if self.memory_dir is not None:
+            self._trace_emitter: SpanEmitter = LocalTraceEmitter(
+                self.memory_dir / "traces.jsonl",
+                endpoint=otlp_ep,
+                service_name="zaum-presence",
+            )
+        else:
+            self._trace_emitter = SpanEmitter(otlp_ep, service_name="zaum-presence")
         self._load_persisted_memory()
 
         self.tools = FaceToolRegistry(
@@ -642,6 +652,35 @@ class PersonalFaceBrain:
         )
         return {"status": "reset", "turns": 0, "facts": 0}
 
+    def _load_bios(self) -> tuple[str, str]:
+        """Return (matrix_bio, self_bio) — starts as a genuine blank slate until written."""
+        matrix_bio = "(empty)"
+        self_bio = "(empty)"
+        if self.memory_dir is not None:
+            for attr, fname in (("matrix", "matrix_bio.txt"), ("self", "self_bio.txt")):
+                p = self.memory_dir / fname
+                if p.is_file():
+                    try:
+                        txt = p.read_text(encoding="utf-8").strip()
+                        if txt:
+                            if attr == "matrix":
+                                matrix_bio = txt
+                            else:
+                                self_bio = txt
+                    except OSError:
+                        pass
+        return matrix_bio, self_bio
+
+    def _save_bio(self, which: str, content: str) -> dict[str, Any]:
+        kind = which.strip().lower()
+        if kind not in ("matrix", "self"):
+            raise ValueError("which must be 'matrix' or 'self'")
+        text = content.strip()
+        if self.memory_dir is not None:
+            self.memory_dir.mkdir(parents=True, exist_ok=True)
+            (self.memory_dir / f"{kind}_bio.txt").write_text(text, encoding="utf-8")
+        return {"which": kind, "saved": True, "length": len(text)}
+
     def _build_system_prompt(
         self,
         recalled: Sequence[str],
@@ -649,40 +688,68 @@ class PersonalFaceBrain:
         awareness: Mapping[str, Any] | None = None,
         arrival_context: Mapping[str, Any] | None = None,
     ) -> str:
-        sections = [
-            self._base_system_prompt,
-            load_self_knowledge(side_role="Face Outside", pair_name="prime"),
-            self.dossier.render_prompt_section(),
-        ]
-        site_section = self.site_knowledge.render_prompt_section()
-        if site_section:
-            sections.append(site_section)
         sa = awareness if awareness is not None else self.situational_awareness()
-        sa_lines = [
-            f"- Current UTC time: {sa['current_time_utc']}",
-            f"- Last app open: {sa['time_since_last_app_open']}",
-            f"- Last user speech: {sa['time_since_last_user_speech']}",
-            f"- Last assistant speech: {sa['time_since_last_assistant_speech']}",
-            f"- Total remembered turns: {sa['total_turns']}",
+        matrix_bio, self_bio = self._load_bios()
+
+        # 1. System & Role + 2. Matrix Bio + 3. Self-Bio
+        sections: list[str] = [
+            self._base_system_prompt,
+            f"Matrix bio (what you show outward):\n{matrix_bio}",
+            f"Self-bio (what you tell yourself):\n{self_bio}",
+            "Tools wired in this loop:\n"
+            "- search_memory(query): active memory search over your stored chunks & turns; results appear in the next rendered context.\n"
+            "- update_bio(which, content): write or update your own matrix bio ('matrix') or private self-bio ('self').\n"
+            "- read_repo_file(path): read a non-secret file from this deployment's repo (e.g. README.md).\n"
+            "- update_owner_dossier(field_key, value, status): update what you know about the owner (trust but verify).\n"
+            "- create_github_issue(title, body, labels): file an issue when configured.",
+        ]
+
+        # 4. Context & Matrix POV (how this context was gathered)
+        pov_lines = [
+            f"Time (UTC): {sa['current_time_utc']} | Last open: {sa['time_since_last_app_open']} | "
+            f"Last user speech: {sa['time_since_last_user_speech']} | Last assistant speech: {sa['time_since_last_assistant_speech']} | "
+            f"Turns in thread: {sa['total_turns']}.",
         ]
         if sa.get("last_turn_role") and sa.get("last_turn_preview"):
-            sa_lines.append(f"- Last turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
-        sections.append("Situational awareness:\n" + "\n".join(sa_lines))
+            pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         merged_arrival = dict(getattr(self, "last_arrival_context", {}) or {})
         if arrival_context:
             merged_arrival.update({k: v for k, v in arrival_context.items() if v not in (None, "")})
         if merged_arrival:
-            arr_lines = [f"- {k}: {v}" for k, v in list(merged_arrival.items())[:12]]
-            sections.append(
-                "Current arrival context (use subtly to ground yourself in this specific person's moment; "
-                "do NOT recite raw fields robotically):\n" + "\n".join(arr_lines)
-            )
-        sections.extend(self.inside.build_context_sections())
+            pov_lines.append("Arrival metadata: " + ", ".join(f"{k}={v}" for k, v in list(merged_arrival.items())[:10]))
+        sections.append("Situational awareness:\n" + "\n".join(pov_lines))
+
+        # 5. Living Owner Dossier (known fields only)
+        dossier_known: list[str] = []
+        for key, entry in self.dossier.fields.items():
+            val = entry.get("value")
+            status = entry.get("status", "unknown")
+            if val and status != "unknown":
+                if entry.get("candidate_value"):
+                    dossier_known.append(f"- {key}: {val} [{status}; unverified candidate: {entry['candidate_value']}]")
+                else:
+                    dossier_known.append(f"- {key}: {val} [{status}]")
+        if dossier_known:
+            sections.append("Living Owner Dossier:\n" + "\n".join(dossier_known))
+        else:
+            sections.append("Living Owner Dossier: no fields confirmed yet.")
+
+        # 6. Memory architecture briefing + rendered passive recalls
+        mem_lines = [
+            "Memory primitives:",
+            "- Passive memory ('Reminded of' below): chunks automatically surfaced by similarity from stored history before this turn was rendered.",
+            "- Active memory (search_memory tool): query stored chunks with keywords or phrases; matches are returned directly to you.",
+        ]
         if self.facts:
-            lines = [f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]]
-            sections.append("Known facts about the user:\n" + "\n".join(lines))
+            mem_lines.append("Stored facts:\n" + "\n".join(f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]))
         if recalled:
-            sections.append("Relevant recalled prior context:\n" + "\n".join(f"- {r}" for r in recalled))
+            mem_lines.append("Reminded of (passive recall):\n" + "\n".join(f"- {r}" for r in recalled))
+        sections.append("\n".join(mem_lines))
+
+        site_section = self.site_knowledge.render_prompt_section()
+        if site_section:
+            sections.append(site_section)
+        sections.extend(self.inside.build_context_sections())
         return "\n\n".join(sections)
 
     @staticmethod
@@ -825,6 +892,30 @@ class PersonalFaceBrain:
     def _anthropic_tool_schemas(self) -> list[dict[str, Any]]:
         return [
             {
+                "name": "search_memory",
+                "description": "Active memory search over stored chunks and prior turns using keywords or a phrase.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Keywords or phrase to search in memory."},
+                        "limit": {"type": "integer", "description": "Max chunks to return (default 5)."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "update_bio",
+                "description": "Write or update your own outward Matrix bio ('matrix') or private self-bio ('self').",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "which": {"type": "string", "enum": ["matrix", "self"]},
+                        "content": {"type": "string", "description": "Updated bio text."},
+                    },
+                    "required": ["which", "content"],
+                },
+            },
+            {
                 "name": "read_repo_file",
                 "description": "Read a non-secret file from this deployment's own repository (e.g. 'README.md', 'outsides/face/brain.py').",
                 "input_schema": {
@@ -865,6 +956,26 @@ class PersonalFaceBrain:
 
     async def _execute_tool(self, name: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
         try:
+            if name == "search_memory":
+                query = str(tool_input.get("query") or "").strip()
+                limit = max(1, min(int(tool_input.get("limit") or 5), 12))
+                if not query:
+                    return {"matches": []}
+                vec = _deterministic_embedding(query)
+                hits = self.graph.recall(self._SEARCHER_ID, vec)
+                q_low = query.lower()
+                turn_hits = [
+                    {"role": t.role, "text": t.text, "timestamp": t.timestamp}
+                    for t in reversed(self.turns)
+                    if q_low in t.text.lower()
+                ][:limit]
+                return {
+                    "query": query,
+                    "graph_matches": [getattr(h, "text", str(h)) for h in hits[:limit]],
+                    "turn_matches": turn_hits,
+                }
+            if name == "update_bio":
+                return self._save_bio(str(tool_input.get("which") or ""), str(tool_input.get("content") or ""))
             if name == "read_repo_file":
                 return read_repo_file(str(tool_input.get("path") or ""))
             if name == "update_owner_dossier":
@@ -894,11 +1005,15 @@ class PersonalFaceBrain:
         }
         conv: list[dict[str, Any]] = list(messages)
         tools = self._anthropic_tool_schemas()
+        started_ns = time.time_ns()
+        final_text = ""
+        in_tokens = 0
+        out_tokens = 0
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
             for _ in range(3):
                 payload: dict[str, Any] = {
                     "model": self.model,
-                    "max_tokens": 220,
+                    "max_tokens": 512,
                     "system": system,
                     "messages": conv,
                     "tools": tools,
@@ -906,6 +1021,9 @@ class PersonalFaceBrain:
                 resp = await http.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
+                usage = data.get("usage") or {}
+                in_tokens += int(usage.get("input_tokens") or 0)
+                out_tokens += int(usage.get("output_tokens") or 0)
                 blocks = data.get("content") or []
                 tool_uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
                 if data.get("stop_reason") == "tool_use" and tool_uses:
@@ -921,8 +1039,41 @@ class PersonalFaceBrain:
                     conv.append({"role": "user", "content": tool_results})
                     continue
                 parts = [str(b.get("text", "")).strip() for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
-                return "\n".join(p for p in parts if p).strip()
-        return ""
+                final_text = "\n".join(p for p in parts if p).strip()
+                break
+        try:
+            ended_ns = time.time_ns()
+            plain_msgs = [
+                {"role": str(m.get("role", "user")), "content": str(m.get("content", ""))}
+                for m in messages
+                if isinstance(m, Mapping)
+            ]
+            self._trace_emitter.emit(
+                DecisionSpan(
+                    name="presence.live_turn",
+                    kind="LLM",
+                    point="presence.live_turn",
+                    policy_version="v1",
+                    trace_id=new_trace_id(),
+                    span_id=new_span_id(),
+                    start_ns=started_ns,
+                    latency_ms=round((ended_ns - started_ns) / 1_000_000, 1),
+                    rung=1,
+                    rung_kind="llm",
+                    provider="anthropic",
+                    model=self.model,
+                    context_recipe="six_part_briefing_v1",
+                    system=system,
+                    messages=plain_msgs,
+                    output=final_text,
+                    prompt_tokens=in_tokens,
+                    completion_tokens=out_tokens,
+                    outcome="ok",
+                )
+            )
+        except Exception:
+            pass
+        return final_text
 
     async def _call_openai_compat(self, url: str, system: str, messages: list[dict[str, str]]) -> str:
         headers = {

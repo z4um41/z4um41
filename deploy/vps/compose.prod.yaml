@@ -52,8 +52,20 @@ services:
 
   face-outside:
     restart: unless-stopped
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_PROTOCOL: ${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
     ports: !override
       - "127.0.0.1:8090:8090"
+
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    profiles: ["phoenix"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6006:6006"
+    volumes:
+      - phoenix_data:/phoenix
 
   caddy:
     image: caddy:2-alpine
@@ -85,3 +97,4 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  phoenix_data:
