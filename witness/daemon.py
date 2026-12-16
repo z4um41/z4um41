@@ -5,16 +5,21 @@ import asyncio
 import json
 import logging
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 import asyncpg
 import httpx
 
+from .device import verify_device_observation
 from .ots import DEFAULT_CALENDARS, submit_commit, upgrade_pending_proofs
-from .store import WitnessStore
+from .store import WitnessStore, atomic_write
 
 log = logging.getLogger("zaum.witness")
+
+# Rows read per query while looking for enough verifiable observations to fill one tick.
+SOMA_PAGE_ROWS = 256
 
 
 async def collect_pending_records(pool: asyncpg.Pool, last_receipt_id: int) -> tuple[list[dict[str, Any]], int]:
@@ -42,6 +47,61 @@ async def collect_pending_records(pool: asyncpg.Pool, last_receipt_id: int) -> t
             },
         })
     return records, max_id
+
+
+async def collect_unanchored_soma(
+    pool: asyncpg.Pool, limit: int
+) -> list[tuple[datetime, dict[str, Any]]]:
+    """Return up to `limit` observations that no commit holds yet, oldest first, each with its arrival time.
+
+    The record matches the one `api.soma` commits. Postgres `jsonb` does not keep every JSON number as
+    written (it drops the sign of -0.0), so each row is checked against its device signature first. A row
+    that fails is logged and left unanchored: a commit of it could never be verified.
+    """
+    found: list[tuple[datetime, dict[str, Any]]] = []
+    after = -1
+    async with pool.acquire() as conn:
+        while len(found) < limit:
+            rows = await conn.fetch(
+                "SELECT obs_id, observation_hash, device_pubkey_pem, device_signature_b64, payload_json, created_at "
+                "FROM api.soma_observations WHERE witness_commit_hash IS NULL AND obs_id > $1 "
+                f"ORDER BY obs_id ASC LIMIT {SOMA_PAGE_ROWS}",
+                after,
+            )
+            for r in rows:
+                after = r["obs_id"]
+                payload = json.loads(r["payload_json"]) if isinstance(r["payload_json"], str) else r["payload_json"]
+                body = {
+                    "device_pubkey_pem": r["device_pubkey_pem"],
+                    "observation": payload,
+                    "observation_hash": r["observation_hash"],
+                    "device_signature_b64": r["device_signature_b64"],
+                }
+                try:
+                    verify_device_observation(body)
+                except ValueError as exc:
+                    log.error("soma observation obs_id=%s stays unanchored: %s", r["obs_id"], exc)
+                    continue
+                found.append((r["created_at"], {"kind": "soma_observation", "id": r["observation_hash"], "body": body}))
+                if len(found) == limit:
+                    break
+            if len(rows) < SOMA_PAGE_ROWS:
+                break
+    return found
+
+
+async def mark_soma_anchored(pool: asyncpg.Pool, anchored: dict[str, str]) -> None:
+    """Write each observation's commit hash back to Postgres. `anchored` maps observation hash to commit hash."""
+    if not anchored:
+        return
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE api.soma_observations AS o SET witness_commit_hash = a.commit_hash "
+            "FROM unnest($1::text[], $2::text[]) AS a(observation_hash, commit_hash) "
+            "WHERE o.observation_hash = a.observation_hash AND o.witness_commit_hash IS NULL",
+            list(anchored),
+            list(anchored.values()),
+        )
 
 
 async def upgrade_tick(
@@ -83,9 +143,28 @@ async def tick_once(
     cursor_path = store.root / "cursor.json"
     cursor = json.loads(cursor_path.read_text(encoding="utf-8")) if cursor_path.is_file() else {"last_receipt_id": 0, "overflow": []}
     new_records, max_id = await collect_pending_records(pool, cursor["last_receipt_id"])
-    queue = list(cursor.get("overflow", [])) + new_records
+    soma = await collect_unanchored_soma(pool, store.slots_per_tick)
+
+    # A crash between a commit and its write-back leaves rows that are committed but still read as unanchored.
+    recovered = {r["id"]: c for _, r in soma if (c := store.chained_commit_for(r["kind"], r["id"])) is not None}
+    await mark_soma_anchored(pool, recovered)
+
+    # Oldest first across both sources, so a backlog of one cannot hold back the other.
+    receipts = list(cursor.get("overflow", [])) + new_records
+    timed = [(datetime.fromisoformat(r["body"]["created_at"]), r) for r in receipts]
+    timed += [item for item in soma if item[1]["id"] not in recovered]
+    queue = [record for _, record in sorted(timed, key=lambda item: item[0])]
     prev_btc = btc_hash_fn() if btc_hash_fn is not None else None
     commit, remaining = store.commit_tick(queue, prev_btc_hash=prev_btc)
+
+    # Save progress before anything that can fail, so a calendar outage does not commit these receipts
+    # again. Observations left over stay unanchored in Postgres and are read again on the next tick.
+    overflow = [r for r in remaining if r["kind"] != "soma_observation"]
+    atomic_write(cursor_path, json.dumps({"last_receipt_id": max_id, "overflow": overflow}).encode("utf-8"))
+    committed = queue[:len(queue) - len(remaining)]
+    await mark_soma_anchored(
+        pool, {r["id"]: commit["commit_hash"] for r in committed if r["kind"] == "soma_observation"}
+    )
     if ots_calendars:
         proofs = await asyncio.to_thread(
             submit_commit,
@@ -95,7 +174,6 @@ async def tick_once(
             transport=ots_transport,
         )
         store.save_ots_proofs(commit["commit_hash"], proofs)
-    cursor_path.write_text(json.dumps({"last_receipt_id": max_id, "overflow": remaining}), encoding="utf-8")
 
     # Opportunistically upgrade pending OTS proofs without blocking or failing the commit tick
     if upgrade_pending and store.pending_ots_commits():

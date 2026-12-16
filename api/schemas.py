@@ -58,6 +58,21 @@ class Stop(Input):
     reason: str = Field(min_length=1, pattern=r'\S')
 
 
+class WitnessDisclosure(Input):
+    kind: str = Field(min_length=1, max_length=255, pattern=r'^[^\x00-\x1f\x7f]+$')
+    record_id: str = Field(min_length=1, max_length=255, pattern=r'^[^\x00-\x1f\x7f]+$')
+
+
+class WitnessRecord(BaseModel):
+    kind: str
+    record_id: str
+    commit_hash: str
+
+
+class WitnessRecords(BaseModel):
+    records: list[WitnessRecord]
+
+
 class Health(BaseModel):
     status: Literal['alive']
 
