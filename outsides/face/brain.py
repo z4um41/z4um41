@@ -9,13 +9,12 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import time
 from typing import Any, Mapping, Sequence
 
 import httpx
 
-from apis.model.judge import LocalTraceEmitter
-from apis.model.otel import DecisionSpan, SpanEmitter, new_span_id, new_trace_id
 from history.graph import Chunk, PassiveMemoryGraph
 from outsides.face.dossier import (
     OwnerDossierStore,
@@ -322,15 +321,8 @@ class PersonalFaceBrain:
         self.last_app_open_at: str | None = None
         self.dossier = OwnerDossierStore(memory_dir=self.memory_dir)
         self.site_knowledge = PublicSiteKnowledgeStore(memory_dir=self.memory_dir)
-        otlp_ep = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
-        if self.memory_dir is not None:
-            self._trace_emitter: SpanEmitter = LocalTraceEmitter(
-                self.memory_dir / "traces.jsonl",
-                endpoint=otlp_ep,
-                service_name="zaum-presence",
-            )
-        else:
-            self._trace_emitter = SpanEmitter(otlp_ep, service_name="zaum-presence")
+        self._traces_path: Path | None = (self.memory_dir / "traces.jsonl") if self.memory_dir is not None else None
+        self._otlp_endpoint: str | None = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
         self._load_persisted_memory()
 
         self.tools = FaceToolRegistry(
@@ -997,6 +989,65 @@ class PersonalFaceBrain:
         except Exception as exc:
             return {"error": str(exc)}
 
+    async def _emit_live_trace(
+        self,
+        *,
+        started_ns: int,
+        ended_ns: int,
+        system: str,
+        messages: Sequence[Mapping[str, Any]],
+        output: str,
+        prompt_tokens: int,
+        completion_tokens: int,
+    ) -> None:
+        """Best-effort OpenInference/OTLP JSON span writer (strictly severed from apis.*)."""
+        attrs = [
+            {"key": "openinference.span.kind", "value": {"stringValue": "LLM"}},
+            {"key": "decision.point", "value": {"stringValue": "presence.live_turn"}},
+            {"key": "decision.policy_version", "value": {"stringValue": "v1"}},
+            {"key": "decision.rung", "value": {"intValue": "1"}},
+            {"key": "context.recipe", "value": {"stringValue": "six_part_briefing_v1"}},
+            {"key": "llm.provider", "value": {"stringValue": "anthropic"}},
+            {"key": "llm.model_name", "value": {"stringValue": self.model}},
+            {"key": "llm.system_prompt", "value": {"stringValue": system}},
+            {"key": "llm.input_messages", "value": {"stringValue": json.dumps(list(messages), default=str)[:8000]}},
+            {"key": "output.value", "value": {"stringValue": output}},
+            {"key": "llm.token_count.prompt", "value": {"intValue": str(prompt_tokens)}},
+            {"key": "llm.token_count.completion", "value": {"intValue": str(completion_tokens)}},
+            {"key": "llm.latency_ms", "value": {"doubleValue": round((ended_ns - started_ns) / 1_000_000, 1)}},
+        ]
+        envelope = {
+            "resourceSpans": [{
+                "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "zaum-presence"}}]},
+                "scopeSpans": [{
+                    "scope": {"name": "zaum.presence"},
+                    "spans": [{
+                        "traceId": secrets.token_hex(16),
+                        "spanId": secrets.token_hex(8),
+                        "name": "presence.live_turn",
+                        "kind": 3,
+                        "startTimeUnixNano": str(started_ns),
+                        "endTimeUnixNano": str(ended_ns),
+                        "attributes": attrs,
+                        "status": {"code": 1},
+                    }],
+                }],
+            }],
+        }
+        try:
+            if self._traces_path is not None:
+                self._traces_path.parent.mkdir(parents=True, exist_ok=True)
+                with self._traces_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(envelope, ensure_ascii=False) + "\n")
+            if self._otlp_endpoint:
+                url = self._otlp_endpoint.rstrip("/")
+                if not url.endswith("/v1/traces"):
+                    url += "/v1/traces"
+                async with httpx.AsyncClient(timeout=3.0) as http:
+                    await http.post(url, json=envelope)
+        except Exception:
+            pass
+
     async def _call_anthropic(self, system: str, messages: list[dict[str, Any]]) -> str:
         headers = {
             "x-api-key": self._api_key,
@@ -1041,38 +1092,15 @@ class PersonalFaceBrain:
                 parts = [str(b.get("text", "")).strip() for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
                 final_text = "\n".join(p for p in parts if p).strip()
                 break
-        try:
-            ended_ns = time.time_ns()
-            plain_msgs = [
-                {"role": str(m.get("role", "user")), "content": str(m.get("content", ""))}
-                for m in messages
-                if isinstance(m, Mapping)
-            ]
-            self._trace_emitter.emit(
-                DecisionSpan(
-                    name="presence.live_turn",
-                    kind="LLM",
-                    point="presence.live_turn",
-                    policy_version="v1",
-                    trace_id=new_trace_id(),
-                    span_id=new_span_id(),
-                    start_ns=started_ns,
-                    latency_ms=round((ended_ns - started_ns) / 1_000_000, 1),
-                    rung=1,
-                    rung_kind="llm",
-                    provider="anthropic",
-                    model=self.model,
-                    context_recipe="six_part_briefing_v1",
-                    system=system,
-                    messages=plain_msgs,
-                    output=final_text,
-                    prompt_tokens=in_tokens,
-                    completion_tokens=out_tokens,
-                    outcome="ok",
-                )
-            )
-        except Exception:
-            pass
+        await self._emit_live_trace(
+            started_ns=started_ns,
+            ended_ns=time.time_ns(),
+            system=system,
+            messages=messages,
+            output=final_text,
+            prompt_tokens=in_tokens,
+            completion_tokens=out_tokens,
+        )
         return final_text
 
     async def _call_openai_compat(self, url: str, system: str, messages: list[dict[str, str]]) -> str:
