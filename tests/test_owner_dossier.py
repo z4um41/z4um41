@@ -97,3 +97,46 @@ def test_create_github_issue_via_mock_transport():
     assert issue["number"] == 42
     assert captured["url"] == "https://api.github.com/repos/org/repo/issues"
     assert captured["auth"] == "Bearer ghp_test_token"
+
+
+
+def test_create_github_issue_via_github_app_ephemeral_token():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
+
+    calls: list[dict] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append({"url": str(req.url), "auth": req.headers.get("authorization")})
+        if req.url.path == "/app/installations/998877/access_tokens":
+            return httpx.Response(201, json={"token": "ghs_ephemeral_install_tok"})
+        if req.url.path == "/repos/org/repo/issues":
+            return httpx.Response(201, json={"number": 7, "html_url": "https://github.com/org/repo/issues/7", "title": "Self-filed"})
+        raise AssertionError(f"Unexpected URL: {req.url}")
+
+    env = {
+        "APP_GITHUB_REPO": "org/repo",
+        "GITHUB_APP_ID": "123456",
+        "GITHUB_APP_INSTALLATION_ID": "998877",
+        "GITHUB_APP_PRIVATE_KEY": pem,
+    }
+    issue = asyncio.run(
+        create_github_issue(
+            "Self-filed",
+            "Filed using a 1-hour GitHub App installation token.",
+            env=env,
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert issue["number"] == 7
+    assert len(calls) == 2
+    assert calls[0]["url"].endswith("/app/installations/998877/access_tokens")
+    assert calls[0]["auth"].startswith("Bearer ")
+    assert calls[1]["auth"] == "Bearer ghs_ephemeral_install_tok"
