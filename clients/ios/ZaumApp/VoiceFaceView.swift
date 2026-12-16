@@ -619,7 +619,7 @@ struct VoiceFaceView: View {
             return
         }
         Task {
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(for: .milliseconds(250))
             if handsFreeActive && !isRecording && !appState.isAssistantSpeaking && !appState.voiceClient.isAwaitingReply {
                 startListeningCycle()
             }
@@ -862,9 +862,9 @@ struct VoiceFaceView: View {
                    !appState.isAssistantSpeaking
                 {
                     let silenceMs = Int(Date().timeIntervalSince(lastUpdate) * 1000)
-                    if !waitingForMoreThought && silenceMs >= 1500 && currentText != lastCheckedText {
+                    if !waitingForMoreThought && silenceMs >= 850 && currentText != lastCheckedText {
                         submitPartialTranscript(currentText, silenceMs: silenceMs)
-                    } else if waitingForMoreThought && silenceMs >= 3600 {
+                    } else if waitingForMoreThought && silenceMs >= 2100 {
                         submitPartialTranscript(currentText, silenceMs: silenceMs)
                     }
                 }

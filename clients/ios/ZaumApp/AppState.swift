@@ -505,10 +505,18 @@ final class AppState {
         }
 
         if let wavData, !wavData.isEmpty,
-           !String(decoding: wavData.prefix(8), as: UTF8.self).hasPrefix("MOCK_WAV"),
-           startFallbackAudioPlayer(audioData: wavData, fullText: text, generation: generation)
+           !String(decoding: wavData.prefix(8), as: UTF8.self).hasPrefix("MOCK_WAV")
         {
-            return
+            // Prefer Apple's full-duplex VPIO hardware echo canceller on speakerphone so the mic
+            // subtracts ZAUM's own voice before STT; automatically falls back to AVAudioPlayer if needed.
+            if enableVoiceBargeIn && !isUsingHeadphones,
+               startFullDuplexVPIOPlayback(audioData: wavData, fullText: text, generation: generation)
+            {
+                return
+            }
+            if startFallbackAudioPlayer(audioData: wavData, fullText: text, generation: generation) {
+                return
+            }
         }
 
         let delegate = SpeechPlaybackDelegate { [weak self] in
@@ -781,19 +789,20 @@ final class AppState {
     }
 
     /// Returns a sliding window of words around what ZAUM is currently speaking (~16 words),
-    /// so earlier or future words in a long reply never suppress the user's normal vocabulary.
+    /// splitting on non-alphanumerics so hyphenated words ("mid-sentence") match each part ("mid", "sentence").
     private func spokenSoFarWords() -> Set<String> {
-        let allWords = currentFullSpokenText.split(whereSeparator: { $0.isWhitespace })
+        let allWords = currentFullSpokenText
+            .lowercased()
+            .replacingOccurrences(of: "'", with: "")
+            .replacingOccurrences(of: "’", with: "")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 2 }
         guard !allWords.isEmpty else { return currentSpokenWords }
         let ratio = currentPlaybackRatio() ?? 0.5
         let cursor = Int(ceil(Double(allWords.count) * ratio))
-        let lo = max(0, cursor - 14)
-        let hi = min(allWords.count, cursor + 4)
-        return Set(
-            allWords[lo..<hi]
-                .map { Self.normalizeWord(String($0)) }
-                .filter { $0.count >= 2 }
-        )
+        let lo = max(0, cursor - 16)
+        let hi = min(allWords.count, cursor + 5)
+        return Set(allWords[lo..<hi])
     }
 
     private static let contractionEchoMap: [String: String] = [
