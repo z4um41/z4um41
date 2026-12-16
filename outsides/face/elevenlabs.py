@@ -13,8 +13,8 @@ from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, VoiceTurnResult
 
 ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1"
 DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
-DEFAULT_ELEVENLABS_MODEL_ID = "eleven_turbo_v2_5"
-DEFAULT_ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
+DEFAULT_ELEVENLABS_MODEL_ID = "eleven_flash_v2_5"
+DEFAULT_ELEVENLABS_OUTPUT_FORMAT = "mp3_22050_32"
 
 
 def _mime_for_output_format(output_format: str) -> str:
@@ -84,7 +84,7 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
     async def synthesize(self, text: str, *, output_format: str | None = None) -> tuple[str, str]:
         fmt = output_format or self.output_format
         mime = _mime_for_output_format(fmt)
-        url = f"{ELEVENLABS_API_BASE}/text-to-speech/{self.voice_id}?output_format={fmt}"
+        url = f"{ELEVENLABS_API_BASE}/text-to-speech/{self.voice_id}?output_format={fmt}&optimize_streaming_latency=3"
         headers = {
             "xi-api-key": self.api_key,
             "Accept": mime,

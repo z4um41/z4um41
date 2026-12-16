@@ -794,12 +794,61 @@ final class AppState {
         )
     }
 
+    private static let contractionEchoMap: [String: String] = [
+        "gonna": "going",
+        "wanna": "want",
+        "gotta": "got",
+        "kinda": "kind",
+        "sorta": "sort",
+        "dunno": "dont",
+        "im": "i",
+        "ive": "i",
+        "dont": "do",
+        "cant": "can",
+        "wont": "will",
+    ]
+
+    private static func isWithinOneEdit(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        let ca = Array(a)
+        let cb = Array(b)
+        if abs(ca.count - cb.count) > 1 { return false }
+        var i = 0
+        var j = 0
+        var diffs = 0
+        while i < ca.count && j < cb.count {
+            if ca[i] == cb[j] {
+                i += 1
+                j += 1
+            } else {
+                diffs += 1
+                if diffs > 1 { return false }
+                if ca.count > cb.count {
+                    i += 1
+                } else if cb.count > ca.count {
+                    j += 1
+                } else {
+                    i += 1
+                    j += 1
+                }
+            }
+        }
+        if i < ca.count || j < cb.count { diffs += 1 }
+        return diffs <= 1
+    }
+
     private func isEchoToken(_ token: String, against spoken: Set<String>) -> Bool {
         let cleaned = Self.normalizeWord(token)
         guard cleaned.count >= 2 else { return false }
         if Self.explicitInterruptWords.contains(cleaned) { return false }
         if spoken.contains(cleaned) { return true }
+        if let mapped = Self.contractionEchoMap[cleaned], spoken.contains(mapped) {
+            return true
+        }
         if cleaned.count >= 4 && spoken.contains(where: { $0.hasPrefix(cleaned) || cleaned.hasPrefix($0) }) {
+            return true
+        }
+        if cleaned.count >= 3 && spoken.contains(where: { $0.count >= 3 && Self.isWithinOneEdit(cleaned, $0) }) {
             return true
         }
         return false
@@ -807,25 +856,25 @@ final class AppState {
 
     private func evaluateBargeInSegments(_ segments: [(text: String, confidence: Float)], generation: Int) {
         guard !segments.isEmpty else { return }
-        let spoken = spokenSoFarWords()
+        // Compare against both spoken-so-far and full spoken text (catches slight playback timing drift)
+        let spoken = spokenSoFarWords().union(currentSpokenWords)
 
-        // Strip only LEADING echoed tokens (including 1-letter bridges like "a" before an echo word)
-        // so the user's full opening phrase ("Wait, can you...") is preserved intact once they speak.
-        var startIdx = 0
-        while startIdx < segments.count {
-            let cleaned = Self.normalizeWord(segments[startIdx].text)
-            if cleaned.isEmpty || isEchoToken(segments[startIdx].text, against: spoken) {
-                startIdx += 1
-            } else if cleaned.count == 1,
-                      startIdx + 1 < segments.count,
-                      isEchoToken(segments[startIdx + 1].text, against: spoken)
-            {
-                startIdx += 1
-            } else {
-                break
-            }
+        // Classify each segment as echo vs non-echo
+        let flags: [Bool] = segments.map { seg in
+            let cleaned = Self.normalizeWord(seg.text)
+            return cleaned.isEmpty || isEchoToken(seg.text, against: spoken)
         }
-        let trailing = Array(segments.dropFirst(startIdx))
+
+        // Check for an explicit interrupt word anywhere in the heard segments
+        let explicitIdx = segments.firstIndex { seg in
+            Self.explicitInterruptWords.contains(Self.normalizeWord(seg.text))
+        }
+
+        // Find the trailing contiguous non-echo run (after the last echo token) so echoed halves
+        // like "it content until a result actually It's like you want to..." are cleanly stripped.
+        let lastEchoIdx = flags.lastIndex(of: true)
+        let freshStart = explicitIdx ?? ((lastEchoIdx.map { $0 + 1 }) ?? 0)
+        let trailing = Array(segments.dropFirst(min(freshStart, segments.count)))
         guard !trailing.isEmpty else { return }
 
         let meaningful = trailing.filter { seg in
@@ -834,19 +883,39 @@ final class AppState {
         }
         guard !meaningful.isEmpty else { return }
 
+        // If the overall heard window is heavily echo (>= 45% echo tokens) and there is no explicit
+        // interrupt word, require at least 3 fresh consecutive non-echo words before interrupting.
+        let totalEchoCount = flags.filter { $0 }.count
+        let echoRatio = Double(totalEchoCount) / Double(max(1, segments.count))
+
         let phrase = trailing.map(\.text).joined(separator: " ")
         self.bargeInDebugLabel = "HEARD: \(phrase.prefix(18))"
 
-        let hasExplicit = meaningful.contains { Self.explicitInterruptWords.contains(Self.normalizeWord($0.text)) }
-        // Require confidence on a 3+ char non-echo word (blocks 2-letter acoustic glitches like "de").
+        let hasExplicit = explicitIdx != nil
+        if hasExplicit {
+            self.triggerBargeIn(generation: generation, heardPrefix: phrase)
+            return
+        }
+
+        if echoRatio >= 0.45 {
+            // Inside active speaker echo: only interrupt once the user has clearly spoken >= 3 fresh words
+            // (or 2 fresh confident substantive words >= 4 chars).
+            let strongFresh = meaningful.filter { Self.normalizeWord($0.text).count >= 4 && $0.confidence >= 0.65 }
+            if meaningful.count >= 3 || strongFresh.count >= 2 {
+                self.triggerBargeIn(generation: generation, heardPrefix: phrase)
+            }
+            return
+        }
+
+        // Clean speech (low/zero echo): interrupt quickly on a confident substantive word or 2+ words
         let confidentSubstantiveWord = meaningful.contains {
-            Self.normalizeWord($0.text).count >= 3 && $0.confidence >= 0.55
+            Self.normalizeWord($0.text).count >= 3 && $0.confidence >= 0.60
         }
         let multiWordWithSubstantive = meaningful.count >= 2 && meaningful.contains {
             Self.normalizeWord($0.text).count >= 3
         }
 
-        if hasExplicit || confidentSubstantiveWord || multiWordWithSubstantive {
+        if confidentSubstantiveWord || multiWordWithSubstantive {
             self.triggerBargeIn(generation: generation, heardPrefix: phrase)
         }
     }
