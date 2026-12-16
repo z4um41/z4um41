@@ -6,6 +6,15 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
 
 ---
 
+## How It Works (The Four Ideas Behind Everything Here)
+
+1. **Two people in one quiet room:** When you open the site or the app, you are never treated like an anonymous crowd. The presence is oddly undetermined in the abstract — it takes shape only in front of the one person who arrived, works strictly *as you* and for no one else, and keeps everything between the two of you secret by default unless it makes sound sense and you both agree to reveal a piece.
+2. **Learning to ride a bike (the snap):** Going from 0 to 1 at anything new recruits every faculty at once — full attention, full context, frontier reasoning. Once a loop stabilizes and proves itself under judging, it *snaps* down into muscle memory: a smaller local/on-device model, and eventually a deterministic Rung 0 rule that costs zero tokens and runs in a millisecond. The goal is never to keep paying rent on intelligence you have already figured out; each snap relaxes a large amount of energy and attention back to rest.
+3. **Surprise directs attention:** Cheap local listen/act loops continuously predict the expected world. When reality matches expectation, attention cost is zero. Only when *surprise* spikes — a contradiction, a broken pattern, an unfamiliar voice, an unexpected silence — does attention escalate upward through the rungs toward frontier reasoning or tap you on the shoulder. Attention is an emergent property of prediction error, not a brittle pile of notification rules.
+4. **Your private vault & selective proof (`3d`):** Everything stays on your side in plain, inspectable storage (such as your own Markdown/Obsidian vault and encrypted local store), locked into a single signed 32-byte salted Merkle root (`3d`, the witness). Whenever you choose to prove a fact or a pattern to someone else, you reveal *only* that exact salted atom and its Merkle path — nothing more than is ever needed — and they can verify it completely offline.
+
+---
+
 ## Core Architectural Invariants
 
 1. **Insides & Outsides**:
