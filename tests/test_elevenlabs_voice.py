@@ -69,7 +69,7 @@ def test_elevenlabs_pipeline_env_defaults_and_synthesis(monkeypatch):
 
     assert len(calls) == 3
     assert calls[0]["api_key"] == "el-test-key"
-    assert f"/v1/text-to-speech/{DEFAULT_ELEVENLABS_VOICE_ID}?output_format=mp3_44100_128" in calls[0]["url"]
+    assert f"/v1/text-to-speech/{DEFAULT_ELEVENLABS_VOICE_ID}?output_format=mp3_22050_32" in calls[0]["url"]
     assert calls[0]["body"] == {"text": "Welcome to ZAUM", "model_id": DEFAULT_ELEVENLABS_MODEL_ID}
     assert "output_format=ulaw_8000" in calls[2]["url"]
 
@@ -162,4 +162,4 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
             assert base64.b64decode(out["media"]["payload"]) == b"ULAW8K"
             tws.send_json({"event": "stop"})
 
-    assert requested_formats == ["mp3_44100_128", "mp3_44100_128", "ulaw_8000", "ulaw_8000"]
+    assert requested_formats == ["mp3_22050_32", "mp3_22050_32", "ulaw_8000", "ulaw_8000"]

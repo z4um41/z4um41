@@ -14,7 +14,13 @@ from typing import Any, Mapping, Sequence
 import httpx
 
 from history.graph import Chunk, PassiveMemoryGraph
-from outsides.face.dossier import OwnerDossierStore, load_self_knowledge
+from outsides.face.dossier import (
+    OwnerDossierStore,
+    VALID_FIELD_KEYS,
+    create_github_issue,
+    load_self_knowledge,
+    read_repo_file,
+)
 from outsides.face.dual_loop import ContinuousFaceInside
 from outsides.face.site_ingest import PublicSiteKnowledgeStore
 from outsides.face.tools import FaceToolRegistry
@@ -814,25 +820,107 @@ class PersonalFaceBrain:
             messages.append({"role": "user", "content": self.turns[-1].text})
         return messages
 
-    async def _call_anthropic(self, system: str, messages: list[dict[str, str]]) -> str:
+    def _anthropic_tool_schemas(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "read_repo_file",
+                "description": "Read a non-secret file from this deployment's own repository (e.g. 'README.md', 'outsides/face/brain.py').",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Relative path inside the repository."},
+                    },
+                    "required": ["path"],
+                },
+            },
+            {
+                "name": "update_owner_dossier",
+                "description": "Update a field in the persistent Living Owner Dossier (trust-but-verify).",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "field_key": {"type": "string", "enum": sorted(VALID_FIELD_KEYS)},
+                        "value": {"type": "string", "description": "Concise fact value."},
+                        "status": {"type": "string", "enum": ["inferred", "confirmed"]},
+                    },
+                    "required": ["field_key", "value"],
+                },
+            },
+            {
+                "name": "create_github_issue",
+                "description": "File a GitHub issue on the configured repository when the user asks to track a bug or feature.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "body": {"type": "string"},
+                        "labels": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["title", "body"],
+                },
+            },
+        ]
+
+    async def _execute_tool(self, name: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            if name == "read_repo_file":
+                return read_repo_file(str(tool_input.get("path") or ""))
+            if name == "update_owner_dossier":
+                return self.dossier.update_field(
+                    str(tool_input.get("field_key") or ""),
+                    str(tool_input.get("value") or ""),
+                    status=str(tool_input.get("status") or "inferred"),
+                )
+            if name == "create_github_issue":
+                raw_labels = tool_input.get("labels")
+                labels = [str(x) for x in raw_labels] if isinstance(raw_labels, list) else None
+                return await create_github_issue(
+                    str(tool_input.get("title") or ""),
+                    str(tool_input.get("body") or ""),
+                    labels=labels,
+                    transport=self._web_transport if self._web_transport is not None else self._transport,
+                )
+            return {"error": f"Unknown tool: {name}"}
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    async def _call_anthropic(self, system: str, messages: list[dict[str, Any]]) -> str:
         headers = {
             "x-api-key": self._api_key,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
-        payload = {
-            "model": self.model,
-            "max_tokens": 512,
-            "system": system,
-            "messages": messages,
-        }
+        conv: list[dict[str, Any]] = list(messages)
+        tools = self._anthropic_tool_schemas()
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
-            resp = await http.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-        blocks = data.get("content") or []
-        parts = [str(b.get("text", "")).strip() for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
-        return "\n".join(p for p in parts if p).strip()
+            for _ in range(3):
+                payload: dict[str, Any] = {
+                    "model": self.model,
+                    "max_tokens": 512,
+                    "system": system,
+                    "messages": conv,
+                    "tools": tools,
+                }
+                resp = await http.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                blocks = data.get("content") or []
+                tool_uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
+                if data.get("stop_reason") == "tool_use" and tool_uses:
+                    conv.append({"role": "assistant", "content": blocks})
+                    tool_results: list[dict[str, Any]] = []
+                    for tu in tool_uses:
+                        res = await self._execute_tool(str(tu.get("name") or ""), tu.get("input") or {})
+                        tool_results.append({
+                            "type": "tool_result",
+                            "tool_use_id": tu.get("id"),
+                            "content": json.dumps(res)[:3500],
+                        })
+                    conv.append({"role": "user", "content": tool_results})
+                    continue
+                parts = [str(b.get("text", "")).strip() for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
+                return "\n".join(p for p in parts if p).strip()
+        return ""
 
     async def _call_openai_compat(self, url: str, system: str, messages: list[dict[str, str]]) -> str:
         headers = {
