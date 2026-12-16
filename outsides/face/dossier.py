@@ -1,14 +1,18 @@
 """Living Owner Dossier, grounded self-knowledge from repo docs, safe repo reader, and GitHub issue filing."""
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import time
 from typing import Any, Mapping
 
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
 import httpx
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -244,15 +248,24 @@ def load_self_knowledge(
             sections.append(f"Pair Definition ({pair_name}):\n" + "\n".join(pair_snippets))
 
     gh_repo = (src_env.get("APP_GITHUB_REPO") or src_env.get("GITHUB_ISSUES_REPO") or "").strip()
+    gh_app_ready = bool(
+        (src_env.get("GITHUB_APP_ID") or "").strip()
+        and (src_env.get("GITHUB_APP_INSTALLATION_ID") or "").strip()
+        and (
+            (src_env.get("GITHUB_APP_PRIVATE_KEY") or "").strip()
+            or (src_env.get("GITHUB_APP_PRIVATE_KEY_FILE") or "").strip()
+        )
+    )
     gh_token = (src_env.get("GITHUB_ISSUES_TOKEN") or src_env.get("GITHUB_TOKEN") or "").strip()
     capabilities = [
         "- Persistent Living Owner Dossier & conversation memory",
         "- Read-only access to this deployment's own open-source repository files (`read_repo_file`)",
     ]
-    if gh_repo and gh_token:
-        capabilities.append(f"- GitHub issue creation enabled for `{gh_repo}` (`create_github_issue`)")
+    if gh_repo and (gh_app_ready or gh_token):
+        auth_kind = "GitHub App ephemeral token" if gh_app_ready else "configured token"
+        capabilities.append(f"- GitHub issue creation enabled for `{gh_repo}` via {auth_kind} (`create_github_issue`)")
     else:
-        capabilities.append("- GitHub issue creation: not yet configured on this deployment (requires GitHub token + target repo)")
+        capabilities.append("- GitHub issue creation: not yet configured on this deployment (configure GitHub App or token + target repo)")
     sections.append("Active Capabilities (be honest; never claim tools not listed here):\n" + "\n".join(capabilities))
     return "\n\n".join(sections)
 
@@ -293,6 +306,81 @@ def read_repo_file(
     }
 
 
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def build_github_app_jwt(app_id: str, private_key_pem: str, *, now: int | None = None) -> str:
+    """Build a short-lived (9 min) RS256 JWT for GitHub App authentication."""
+    ts = int(now if now is not None else time.time())
+    header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+    payload = _b64url(
+        json.dumps({"iat": ts - 60, "exp": ts + 540, "iss": str(app_id).strip()}, separators=(",", ":")).encode("utf-8")
+    )
+    signing_input = f"{header}.{payload}".encode("ascii")
+    pem_bytes = private_key_pem.replace("\\n", "\n").encode("utf-8")
+    key = serialization.load_pem_private_key(pem_bytes, password=None)
+    sig = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    return f"{header}.{payload}.{_b64url(sig)}"
+
+
+async def mint_github_app_token(
+    *,
+    app_id: str,
+    installation_id: str,
+    private_key_pem: str,
+    permissions: Mapping[str, str] | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> str:
+    """Exchange a GitHub App RS256 JWT for a 1-hour scoped installation access token."""
+    app_jwt = build_github_app_jwt(app_id, private_key_pem)
+    url = f"https://api.github.com/app/installations/{str(installation_id).strip()}/access_tokens"
+    headers = {
+        "Authorization": f"Bearer {app_jwt}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    body: dict[str, Any] = {"permissions": dict(permissions or {"issues": "write"})}
+    async with httpx.AsyncClient(transport=transport, timeout=15.0) as client:
+        resp = await client.post(url, headers=headers, json=body)
+        resp.raise_for_status()
+        data = resp.json()
+    tok = str(data.get("token") or "").strip()
+    if not tok:
+        raise ValueError("GitHub App installation token exchange returned no token")
+    return tok
+
+
+async def _resolve_github_token(
+    *,
+    explicit_token: str | None,
+    env: Mapping[str, str],
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> str:
+    if explicit_token and explicit_token.strip():
+        return explicit_token.strip()
+    app_id = (env.get("GITHUB_APP_ID") or "").strip()
+    install_id = (env.get("GITHUB_APP_INSTALLATION_ID") or "").strip()
+    pem = (env.get("GITHUB_APP_PRIVATE_KEY") or "").strip()
+    if not pem:
+        pem_file = (env.get("GITHUB_APP_PRIVATE_KEY_FILE") or "").strip()
+        if pem_file and Path(pem_file).is_file():
+            pem = Path(pem_file).read_text(encoding="utf-8").strip()
+    if app_id and install_id and pem:
+        return await mint_github_app_token(
+            app_id=app_id,
+            installation_id=install_id,
+            private_key_pem=pem,
+            transport=transport,
+        )
+    fallback = (env.get("GITHUB_ISSUES_TOKEN") or env.get("GITHUB_TOKEN") or "").strip()
+    if fallback:
+        return fallback
+    raise ValueError(
+        "GitHub authentication is not configured (set GITHUB_APP_ID + GITHUB_APP_INSTALLATION_ID + GITHUB_APP_PRIVATE_KEY, or GITHUB_ISSUES_TOKEN)"
+    )
+
+
 async def create_github_issue(
     title: str,
     body: str,
@@ -303,14 +391,12 @@ async def create_github_issue(
     env: Mapping[str, str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """File a GitHub issue on the configured repository (hosted pre-established or self-hoster OAuth/token)."""
+    """File a GitHub issue on the configured repository (GitHub App ephemeral token preferred)."""
     src = env if env is not None else os.environ
     target_repo = (repo or src.get("APP_GITHUB_REPO") or src.get("GITHUB_ISSUES_REPO") or "").strip()
-    auth_token = (token or src.get("GITHUB_ISSUES_TOKEN") or src.get("GITHUB_TOKEN") or "").strip()
     if not target_repo or "/" not in target_repo:
         raise ValueError("GitHub target repository is not configured (set APP_GITHUB_REPO=owner/repo)")
-    if not auth_token:
-        raise ValueError("GitHub issue token is not configured (connect GitHub or set GITHUB_ISSUES_TOKEN)")
+    auth_token = await _resolve_github_token(explicit_token=token, env=src, transport=transport)
     clean_title = title.strip()
     if not clean_title:
         raise ValueError("Issue title must be non-empty")

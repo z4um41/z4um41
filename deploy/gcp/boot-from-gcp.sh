@@ -55,6 +55,9 @@ declare -A SECRET_MAP=(
   ["github-oauth-client-secret"]="GITHUB_OAUTH_CLIENT_SECRET"
   ["slack-oauth-client-id"]="SLACK_OAUTH_CLIENT_ID"
   ["slack-oauth-client-secret"]="SLACK_OAUTH_CLIENT_SECRET"
+  ["github-app-id"]="GITHUB_APP_ID"
+  ["github-app-installation-id"]="GITHUB_APP_INSTALLATION_ID"
+  ["github-app-private-key"]="GITHUB_APP_PRIVATE_KEY"
   ["github-issues-token"]="GITHUB_ISSUES_TOKEN"
   ["app-github-repo"]="APP_GITHUB_REPO"
 )
@@ -64,6 +67,8 @@ for secret_slug in "${!SECRET_MAP[@]}"; do
   secret_id="${SECRET_PREFIX}${secret_slug}"
   if val="$(gcloud secrets versions access latest --secret="${secret_id}" --project="${PROJECT_ID}" 2>/dev/null)"; then
     if [[ -n "${val}" ]]; then
+      # Escape literal newlines (e.g. PEM private keys) so Docker Compose --env-file stays single-line.
+      val="${val//$'\n'/\\n}"
       printf '%s=%s\n' "${env_key}" "${val}" >> "${ENV_FILE}"
       echo "Loaded secret ${secret_id} -> ${env_key}"
     fi
