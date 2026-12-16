@@ -77,7 +77,7 @@ def test_complete_clause_waits_on_brief_pause_and_replies_after_natural_pause():
     brief = evaluate_turn_end("Check my schedule for tomorrow", silence_ms=600)
     assert brief.action == "wait"
     assert brief.reason == "brief_pause"
-    assert brief.suggested_wait_ms == 600
+    assert brief.suggested_wait_ms == 200
 
     ready = evaluate_turn_end("Check my schedule for tomorrow", silence_ms=1200)
     assert ready.action == "reply"
