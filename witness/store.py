@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -84,7 +86,37 @@ def mmr_append(peaks: list[dict[str, Any]], leaf_root: str) -> list[dict[str, An
     return new_peaks
 
 
+def atomic_write(path: Path, data: bytes, *, mode: int = 0o666) -> None:
+    """Replace `path` so that a reader or a crash sees the old bytes or the new bytes, never a mixture.
+
+    `mode` is subject to the process umask, as for any newly created file.
+    """
+    tmp = path.parent / f".{os.urandom(12).hex()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 class WitnessStore:
+    """The commit chain on disk.
+
+    Every write that reads earlier state first (the key, the chain, the OTS proof map) holds an exclusive
+    `flock` on `.lock`, so several processes or threads can share one directory. Readers take no lock:
+    files are replaced whole, and HEAD moves only after everything it refers to is on disk.
+    """
+
     def __init__(self, root: Path | str, *, slots_per_tick: int = 16):
         if slots_per_tick < 1 or (slots_per_tick & (slots_per_tick - 1)) != 0:
             raise ValueError("slots_per_tick must be a positive power of two")
@@ -95,6 +127,7 @@ class WitnessStore:
         self.records_dir = self.root / "private_records"
         self.head_file = self.root / "HEAD"
         self.ots_file = self.root / "ots_proofs.json"
+        self._lock_path = self.root / ".lock"
         self.objects_dir.mkdir(parents=True, exist_ok=True)
         self.keys_dir.mkdir(parents=True, exist_ok=True)
         self.records_dir.mkdir(parents=True, exist_ok=True)
@@ -102,24 +135,40 @@ class WitnessStore:
         self._pub_path = self.keys_dir / "witness.pub"
         self._private_key = self._load_or_create_key()
 
+    @contextmanager
+    def _exclusive(self) -> Iterator[None]:
+        """Hold the store's write lock. Not reentrant: each call opens its own file description, so a
+        second call in the same thread waits forever."""
+        fd = os.open(self._lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)  # closing the description releases the lock
+
     def _load_or_create_key(self) -> Ed25519PrivateKey:
-        if self._priv_path.is_file():
-            priv = serialization.load_pem_private_key(self._priv_path.read_bytes(), password=None)
-            if not isinstance(priv, Ed25519PrivateKey):
-                raise ValueError("witness.key must be Ed25519")
-            return priv
+        if not self._priv_path.is_file():
+            with self._exclusive():
+                # Another process can create the key while this one waits for the lock.
+                if not self._priv_path.is_file():
+                    self._create_key()
+        priv = serialization.load_pem_private_key(self._priv_path.read_bytes(), password=None)
+        if not isinstance(priv, Ed25519PrivateKey):
+            raise ValueError("witness.key must be Ed25519")
+        return priv
+
+    def _create_key(self) -> None:
         priv = Ed25519PrivateKey.generate()
-        self._priv_path.write_bytes(priv.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        ))
-        os.chmod(self._priv_path, 0o600)
-        self._pub_path.write_bytes(priv.public_key().public_bytes(
+        # The private key goes last: once it exists, its public half does too.
+        atomic_write(self._pub_path, priv.public_key().public_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
         ))
-        return priv
+        atomic_write(self._priv_path, priv.private_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.PKCS8,
+            encryption_algorithm=serialization.NoEncryption(),
+        ), mode=0o600)
 
     @property
     def public_key_pem(self) -> str:
@@ -147,6 +196,50 @@ class WitnessStore:
         commits.reverse()
         return commits
 
+    def _record_path(self, kind: str, record_id: str) -> Path | None:
+        name = f"{kind}__{record_id}".replace("/", "_") + ".json"
+        # 255 bytes is the file name limit on ext4, XFS and APFS; no longer name can have been committed.
+        return None if len(name.encode("utf-8")) > 255 else self.records_dir / name
+
+    def read_private_record(self, kind: str, record_id: str) -> dict[str, Any] | None:
+        """Return one record's entry, salt and path, or None if this exact kind and ID was never committed."""
+        path = self._record_path(kind, record_id)
+        if path is None or not path.is_file():
+            return None
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        # Distinct IDs can share a file name ("a/b" and "a_b"), so check whose record this is.
+        if meta["entry"]["kind"] != kind or str(meta["entry"]["id"]) != record_id:
+            return None
+        return meta
+
+    def list_private_records(self) -> list[dict[str, str]]:
+        """Return the kind, ID and commit of every record available to disclose, without salts or bodies."""
+        listed = []
+        for path in self.records_dir.glob("*.json"):
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            listed.append({
+                "kind": meta["entry"]["kind"],
+                "record_id": str(meta["entry"]["id"]),
+                "commit_hash": meta["commit_hash"],
+            })
+        return sorted(listed, key=lambda r: (r["kind"], r["record_id"]))
+
+    def chained_commit_for(self, kind: str, record_id: str) -> str | None:
+        """Return the commit that holds this record if that commit is on the chain under HEAD.
+
+        A crash after the record files are written but before HEAD moves leaves a record that points to an
+        unchained commit. Such a record is not committed.
+        """
+        meta = self.read_private_record(kind, record_id)
+        if meta is None:
+            return None
+        cur = self.head()
+        while cur is not None:
+            if cur == meta["commit_hash"]:
+                return cur
+            cur = self.read_commit(cur)["commit_body"]["prev_commit"]
+        return None
+
     def commit_tick(
         self,
         records: list[dict[str, Any]],
@@ -157,7 +250,13 @@ class WitnessStore:
         """Commit up to `slots_per_tick` records with salted SHA-256 slots padded with indistinguishable fillers."""
         batch = list(records[:self.slots_per_tick])
         overflow = list(records[self.slots_per_tick:])
+        with self._exclusive():
+            return self._append_commit(batch, prev_btc_hash, timestamp), overflow
 
+    def _append_commit(
+        self, batch: list[dict[str, Any]], prev_btc_hash: str | None, timestamp: datetime | None
+    ) -> dict[str, Any]:
+        """Extend the chain by one commit. The caller holds the write lock."""
         prev_hash = self.head()
         if prev_hash is not None:
             prev_commit = self.read_commit(prev_hash)["commit_body"]
@@ -201,12 +300,13 @@ class WitnessStore:
             "signature_b64": base64.b64encode(sig).decode("ascii"),
             "witness_pubkey_pem": self.public_key_pem,
         }
-        (self.objects_dir / f"{commit_hash}.json").write_text(canonical_json(envelope), encoding="utf-8")
-        self.head_file.write_text(commit_hash, encoding="ascii")
+        atomic_write(self.objects_dir / f"{commit_hash}.json", canonical_json(envelope).encode("utf-8"))
 
         # Save private salts and paths keyed by record kind + id for later selective disclosure
         for idx, rec in enumerate(batch):
-            key = f"{rec['kind']}__{rec['id']}".replace("/", "_")
+            path = self._record_path(rec["kind"], str(rec["id"]))
+            if path is None:
+                raise ValueError("Record kind and id are too long to store")
             private_meta = {
                 "entry": rec,
                 "salt": salts[idx],
@@ -214,8 +314,12 @@ class WitnessStore:
                 "tree_path": paths[idx],
                 "commit_hash": commit_hash,
             }
-            (self.records_dir / f"{key}.json").write_text(canonical_json(private_meta), encoding="utf-8")
-        return envelope, overflow
+            atomic_write(path, canonical_json(private_meta).encode("utf-8"))
+
+        # HEAD moves last. A crash before this line leaves the chain as it was; moving HEAD any earlier
+        # could commit entries whose salts were never saved, which nobody could then disclose.
+        atomic_write(self.head_file, commit_hash.encode("ascii"))
+        return envelope
 
     def load_ots_proofs(self) -> dict[str, list[dict[str, Any]]]:
         if not self.ots_file.is_file():
@@ -223,11 +327,10 @@ class WitnessStore:
         return json.loads(self.ots_file.read_text(encoding="utf-8"))
 
     def save_ots_proofs(self, commit_hash: str, proofs: list[dict[str, Any]]) -> None:
-        all_proofs = self.load_ots_proofs()
-        all_proofs[commit_hash] = proofs
-        tmp_path = self.ots_file.with_suffix(".json.tmp")
-        tmp_path.write_text(canonical_json(all_proofs), encoding="utf-8")
-        os.replace(tmp_path, self.ots_file)
+        with self._exclusive():
+            all_proofs = self.load_ots_proofs()
+            all_proofs[commit_hash] = proofs
+            atomic_write(self.ots_file, canonical_json(all_proofs).encode("utf-8"))
 
     def pending_ots_commits(self) -> dict[str, list[dict[str, Any]]]:
         """Return commits that have at least one non-confirmed OTS proof."""

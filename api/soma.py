@@ -88,6 +88,12 @@ class SomaIngestBatch(Input):
 
 
 class SomaStore:
+    """Verified observations in Postgres.
+
+    With a `witness`, each ingest commits its observations before it returns. Without one, rows keep
+    `witness_commit_hash` NULL until the witness daemon commits them on its next tick.
+    """
+
     def __init__(self, pool: asyncpg.Pool, witness: WitnessStore | None = None):
         self.pool = pool
         self.witness = witness
