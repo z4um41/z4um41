@@ -505,18 +505,10 @@ final class AppState {
         }
 
         if let wavData, !wavData.isEmpty,
-           !String(decoding: wavData.prefix(8), as: UTF8.self).hasPrefix("MOCK_WAV")
+           !String(decoding: wavData.prefix(8), as: UTF8.self).hasPrefix("MOCK_WAV"),
+           startFallbackAudioPlayer(audioData: wavData, fullText: text, generation: generation)
         {
-            // Prefer Apple's full-duplex VPIO hardware echo canceller on speakerphone so the mic
-            // subtracts ZAUM's own voice before STT; automatically falls back to AVAudioPlayer if needed.
-            if enableVoiceBargeIn && !isUsingHeadphones,
-               startFullDuplexVPIOPlayback(audioData: wavData, fullText: text, generation: generation)
-            {
-                return
-            }
-            if startFallbackAudioPlayer(audioData: wavData, fullText: text, generation: generation) {
-                return
-            }
+            return
         }
 
         let delegate = SpeechPlaybackDelegate { [weak self] in
