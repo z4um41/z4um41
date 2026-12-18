@@ -16,6 +16,19 @@
 {$ZAUM_DOMAIN} {
 	encode zstd gzip
 
+	# Optional mTLS for service-to-service voice gateways (e.g. ElevenLabs Workspace Auth):
+	# Mount your trusted client CA PEM into /etc/caddy/mtls/ca.pem, uncomment below, and
+	# set ZAUM_CUSTOM_LLM_REQUIRE_MTLS=1 on face-outside. Using `verify_if_given` keeps
+	# public browser visits working while /v1/face/chat/completions enforces a valid cert.
+	# tls {
+	# 	client_auth {
+	# 		mode verify_if_given
+	# 		trust_pool file {
+	# 			pem_file /etc/caddy/mtls/ca.pem
+	# 		}
+	# 	}
+	# }
+
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
@@ -30,6 +43,10 @@
 	handle @face {
 		reverse_proxy face-outside:8090 {
 			flush_interval -1
+			header_up -X-Client-Cert-Subject
+			header_up -X-Client-Cert-SHA256
+			header_up X-Client-Cert-Subject {http.request.tls.client.subject}
+			header_up X-Client-Cert-SHA256 {http.request.tls.client.fingerprint}
 		}
 	}
 
