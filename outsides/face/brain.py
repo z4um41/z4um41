@@ -12,6 +12,7 @@ import re
 import secrets
 import time
 from typing import Any, Mapping, Sequence
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -522,9 +523,44 @@ class PersonalFaceBrain:
         days = hours // 24
         return f"{days} day{'s' if days != 1 else ''} ago"
 
-    def situational_awareness(self, *, now: datetime | None = None) -> dict[str, Any]:
-        """Build live temporal & conversational situational awareness for context injection."""
+    def _resolve_user_timezone(self, arrival_context: Mapping[str, Any] | None = None) -> tuple[str, Any]:
+        candidates = [
+            (arrival_context or {}).get("timezone"),
+            (getattr(self, "last_arrival_context", None) or {}).get("timezone"),
+            os.environ.get("ZAUM_DEFAULT_TIMEZONE", "America/Los_Angeles"),
+        ]
+        for raw in candidates:
+            tz_name = str(raw or "").strip()
+            if not tz_name:
+                continue
+            try:
+                return tz_name, ZoneInfo(tz_name)
+            except (ZoneInfoNotFoundError, ValueError):
+                continue
+        return "UTC", timezone.utc
+
+    @staticmethod
+    def _time_of_day_label(hour: int) -> str:
+        if 5 <= hour < 12:
+            return "morning"
+        if 12 <= hour < 17:
+            return "afternoon"
+        if 17 <= hour < 21:
+            return "evening"
+        return "late night"
+
+    def situational_awareness(
+        self,
+        *,
+        now: datetime | None = None,
+        arrival_context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Build live temporal & conversational situational awareness in the user's local timezone."""
         cur = now or datetime.now(timezone.utc)
+        tz_name, tz_obj = self._resolve_user_timezone(arrival_context)
+        local_dt = cur.astimezone(tz_obj)
+        local_formatted = local_dt.strftime("%A, %b %d, %Y, %-I:%M %p %Z")
+        tod = self._time_of_day_label(local_dt.hour)
         last_open_dt = self._parse_iso(self.last_app_open_at)
         last_user = next((t for t in reversed(self.turns) if t.role == "user"), None)
         last_assistant = next((t for t in reversed(self.turns) if t.role == "assistant"), None)
@@ -541,6 +577,9 @@ class PersonalFaceBrain:
 
         return {
             "current_time_utc": cur.isoformat(),
+            "user_timezone": tz_name,
+            "current_time_local": f"{local_formatted} ({tz_name}, {tod})",
+            "time_of_day": tod,
             "last_app_open_at": self.last_app_open_at,
             "seconds_since_last_app_open": round(sec_open, 1) if sec_open is not None else None,
             "time_since_last_app_open": self._format_elapsed(sec_open),
@@ -680,7 +719,7 @@ class PersonalFaceBrain:
         awareness: Mapping[str, Any] | None = None,
         arrival_context: Mapping[str, Any] | None = None,
     ) -> str:
-        sa = awareness if awareness is not None else self.situational_awareness()
+        sa = awareness if awareness is not None else self.situational_awareness(arrival_context=arrival_context)
         matrix_bio, self_bio = self._load_bios()
 
         # 1. System & Role + 2. Matrix Bio + 3. Self-Bio
@@ -697,8 +736,9 @@ class PersonalFaceBrain:
         ]
 
         # 4. Context & Matrix POV (how this context was gathered)
+        local_clock = sa.get("current_time_local") or sa["current_time_utc"]
         pov_lines = [
-            f"Time (UTC): {sa['current_time_utc']} | Last open: {sa['time_since_last_app_open']} | "
+            f"User local time: {local_clock} | Last open: {sa['time_since_last_app_open']} | "
             f"Last user speech: {sa['time_since_last_user_speech']} | Last assistant speech: {sa['time_since_last_assistant_speech']} | "
             f"Turns in thread: {sa['total_turns']}.",
         ]
