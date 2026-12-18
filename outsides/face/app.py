@@ -1,6 +1,7 @@
 """FastAPI application for ZAUM's Unified Voice & Web Face outside."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
@@ -98,6 +99,27 @@ def create_face_app(
     app.state.session_authority = session_authority or VoiceSessionAuthority()
     app.state.oidc_verifier = oidc_verifier if oidc_verifier is not None else OIDCJWKSVerifier.from_env()
     app.state.owner_verifier = owner_verifier
+    app.state.active_owner_ws: WebSocket | None = None
+    app.state.voice_sample_event: asyncio.Event | None = None
+
+    async def _request_owner_voice_sample() -> bool:
+        ws = app.state.active_owner_ws
+        if ws is None:
+            return False
+        evt = asyncio.Event()
+        app.state.voice_sample_event = evt
+        try:
+            await ws.send_json({"type": "request_voice_sample"})
+            await asyncio.wait_for(evt.wait(), timeout=6.0)
+            return True
+        except Exception:
+            return False
+        finally:
+            if app.state.voice_sample_event is evt:
+                app.state.voice_sample_event = None
+
+    if hasattr(active_pipeline, "set_owner_sample_requester"):
+        active_pipeline.set_owner_sample_requester(_request_owner_voice_sample)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -367,6 +389,8 @@ def create_face_app(
         contextual = websocket.query_params.get("mode", "").strip().lower() == "contextual"
         visitor_id = websocket.query_params.get("visitor_id", "").strip()
         brain_ref, is_visitor = _get_session_brain(visitor_id)
+        if not is_visitor:
+            app.state.active_owner_ws = websocket
         if contextual:
             await websocket.send_json({
                 "type": "ready",
@@ -378,9 +402,34 @@ def create_face_app(
             session = await active_pipeline.start_session()
             # Legacy mode: outside speaks first immediately on connect.
             await websocket.send_json({"type": "greeting", "text": session["greeting"], **session})
+
+        msg_queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+        async def _ws_reader() -> None:
+            try:
+                while True:
+                    incoming = await websocket.receive_json()
+                    if incoming.get("type") == "voice_sample":
+                        if not is_visitor and hasattr(active_pipeline, "record_owner_audio_sample"):
+                            raw = base64.b64decode(incoming.get("audio_b64", ""))
+                            active_pipeline.record_owner_audio_sample(
+                                raw,
+                                mime_type=str(incoming.get("mime_type") or "audio/wav"),
+                            )
+                            if app.state.voice_sample_event is not None:
+                                app.state.voice_sample_event.set()
+                            await websocket.send_json({"type": "voice_sample_ack", "bytes": len(raw)})
+                    else:
+                        await msg_queue.put(incoming)
+            except (WebSocketDisconnect, Exception):
+                await msg_queue.put(None)
+
+        reader_task = asyncio.create_task(_ws_reader())
         try:
             while True:
-                msg = await websocket.receive_json()
+                msg = await msg_queue.get()
+                if msg is None:
+                    break
                 kind = msg.get("type")
                 if kind == "interrupt":
                     await websocket.send_json({"type": "clear"})
@@ -517,6 +566,10 @@ def create_face_app(
                             })
         except WebSocketDisconnect:
             pass
+        finally:
+            reader_task.cancel()
+            if app.state.active_owner_ws is websocket:
+                app.state.active_owner_ws = None
 
     def _active_twilio_auth_token() -> str:
         if twilio_auth_token is not None:

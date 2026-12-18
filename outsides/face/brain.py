@@ -308,7 +308,9 @@ class PersonalFaceBrain:
                "You are the live voice outside of the prime pair in this open-source personal AI system "
                "(read README.md with read_repo_file if you need system details). "
                "This loop handles real-time spoken conversation with the person here; your slower counterpart "
-               "runs on the inside of the same pair."
+               "runs on the inside of the same pair. Everything you output is spoken aloud in real-time voice — "
+               "speak naturally in plain prose (no markdown, asterisks, or bullet lists) and keep replies "
+               "conversational and concise unless asked for detail."
         )
 
         self.graph = PassiveMemoryGraph(similar_k=6, similar_max_distance=0.75)
@@ -1013,7 +1015,8 @@ class PersonalFaceBrain:
                     "input_schema": {
                         "type": "object",
                         "properties": {
-                            "limit": {"type": "integer", "description": "Max voices to return (default 20)."},
+                            "limit": {"type": "integer", "description": "Max voices to return (default 50)."},
+                            "offset": {"type": "integer", "description": "Offset for pagination (default 0)."},
                         },
                     },
                 },
@@ -1109,8 +1112,13 @@ class PersonalFaceBrain:
                 )
             if self._voice_controller is not None:
                 if name == "list_voices":
-                    voices = await self._voice_controller.list_voices(limit=int(tool_input.get("limit") or 20))
-                    return {"voices": voices, "active": self._voice_controller.voice_config()}
+                    res = await self._voice_controller.list_voices(
+                        limit=int(tool_input.get("limit") or 50),
+                        offset=int(tool_input.get("offset") or 0),
+                    )
+                    if isinstance(res, dict):
+                        return {**res, "active": self._voice_controller.voice_config()}
+                    return {"voices": res, "active": self._voice_controller.voice_config()}
                 if name == "configure_voice":
                     return self._voice_controller.configure_voice(
                         voice_id=tool_input.get("voice_id"),
@@ -1232,7 +1240,7 @@ class PersonalFaceBrain:
                         tool_results.append({
                             "type": "tool_result",
                             "tool_use_id": tu.get("id"),
-                            "content": json.dumps(res)[:3500],
+                            "content": json.dumps(res)[:12000],
                         })
                     conv.append({"role": "user", "content": tool_results})
                     continue

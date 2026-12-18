@@ -44,6 +44,7 @@ public final class VoiceFaceClient {
     public var onResetAck: (@MainActor (String) -> Void)?
     public var onTurnWait: (@MainActor (String, Int) -> Void)?
     public var onTurnIgnore: (@MainActor (String) -> Void)?
+    public var onVoiceSampleRequested: (@MainActor () -> Void)?
 
     private var task: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
@@ -259,6 +260,17 @@ public final class VoiceFaceClient {
         try await ws.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
+    public func sendVoiceSample(_ audio: Data, mimeType: String = "audio/wav") async throws {
+        guard !audio.isEmpty, let ws = ensureConnectedTask() else { return }
+        let payload: [String: String] = [
+            "type": "voice_sample",
+            "audio_b64": audio.base64EncodedString(),
+            "mime_type": mimeType,
+        ]
+        let data = try JSONEncoder().encode(payload)
+        try await ws.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
     public func interrupt() async throws {
         guard let task else { return }
         let payload = #"{"type":"interrupt"}"#
@@ -367,6 +379,8 @@ public final class VoiceFaceClient {
             lastTurnWaitReason = nil
             lastSuggestedWaitMs = nil
             onTurnIgnore?(event.reason ?? "ignore")
+        case "request_voice_sample":
+            onVoiceSampleRequested?()
         case "clear":
             isAwaitingReply = false
             pendingPartialText = nil

@@ -187,6 +187,12 @@ struct VoiceFaceView: View {
                 speechDetected = false
                 lastSpeechUpdate = nil
             }
+            appState.voiceClient.onVoiceSampleRequested = {
+                guard let wav = OwnerVoiceRingBuffer.shared.exportWAV() else { return }
+                Task {
+                    try? await appState.voiceClient.sendVoiceSample(wav, mimeType: "audio/wav")
+                }
+            }
             if handsFreeActive && !appState.isAssistantSpeaking && !isRecording && !appState.voiceClient.isAwaitingReply {
                 if case .live = appState.voiceClient.connectionState, !hasRequestedOpening {
                     scheduleContextualOpen()
@@ -844,6 +850,13 @@ struct VoiceFaceView: View {
             }
             let rms = sqrt(sum / Float(frames))
             let db = 20.0 * log10(max(rms, 1e-6))
+            if db > -46.0 {
+                OwnerVoiceRingBuffer.shared.append(
+                    samples: channelData,
+                    count: frames,
+                    sampleRate: format.sampleRate
+                )
+            }
             let normalized = CGFloat(max(0, min(1, (db + 55.0) / 45.0)))
             onLevel(normalized)
         }
@@ -993,5 +1006,96 @@ struct VoiceFaceView: View {
                 try? await appState.voiceClient.sendAudio(data, mimeType: "audio/wav")
             }
         }
+    }
+}
+
+/// Rolling in-RAM 16 kHz mono Int16 ring buffer of clean owner mic speech (~60 s max).
+/// Raw audio never leaves the device during normal chat; it is exported as WAV only when
+/// the server sends `request_voice_sample` after explicit owner consent to clone their voice.
+final class OwnerVoiceRingBuffer: @unchecked Sendable {
+    static let shared = OwnerVoiceRingBuffer()
+
+    private let lock = NSLock()
+    private let targetSampleRate: Double = 16_000
+    private let maxSamples: Int = 16_000 * 60
+    private var ring: [Int16] = []
+    private var writeIndex: Int = 0
+    private var isFull: Bool = false
+
+    private init() {
+        ring.reserveCapacity(16_000 * 15)
+    }
+
+    func append(samples: UnsafePointer<Float>, count: Int, sampleRate: Double) {
+        guard count > 0, sampleRate > 0 else { return }
+        let stride = max(1, Int((sampleRate / targetSampleRate).rounded()))
+        lock.lock()
+        defer { lock.unlock() }
+        var i = 0
+        while i < count {
+            let clamped = max(-1.0, min(1.0, samples[i]))
+            let pcm = Int16(clamped * Float(Int16.max))
+            if ring.count < maxSamples {
+                ring.append(pcm)
+            } else {
+                ring[writeIndex] = pcm
+                writeIndex = (writeIndex + 1) % maxSamples
+                isFull = true
+            }
+            i += stride
+        }
+    }
+
+    func exportWAV() -> Data? {
+        lock.lock()
+        let ordered: [Int16]
+        if isFull {
+            ordered = Array(ring[writeIndex..<maxSamples]) + Array(ring[0..<writeIndex])
+        } else {
+            ordered = ring
+        }
+        lock.unlock()
+
+        // Require at least ~1.5 seconds of captured owner speech
+        guard ordered.count >= 24_000 else { return nil }
+
+        let sampleRate = UInt32(targetSampleRate)
+        let channels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let byteRate = sampleRate * UInt32(channels) * UInt32(bitsPerSample / 8)
+        let blockAlign = channels * (bitsPerSample / 8)
+        let dataSize = UInt32(ordered.count * MemoryLayout<Int16>.size)
+        let riffSize = UInt32(36) + dataSize
+
+        var wav = Data(capacity: 44 + Int(dataSize))
+        wav.append(contentsOf: "RIFF".utf8)
+        wav.append(Self.le32(riffSize))
+        wav.append(contentsOf: "WAVE".utf8)
+        wav.append(contentsOf: "fmt ".utf8)
+        wav.append(Self.le32(16))
+        wav.append(Self.le16(1)) // PCM
+        wav.append(Self.le16(channels))
+        wav.append(Self.le32(sampleRate))
+        wav.append(Self.le32(byteRate))
+        wav.append(Self.le16(blockAlign))
+        wav.append(Self.le16(bitsPerSample))
+        wav.append(contentsOf: "data".utf8)
+        wav.append(Self.le32(dataSize))
+        ordered.withUnsafeBufferPointer { ptr in
+            if let base = ptr.baseAddress {
+                wav.append(UnsafeBufferPointer(start: UnsafeRawPointer(base).assumingMemoryBound(to: UInt8.self), count: Int(dataSize)))
+            }
+        }
+        return wav
+    }
+
+    private static func le16(_ v: UInt16) -> Data {
+        var le = v.littleEndian
+        return Data(bytes: &le, count: 2)
+    }
+
+    private static func le32(_ v: UInt32) -> Data {
+        var le = v.littleEndian
+        return Data(bytes: &le, count: 4)
     }
 }
