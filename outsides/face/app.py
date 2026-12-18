@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 from urllib.parse import parse_qs
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,6 +26,14 @@ from .pots import ChallengeCard, PotsAuthError, PotsAuthPolicy, build_pots_incom
 from .site_ingest import PublicSiteKnowledgeStore
 from .turn_taking import evaluate_turn_end
 from .twilio import build_voice_twiml, handle_media_stream, verify_twilio_signature
+from .voice_auth import (
+    OIDCJWKSVerifier,
+    OwnerVerifier,
+    VoiceAuthError,
+    VoiceSessionAuthority,
+    extract_bearer_token,
+    verify_mtls_headers,
+)
 from .web import render_face_html
 from .widget import WIDGET_JS
 
@@ -60,6 +69,9 @@ def create_face_app(
     sms_sender: Any = None,
     twilio_auth_token: str | None = None,
     brain: PersonalFaceBrain | None = None,
+    session_authority: VoiceSessionAuthority | None = None,
+    oidc_verifier: OIDCJWKSVerifier | None = None,
+    owner_verifier: OwnerVerifier | None = None,
 ) -> FastAPI:
     mode = os.environ.get("ZAUM_VOICE_PIPELINE", "mock")
     active_brain = _resolve_auto_brain(brain)
@@ -81,6 +93,9 @@ def create_face_app(
     app.state.handoff = active_handoff
     app.state.pots_policy = pots_policy
     app.state.sms_sender = sms_sender
+    app.state.session_authority = session_authority or VoiceSessionAuthority()
+    app.state.oidc_verifier = oidc_verifier if oidc_verifier is not None else OIDCJWKSVerifier.from_env()
+    app.state.owner_verifier = owner_verifier
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
@@ -127,24 +142,125 @@ def create_face_app(
             return brain_ref.reset_memory()
         return brain_ref.reset_conversation()
 
+    async def _is_verified_owner(request: Request) -> bool:
+        verifier = app.state.owner_verifier
+        if verifier is not None:
+            res = verifier(request.headers)
+            if hasattr(res, "__await__"):
+                res = await res
+            return bool(res)
+        api_url = os.environ.get("ZAUM_API_URL", "").strip().rstrip("/")
+        auth_header = request.headers.get("authorization", "").strip()
+        cookie_header = request.headers.get("cookie", "").strip()
+        if not api_url or (not auth_header and not cookie_header):
+            return False
+        fwd_headers: dict[str, str] = {}
+        if auth_header:
+            fwd_headers["Authorization"] = auth_header
+        if cookie_header:
+            fwd_headers["Cookie"] = cookie_header
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as http:
+                resp = await http.get(f"{api_url}/v1/auth/me", headers=fwd_headers)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    return bool(data.get("authenticated") or data.get("is_owner") or data.get("owner"))
+        except Exception:
+            return False
+        return False
+
+    @app.get("/v1/face/.well-known/jwks.json")
+    async def face_jwks() -> JSONResponse:
+        """Public JWK for the Face Outside's ephemeral in-RAM Ed25519 session authority."""
+        return JSONResponse(app.state.session_authority.jwks())
+
+    @app.post("/v1/face/voice-session")
+    async def mint_voice_session(request: Request) -> JSONResponse:
+        """Mint a short-lived ephemeral EdDSA JWT for Custom LLM `custom_llm_extra_body`.
+
+        Zero static secrets: signed with an in-RAM Ed25519 key that rotates on restart.
+        Authenticated owners receive `sub="owner"`; unauthenticated callers receive an
+        isolated `sub="visitor:<id>"` token.
+        """
+        body: dict[str, Any] = {}
+        raw = await request.body()
+        if raw.strip():
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                raise HTTPException(status_code=400, detail="Invalid JSON body") from None
+
+        ttl_seconds = int(body.get("ttl_seconds") or 900)
+        requested_visitor = PersonalFaceBrain.sanitize_visitor_id(str(body.get("visitor_id") or ""))
+        if await _is_verified_owner(request) and not requested_visitor:
+            subject = "owner"
+        else:
+            slug = requested_visitor or f"v-{uuid.uuid4().hex[:12]}"
+            subject = f"visitor:{slug}"
+
+        minted = app.state.session_authority.mint_session_token(
+            subject=subject,
+            ttl_seconds=ttl_seconds,
+        )
+        return JSONResponse(minted)
+
     @app.post("/v1/face/chat/completions")
     async def face_chat_completions(request: Request) -> Response:
         """OpenAI-compatible SSE/JSON Custom LLM endpoint for WebRTC voice frontends (e.g. ElevenLabs Agents).
 
-        Lives strictly inside the Face Outside so the Outside owns all external voice transport
-        while keeping context hydration, memory, tools, and Matrix dialogue on this side.
+        Fail-closed keyless authentication (zero static bearer secrets):
+          - Optional mTLS enforcement via Caddy-verified `X-Client-Cert-Subject`
+            (`ZAUM_CUSTOM_LLM_REQUIRE_MTLS=1` / `ZAUM_CUSTOM_LLM_MTLS_ALLOWED_SUBJECTS`).
+          - Optional service-to-service OAuth 2.0 / OIDC / Private-Key JWT verification via
+            `ZAUM_CUSTOM_LLM_JWKS_URL` (+ `ZAUM_CUSTOM_LLM_ISSUER`, `ZAUM_CUSTOM_LLM_AUDIENCE`).
+          - Per-conversation ephemeral EdDSA JWT (`zaum_session_token` in `custom_llm_extra_body`
+            or `Authorization: Bearer <jwt>`) minted by `POST /v1/face/voice-session`.
         """
-        expected_secret = os.environ.get("ZAUM_CUSTOM_LLM_SECRET", "").strip()
-        if expected_secret:
-            auth = request.headers.get("authorization", "").strip()
-            if auth != f"Bearer {expected_secret}":
-                raise HTTPException(status_code=401, detail="Invalid custom LLM bearer token")
+        try:
+            verify_mtls_headers(request.headers)
+        except VoiceAuthError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from None
 
         body = await request.json()
+        bearer = extract_bearer_token(request.headers)
+        extra_session_token = str(body.get("zaum_session_token") or "").strip()
+        active_oidc: OIDCJWKSVerifier | None = app.state.oidc_verifier or OIDCJWKSVerifier.from_env()
+
+        verified_subject = ""
+        if active_oidc is not None:
+            # Service-to-service OIDC / Private-Key JWT transport auth is required
+            try:
+                oidc_claims = active_oidc.verify_bearer(bearer)
+            except VoiceAuthError as exc:
+                raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+            if extra_session_token:
+                try:
+                    sess_claims = app.state.session_authority.verify_session_token(extra_session_token)
+                except VoiceAuthError as exc:
+                    raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+                verified_subject = str(sess_claims.get("sub") or "")
+            else:
+                verified_subject = str(oidc_claims.get("sub") or "")
+        else:
+            # Fail-closed: require an ephemeral EdDSA voice session JWT
+            session_token = extra_session_token or bearer
+            try:
+                sess_claims = app.state.session_authority.verify_session_token(session_token)
+            except VoiceAuthError as exc:
+                raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+            verified_subject = str(sess_claims.get("sub") or "")
+
         messages = body.get("messages") or []
         stream = bool(body.get("stream", False))
         model_name = str(body.get("model") or "zaum-outside")
-        visitor_id = str(body.get("user") or request.headers.get("x-visitor-id") or "").strip()
+        if verified_subject == "owner":
+            visitor_id = ""
+        elif verified_subject.startswith("visitor:"):
+            visitor_id = verified_subject.removeprefix("visitor:")
+        else:
+            # Service-only OIDC call without an owner session token: isolate by `user` or OIDC subject
+            raw_user = str(body.get("user") or request.headers.get("x-visitor-id") or verified_subject).strip()
+            visitor_id = PersonalFaceBrain.sanitize_visitor_id(raw_user) or "oidc-caller"
 
         # Extract the latest user utterance from OpenAI messages[]
         user_text = ""

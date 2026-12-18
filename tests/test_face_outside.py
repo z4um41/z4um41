@@ -197,23 +197,51 @@ def test_face_visitor_isolation(tmp_path):
 
 
 
-def test_face_openai_compatible_custom_llm_endpoint(monkeypatch):
-    monkeypatch.setenv("ZAUM_CUSTOM_LLM_SECRET", "top-secret-llm")
-    app = create_face_app(greeting="Hello")
+def test_face_openai_compatible_custom_llm_keyless_ephemeral_jwt():
+    """Fail-closed Custom LLM endpoint using ephemeral in-RAM Ed25519 JWTs (zero static secrets)."""
+    app = create_face_app(
+        greeting="Hello",
+        owner_verifier=lambda headers: headers.get("x-test-owner") == "yes",
+    )
     with TestClient(app) as client:
-        # Missing/wrong bearer token rejected
+        # Fail-closed by default: missing token is rejected with 401
         unauth = client.post(
             "/v1/face/chat/completions",
             json={"model": "zaum", "messages": [{"role": "user", "content": "hi"}], "stream": False},
         )
         assert unauth.status_code == 401
 
-        headers = {"Authorization": "Bearer top-secret-llm"}
-        # Non-streaming JSON response
+        # Public JWKS exposes the ephemeral Ed25519 public key
+        jwks_res = client.get("/v1/face/.well-known/jwks.json")
+        assert jwks_res.status_code == 200
+        keys = jwks_res.json()["keys"]
+        assert len(keys) == 1
+        assert keys[0]["kty"] == "OKP"
+        assert keys[0]["crv"] == "Ed25519"
+        assert keys[0]["alg"] == "EdDSA"
+
+        # Unauthenticated caller can only mint an isolated visitor session token (never owner)
+        vis_res = client.post("/v1/face/voice-session", json={"visitor_id": "car-guest"})
+        assert vis_res.status_code == 200
+        vis_data = vis_res.json()
+        assert vis_data["subject"] == "visitor:car-guest"
+        extra_body = vis_data["custom_llm_extra_body"]
+        assert "zaum_session_token" in extra_body
+
+        # Authenticated owner mints an owner-scoped ephemeral token
+        owner_res = client.post("/v1/face/voice-session", headers={"X-Test-Owner": "yes"}, json={})
+        assert owner_res.status_code == 200
+        assert owner_res.json()["subject"] == "owner"
+
+        # Non-streaming JSON response using custom_llm_extra_body token
         res = client.post(
             "/v1/face/chat/completions",
-            headers=headers,
-            json={"model": "zaum", "messages": [{"role": "user", "content": "check schedule"}], "stream": False},
+            json={
+                "model": "zaum",
+                "messages": [{"role": "user", "content": "check schedule"}],
+                "stream": False,
+                **extra_body,
+            },
         )
         assert res.status_code == 200
         data = res.json()
@@ -223,10 +251,96 @@ def test_face_openai_compatible_custom_llm_endpoint(monkeypatch):
         # Streaming SSE response (ElevenLabs Conversational AI Custom LLM format)
         sres = client.post(
             "/v1/face/chat/completions",
-            headers=headers,
-            json={"model": "zaum", "messages": [{"role": "user", "content": "stream test"}], "stream": True},
+            json={
+                "model": "zaum",
+                "messages": [{"role": "user", "content": "stream test"}],
+                "stream": True,
+                **owner_res.json()["custom_llm_extra_body"],
+            },
         )
         assert sres.status_code == 200
         assert "text/event-stream" in sres.headers["content-type"]
         assert "stream test" in sres.text
         assert "data: [DONE]" in sres.text
+
+
+def test_face_custom_llm_oidc_jwks_and_mtls(monkeypatch):
+    """Service-to-service OIDC/Private-Key JWT via JWKS + Caddy mTLS enforcement."""
+    import time
+    import jwt as pyjwt
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from outsides.face.voice_auth import OIDCJWKSVerifier
+
+    gateway_priv = Ed25519PrivateKey.generate()
+    gateway_pub = gateway_priv.public_key()
+
+    class _FakeSigningKey:
+        def __init__(self, key):
+            self.key = key
+
+    class _FakeJWKClient:
+        def get_signing_key_from_jwt(self, _token: str):
+            return _FakeSigningKey(gateway_pub)
+
+    oidc = OIDCJWKSVerifier(
+        jwks_url="https://idp.example.test/.well-known/jwks.json",
+        issuer="https://idp.example.test",
+        audience="https://face.example.test/v1/face/chat/completions",
+        jwk_client=_FakeJWKClient(),
+    )
+    monkeypatch.setenv("ZAUM_CUSTOM_LLM_REQUIRE_MTLS", "1")
+    monkeypatch.setenv("ZAUM_CUSTOM_LLM_MTLS_ALLOWED_SUBJECTS", "CN=voice-gateway.example.test")
+
+    app = create_face_app(greeting="Hello", oidc_verifier=oidc)
+    now = int(time.time())
+    oidc_jwt = pyjwt.encode(
+        {
+            "iss": "https://idp.example.test",
+            "aud": "https://face.example.test/v1/face/chat/completions",
+            "sub": "elevenlabs-workspace",
+            "iat": now,
+            "exp": now + 300,
+        },
+        gateway_priv,
+        algorithm="EdDSA",
+    )
+
+    with TestClient(app) as client:
+        # Missing mTLS client cert header -> 401
+        r1 = client.post(
+            "/v1/face/chat/completions",
+            headers={"Authorization": f"Bearer {oidc_jwt}"},
+            json={"model": "zaum", "messages": [{"role": "user", "content": "hi"}], "stream": False},
+        )
+        assert r1.status_code == 401
+
+        # Wrong mTLS client cert subject -> 403
+        r2 = client.post(
+            "/v1/face/chat/completions",
+            headers={
+                "Authorization": f"Bearer {oidc_jwt}",
+                "X-Client-Cert-Subject": "CN=untrusted.example.test",
+            },
+            json={"model": "zaum", "messages": [{"role": "user", "content": "hi"}], "stream": False},
+        )
+        assert r2.status_code == 403
+
+        # Valid mTLS cert but missing OIDC bearer JWT -> 401
+        r3 = client.post(
+            "/v1/face/chat/completions",
+            headers={"X-Client-Cert-Subject": "CN=voice-gateway.example.test"},
+            json={"model": "zaum", "messages": [{"role": "user", "content": "hi"}], "stream": False},
+        )
+        assert r3.status_code == 401
+
+        # Both mTLS cert + valid OIDC/JWKS JWT -> 200
+        r4 = client.post(
+            "/v1/face/chat/completions",
+            headers={
+                "Authorization": f"Bearer {oidc_jwt}",
+                "X-Client-Cert-Subject": "CN=voice-gateway.example.test",
+            },
+            json={"model": "zaum", "messages": [{"role": "user", "content": "hello mtls"}], "stream": False},
+        )
+        assert r4.status_code == 200
+        assert "hello mtls" in r4.json()["choices"][0]["message"]["content"]
