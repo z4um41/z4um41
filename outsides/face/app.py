@@ -88,6 +88,8 @@ def create_face_app(
     app = FastAPI(title="ZAUM Unified Voice & Web Face", version="1")
     app.state.pipeline = active_pipeline
     app.state.brain = active_brain if active_brain is not None else getattr(active_pipeline, "brain", None)
+    if app.state.brain is not None and hasattr(active_pipeline, "configure_voice"):
+        app.state.brain.attach_voice_controller(active_pipeline)
     app.state.visitor_brains: dict[str, PersonalFaceBrain] = {}
     app.state.client = client
     app.state.handoff = active_handoff
@@ -449,6 +451,14 @@ def create_face_app(
                             "audio_b64": turn.audio_b64,
                             "audio_mime": turn.audio_mime,
                         })
+                elif kind == "voice_sample":
+                    if not is_visitor and hasattr(active_pipeline, "record_owner_audio_sample"):
+                        raw = base64.b64decode(msg.get("audio_b64", ""))
+                        active_pipeline.record_owner_audio_sample(
+                            raw,
+                            mime_type=str(msg.get("mime_type") or "audio/wav"),
+                        )
+                        await websocket.send_json({"type": "voice_sample_ack", "bytes": len(raw)})
                 elif kind == "audio":
                     raw = base64.b64decode(msg.get("audio_b64", ""))
                     turn = await active_pipeline.handle_audio(raw, mime_type=msg.get("mime_type", "audio/wav"), txn_id=msg.get("txn_id"))
