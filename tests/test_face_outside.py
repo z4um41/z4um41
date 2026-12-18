@@ -194,3 +194,39 @@ def test_face_visitor_isolation(tmp_path):
         # Owner brain remains untouched by public visitors
         assert owner_brain.turns == []
         assert (tmp_path / "visitors" / "alice_01" / "turns.jsonl").is_file()
+
+
+
+def test_face_openai_compatible_custom_llm_endpoint(monkeypatch):
+    monkeypatch.setenv("ZAUM_CUSTOM_LLM_SECRET", "top-secret-llm")
+    app = create_face_app(greeting="Hello")
+    with TestClient(app) as client:
+        # Missing/wrong bearer token rejected
+        unauth = client.post(
+            "/v1/face/chat/completions",
+            json={"model": "zaum", "messages": [{"role": "user", "content": "hi"}], "stream": False},
+        )
+        assert unauth.status_code == 401
+
+        headers = {"Authorization": "Bearer top-secret-llm"}
+        # Non-streaming JSON response
+        res = client.post(
+            "/v1/face/chat/completions",
+            headers=headers,
+            json={"model": "zaum", "messages": [{"role": "user", "content": "check schedule"}], "stream": False},
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["object"] == "chat.completion"
+        assert "check schedule" in data["choices"][0]["message"]["content"]
+
+        # Streaming SSE response (ElevenLabs Conversational AI Custom LLM format)
+        sres = client.post(
+            "/v1/face/chat/completions",
+            headers=headers,
+            json={"model": "zaum", "messages": [{"role": "user", "content": "stream test"}], "stream": True},
+        )
+        assert sres.status_code == 200
+        assert "text/event-stream" in sres.headers["content-type"]
+        assert "stream test" in sres.text
+        assert "data: [DONE]" in sres.text
