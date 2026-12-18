@@ -390,7 +390,7 @@ final class AppState {
     }
 
     private static let explicitInterruptWords: Set<String> = [
-        "stop", "wait", "pause", "quiet", "excuse", "zaum",
+        "stop", "wait", "pause", "quiet", "hold", "excuse", "zaum",
     ]
 
     var isUsingHeadphones: Bool {
@@ -869,13 +869,15 @@ final class AppState {
             return cleaned.isEmpty || isEchoToken(seg.text, against: spoken)
         }
 
-        // Only treat an explicit interrupt cue ("stop", "wait", "pause", "quiet", "zaum") as an interrupt
+        // Only treat an explicit interrupt cue ("stop", "wait", "pause", "quiet", "hold", "zaum")
         // when the assistant itself is NOT speaking that word (prevents self-interruption!).
+        // Note: iOS SFSpeechRecognizer reports confidence == 0.0 on partial results until finalized.
         let explicitIdx = segments.firstIndex { seg in
             let cleaned = Self.normalizeWord(seg.text)
+            let confOK = seg.confidence == 0 || seg.confidence >= 0.55
             return Self.explicitInterruptWords.contains(cleaned)
                 && !spoken.contains(cleaned)
-                && seg.confidence >= 0.65
+                && confOK
         }
 
         // Take only the trailing contiguous non-echo run (after the last echo token).
@@ -899,21 +901,23 @@ final class AppState {
         }
 
         if !isUsingHeadphones {
-            // On loudspeaker (without hardware AEC): require 3+ consecutive fresh non-echo words
-            // (with at least 2 strong words >= 4 chars & confidence >= 0.70) so ASR echo glitches
-            // never self-interrupt, while a real spoken interruption or tap works cleanly.
-            let strongFresh = meaningful.filter {
-                Self.normalizeWord($0.text).count >= 4 && $0.confidence >= 0.70
+            // On loudspeaker (without hardware AEC): require 2+ consecutive fresh non-echo words
+            // including at least one substantive word (>= 4 chars) so single ASR echo glitches
+            // never self-interrupt while natural speech interrupts promptly.
+            let substantiveFresh = meaningful.filter {
+                let confOK = $0.confidence == 0 || $0.confidence >= 0.55
+                return Self.normalizeWord($0.text).count >= 4 && confOK
             }
-            if meaningful.count >= 3 && strongFresh.count >= 2 {
+            if meaningful.count >= 2 && !substantiveFresh.isEmpty {
                 self.triggerBargeIn(generation: generation, heardPrefix: phrase)
             }
             return
         }
 
-        // Headphones (clean mic): interrupt quickly on a confident substantive word or 2+ words
+        // Headphones (clean mic): interrupt quickly on a substantive word or 2+ words
         let confidentSubstantiveWord = meaningful.contains {
-            Self.normalizeWord($0.text).count >= 3 && $0.confidence >= 0.55
+            let confOK = $0.confidence == 0 || $0.confidence >= 0.50
+            return Self.normalizeWord($0.text).count >= 3 && confOK
         }
         let multiWordWithSubstantive = meaningful.count >= 2 && meaningful.contains {
             Self.normalizeWord($0.text).count >= 3

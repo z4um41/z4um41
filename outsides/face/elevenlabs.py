@@ -102,6 +102,7 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         self._owner_audio_samples: list[tuple[bytes, str]] = []
         self._owner_audio_bytes_total: int = 0
         self._max_owner_audio_bytes: int = 3 * 1024 * 1024  # ~3 MB rolling buffer
+        self._sample_requester: Any = None
         self._load_voice_config()
         if self.brain is not None and hasattr(self.brain, "attach_voice_controller"):
             self.brain.attach_voice_controller(self)
@@ -189,6 +190,10 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         self._save_voice_config()
         return {"status": "updated", **self.voice_config()}
 
+    def set_owner_sample_requester(self, requester: Any) -> None:
+        """Register an async callback that requests the owner's local audio buffer on demand."""
+        self._sample_requester = requester
+
     def record_owner_audio_sample(self, audio_bytes: bytes, *, mime_type: str = "audio/wav") -> None:
         if not audio_bytes:
             return
@@ -198,26 +203,40 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             old_bytes, _ = self._owner_audio_samples.pop(0)
             self._owner_audio_bytes_total -= len(old_bytes)
 
-    async def list_voices(self, *, limit: int = 25) -> list[dict[str, Any]]:
+    async def list_voices(self, *, limit: int = 50, offset: int = 0) -> dict[str, Any]:
         url = f"{ELEVENLABS_API_BASE}/voices"
         headers = {"xi-api-key": self.api_key, "Accept": "application/json"}
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
             resp = await http.get(url, headers=headers)
             resp.raise_for_status()
             data = resp.json()
-        voices = data.get("voices") or []
+        raw_voices = [v for v in (data.get("voices") or []) if isinstance(v, dict)]
+        start = max(0, int(offset))
+        end = start + max(1, min(int(limit), 100))
         out: list[dict[str, Any]] = []
-        for v in voices[: max(1, min(int(limit), 50))]:
-            if not isinstance(v, dict):
-                continue
-            out.append({
+        for v in raw_voices[start:end]:
+            labels = v.get("labels") or {}
+            traits = ", ".join(
+                str(labels.get(k))
+                for k in ("gender", "accent", "age", "descriptive", "use_case")
+                if labels.get(k)
+            )
+            desc = (v.get("description") or "").strip()[:90]
+            entry: dict[str, Any] = {
                 "voice_id": v.get("voice_id", ""),
                 "name": v.get("name", ""),
-                "category": v.get("category", ""),
-                "description": (v.get("description") or "")[:160],
-                "labels": v.get("labels") or {},
-            })
-        return out
+            }
+            if traits:
+                entry["traits"] = traits
+            if desc:
+                entry["description"] = desc
+            out.append(entry)
+        return {
+            "total": len(raw_voices),
+            "offset": start,
+            "count": len(out),
+            "voices": out,
+        }
 
     async def design_voice(
         self,
@@ -287,6 +306,11 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         description: str = "Instant voice clone created with owner consent from live conversation",
         switch_to: bool = True,
     ) -> dict[str, Any]:
+        if not self._owner_audio_samples and self._sample_requester is not None:
+            try:
+                await self._sample_requester()
+            except Exception:
+                pass
         if not self._owner_audio_samples:
             return {
                 "status": "needs_audio_sample",
