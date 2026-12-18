@@ -397,7 +397,7 @@ final class AppState {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         return outputs.contains { out in
             switch out.portType {
-            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio:
+            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio, .carAudio, .airPlay:
                 return true
             default:
                 return false
@@ -498,7 +498,7 @@ final class AppState {
         )
 
         let audioSession = AVAudioSession.sharedInstance()
-        try? audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+        try? audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
         try? audioSession.setActive(true)
         if !isUsingHeadphones {
             try? audioSession.overrideOutputAudioPort(.speaker)

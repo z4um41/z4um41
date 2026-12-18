@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from outsides.common import ZaumOutsideClient
@@ -126,6 +126,99 @@ def create_face_app(
         if scope.strip().lower() == "memory":
             return brain_ref.reset_memory()
         return brain_ref.reset_conversation()
+
+    @app.post("/v1/face/chat/completions")
+    async def face_chat_completions(request: Request) -> Response:
+        """OpenAI-compatible SSE/JSON Custom LLM endpoint for WebRTC voice frontends (e.g. ElevenLabs Agents).
+
+        Lives strictly inside the Face Outside so the Outside owns all external voice transport
+        while keeping context hydration, memory, tools, and Matrix dialogue on this side.
+        """
+        expected_secret = os.environ.get("ZAUM_CUSTOM_LLM_SECRET", "").strip()
+        if expected_secret:
+            auth = request.headers.get("authorization", "").strip()
+            if auth != f"Bearer {expected_secret}":
+                raise HTTPException(status_code=401, detail="Invalid custom LLM bearer token")
+
+        body = await request.json()
+        messages = body.get("messages") or []
+        stream = bool(body.get("stream", False))
+        model_name = str(body.get("model") or "zaum-outside")
+        visitor_id = str(body.get("user") or request.headers.get("x-visitor-id") or "").strip()
+
+        # Extract the latest user utterance from OpenAI messages[]
+        user_text = ""
+        for msg in reversed(messages):
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                content = msg.get("content")
+                if isinstance(content, str) and content.strip():
+                    user_text = content.strip()
+                    break
+                if isinstance(content, list):
+                    parts = [
+                        str(p.get("text", "")).strip()
+                        for p in content
+                        if isinstance(p, dict) and p.get("type") == "text"
+                    ]
+                    joined = " ".join(p for p in parts if p).strip()
+                    if joined:
+                        user_text = joined
+                        break
+
+        brain_ref, is_visitor = _get_session_brain(visitor_id)
+        if not user_text:
+            reply_text = ""
+        elif is_visitor and brain_ref is not None:
+            reply = await brain_ref.respond(user_text)
+            reply_text = reply.text
+        elif brain_ref is not None:
+            if client is not None:
+                try:
+                    await client.post_dialogue(user_text)
+                except Exception:
+                    pass
+            reply = await brain_ref.respond(user_text)
+            reply_text = reply.text
+        else:
+            turn = await active_pipeline.handle_text(user_text)
+            reply_text = turn.reply_text
+
+        comp_id = f"chatcmpl-{uuid.uuid4().hex[:16]}"
+        created = int(os.environ.get("ZAUM_TEST_NOW", "0") or 0) or int(__import__("time").time())
+
+        if not stream:
+            return JSONResponse({
+                "id": comp_id,
+                "object": "chat.completion",
+                "created": created,
+                "model": model_name,
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": reply_text},
+                    "finish_reason": "stop",
+                }],
+            })
+
+        async def _sse_chunks():
+            first = {
+                "id": comp_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model_name,
+                "choices": [{"index": 0, "delta": {"role": "assistant", "content": reply_text}, "finish_reason": None}],
+            }
+            yield f"data: {json.dumps(first)}\n\n"
+            done = {
+                "id": comp_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model_name,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            }
+            yield f"data: {json.dumps(done)}\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(_sse_chunks(), media_type="text/event-stream")
 
     async def _synthesize_text(text: str) -> tuple[str, str]:
         synth = getattr(active_pipeline, "synthesize", None)
