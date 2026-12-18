@@ -344,3 +344,109 @@ def test_face_custom_llm_oidc_jwks_and_mtls(monkeypatch):
         )
         assert r4.status_code == 200
         assert "hello mtls" in r4.json()["choices"][0]["message"]["content"]
+
+
+def test_face_conversational_voice_tools_design_clone_and_v3_tags(tmp_path):
+    """Owner brain can list/configure/design/clone voices live; visitors stay isolated."""
+    import asyncio
+    import json
+    import httpx
+    from outsides.face.brain import PersonalFaceBrain
+    from outsides.face.elevenlabs import ElevenLabsVoicePipeline, strip_audio_tags
+
+    seen_requests: list[tuple[str, str, dict]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "GET" and path.endswith("/v1/voices"):
+            seen_requests.append(("GET", path, {}))
+            return httpx.Response(
+                200,
+                json={
+                    "voices": [
+                        {"voice_id": "v_warm", "name": "Warm Host", "category": "premade", "description": "Warm calm voice", "labels": {"accent": "american"}},
+                        {"voice_id": "v_dry", "name": "Dry Wit", "category": "premade", "description": "Deadpan voice", "labels": {"accent": "british"}},
+                    ]
+                },
+            )
+        if request.method == "POST" and path.endswith("/v1/text-to-voice/create-previews"):
+            body = json.loads(request.content.decode("utf-8"))
+            seen_requests.append(("POST", path, body))
+            return httpx.Response(200, json={"previews": [{"generated_voice_id": "gen_preview_1", "audio_base_64": "AAAA"}]})
+        if request.method == "POST" and path.endswith("/v1/text-to-voice/create"):
+            body = json.loads(request.content.decode("utf-8"))
+            seen_requests.append(("POST", path, body))
+            return httpx.Response(200, json={"voice_id": "v_designed_99"})
+        if request.method == "POST" and path.endswith("/v1/voices/add"):
+            seen_requests.append(("POST", path, {"multipart": True}))
+            return httpx.Response(200, json={"voice_id": "v_cloned_owner"})
+        if request.method == "POST" and "/v1/text-to-speech/" in path:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_requests.append(("POST", path, body))
+            return httpx.Response(200, content=b"FAKE_MP3_BYTES")
+        return httpx.Response(404, json={"detail": "not found"})
+
+    owner_brain = PersonalFaceBrain(memory_dir=tmp_path, provider=None)
+    pipeline = ElevenLabsVoicePipeline(
+        api_key="test-el-key",
+        voice_id="v_initial",
+        brain=owner_brain,
+        memory_dir=tmp_path,
+        transport=httpx.MockTransport(_handler),
+    )
+
+    # Owner brain sees all 4 voice tools; isolated visitor brain sees none of them
+    owner_tool_names = {t["name"] for t in owner_brain._anthropic_tool_schemas()}
+    assert {"list_voices", "configure_voice", "design_voice", "clone_owner_voice"}.issubset(owner_tool_names)
+    visitor_brain = owner_brain.for_visitor("public-guest")
+    visitor_tool_names = {t["name"] for t in visitor_brain._anthropic_tool_schemas()}
+    assert visitor_tool_names.isdisjoint({"list_voices", "configure_voice", "design_voice", "clone_owner_voice"})
+
+    async def _run():
+        # 1. list_voices
+        listed = await owner_brain._execute_tool("list_voices", {"limit": 10})
+        assert len(listed["voices"]) == 2
+        assert listed["voices"][0]["voice_id"] == "v_warm"
+
+        # 2. configure_voice -> switch to eleven_v3 + expressive settings + persist
+        cfg = await owner_brain._execute_tool(
+            "configure_voice",
+            {"voice_id": "v_warm", "model_id": "eleven_v3", "stability": 0.35, "speed": 1.05, "style": 0.4},
+        )
+        assert cfg["status"] == "updated"
+        assert cfg["model_id"] == "eleven_v3"
+        assert cfg["v3_audio_tags_active"] is True
+        assert (tmp_path / "voice_config.json").is_file()
+
+        # Synthesize sends voice_settings + eleven_v3; caption helper strips [whispers]
+        await pipeline.synthesize("[whispers] Hey, this is a test [laughs]")
+        tts_call = seen_requests[-1]
+        assert "/v1/text-to-speech/v_warm" in tts_call[1]
+        assert tts_call[2]["model_id"] == "eleven_v3"
+        assert tts_call[2]["voice_settings"]["stability"] == 0.35
+        assert tts_call[2]["voice_settings"]["speed"] == 1.05
+        assert strip_audio_tags("[whispers] Hey, this is a test [laughs]") == "Hey, this is a test"
+
+        # 3. design_voice from natural language description -> auto-switches
+        designed = await owner_brain._execute_tool(
+            "design_voice",
+            {
+                "voice_name": "Late Night Radio",
+                "voice_description": "A dry, raspy late-night radio host with a relaxed Pacific Northwest cadence.",
+            },
+        )
+        assert designed["status"] == "designed"
+        assert designed["voice_id"] == "v_designed_99"
+        assert pipeline.voice_id == "v_designed_99"
+
+        # 4. clone_owner_voice -> needs audio first, then succeeds after owner sample recorded
+        no_audio = await owner_brain._execute_tool("clone_owner_voice", {"name": "My Clone"})
+        assert no_audio["status"] == "needs_audio_sample"
+
+        pipeline.record_owner_audio_sample(b"RIFF....WAVEfmt ", mime_type="audio/wav")
+        cloned = await owner_brain._execute_tool("clone_owner_voice", {"name": "My Clone"})
+        assert cloned["status"] == "cloned"
+        assert cloned["voice_id"] == "v_cloned_owner"
+        assert pipeline.voice_id == "v_cloned_owner"
+
+    asyncio.run(_run())

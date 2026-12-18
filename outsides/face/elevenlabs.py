@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
+import re
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -15,6 +18,14 @@ ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1"
 DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
 DEFAULT_ELEVENLABS_MODEL_ID = "eleven_flash_v2_5"
 DEFAULT_ELEVENLABS_OUTPUT_FORMAT = "mp3_22050_32"
+ALLOWED_TTS_MODELS = ("eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2", "eleven_turbo_v2_5")
+_AUDIO_TAG_RE = re.compile(r"\s*\[[a-zA-Z][a-zA-Z0-9\s\-_]{0,32}\]\s*")
+
+
+def strip_audio_tags(text: str) -> str:
+    """Remove ElevenLabs v3 inline performance tags like [whispers] or [laughs] for clean UI captions."""
+    cleaned = _AUDIO_TAG_RE.sub(" ", text or "")
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
 def _mime_for_output_format(output_format: str) -> str:
@@ -47,6 +58,7 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         brain: PersonalFaceBrain | None = None,
         stt_api_key: str | None = None,
         stt_transport: httpx.AsyncBaseTransport | None = None,
+        memory_dir: str | Path | None = None,
     ):
         resolved_key = (
             api_key if api_key is not None else os.environ.get("ELEVENLABS_API_KEY", "")
@@ -58,9 +70,14 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         self.voice_id = (
             voice_id if voice_id is not None else os.environ.get("ELEVENLABS_VOICE_ID", "")
         ).strip() or DEFAULT_ELEVENLABS_VOICE_ID
+        self.voice_name: str = ""
         self.model_id = (
             model_id if model_id is not None else os.environ.get("ELEVENLABS_MODEL_ID", "")
         ).strip() or DEFAULT_ELEVENLABS_MODEL_ID
+        self.stability: float | None = None
+        self.similarity_boost: float | None = None
+        self.style: float | None = None
+        self.speed: float | None = None
         self.output_format = output_format
         self._transport = transport
         self._timeout_s = timeout_s
@@ -73,6 +90,21 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             self.brain = PersonalFaceBrain()
         else:
             self.brain = None
+        resolved_mem = (
+            Path(str(memory_dir).strip())
+            if memory_dir is not None and str(memory_dir).strip()
+            else (self.brain.memory_dir if self.brain is not None else None)
+        )
+        if resolved_mem is None:
+            env_mem = os.environ.get("ZAUM_FACE_MEMORY_DIR", "").strip()
+            resolved_mem = Path(env_mem) if env_mem else None
+        self._voice_config_path: Path | None = (resolved_mem / "voice_config.json") if resolved_mem is not None else None
+        self._owner_audio_samples: list[tuple[bytes, str]] = []
+        self._owner_audio_bytes_total: int = 0
+        self._max_owner_audio_bytes: int = 3 * 1024 * 1024  # ~3 MB rolling buffer
+        self._load_voice_config()
+        if self.brain is not None and hasattr(self.brain, "attach_voice_controller"):
+            self.brain.attach_voice_controller(self)
         if stt_api_key is not None:
             self._stt_api_key = stt_api_key.strip()
         elif self.brain is not None:
@@ -80,6 +112,215 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         else:
             self._stt_api_key = ""
         self._stt_transport = stt_transport
+
+    def _load_voice_config(self) -> None:
+        if self._voice_config_path is None or not self._voice_config_path.is_file():
+            return
+        try:
+            data = json.loads(self._voice_config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(data, dict):
+            return
+        if isinstance(data.get("voice_id"), str) and data["voice_id"].strip():
+            self.voice_id = data["voice_id"].strip()
+        if isinstance(data.get("voice_name"), str):
+            self.voice_name = data["voice_name"].strip()
+        if isinstance(data.get("model_id"), str) and data["model_id"].strip() in ALLOWED_TTS_MODELS:
+            self.model_id = data["model_id"].strip()
+        for attr in ("stability", "similarity_boost", "style", "speed"):
+            val = data.get(attr)
+            if isinstance(val, (int, float)):
+                setattr(self, attr, float(val))
+
+    def _save_voice_config(self) -> None:
+        if self._voice_config_path is None:
+            return
+        try:
+            self._voice_config_path.parent.mkdir(parents=True, exist_ok=True)
+            self._voice_config_path.write_text(
+                json.dumps(self.voice_config(), indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def voice_config(self) -> dict[str, Any]:
+        return {
+            "voice_id": self.voice_id,
+            "voice_name": self.voice_name,
+            "model_id": self.model_id,
+            "stability": self.stability,
+            "similarity_boost": self.similarity_boost,
+            "style": self.style,
+            "speed": self.speed,
+            "v3_audio_tags_active": self.model_id == "eleven_v3",
+            "owner_audio_samples_count": len(self._owner_audio_samples),
+        }
+
+    def configure_voice(
+        self,
+        *,
+        voice_id: str | None = None,
+        voice_name: str | None = None,
+        model_id: str | None = None,
+        stability: float | None = None,
+        similarity_boost: float | None = None,
+        style: float | None = None,
+        speed: float | None = None,
+    ) -> dict[str, Any]:
+        if voice_id is not None and str(voice_id).strip():
+            self.voice_id = str(voice_id).strip()
+        if voice_name is not None:
+            self.voice_name = str(voice_name).strip()
+        if model_id is not None and str(model_id).strip():
+            m = str(model_id).strip()
+            if m not in ALLOWED_TTS_MODELS:
+                raise ValueError(f"Unsupported model_id '{m}'. Allowed: {', '.join(ALLOWED_TTS_MODELS)}")
+            self.model_id = m
+        if stability is not None:
+            self.stability = max(0.0, min(1.0, float(stability)))
+        if similarity_boost is not None:
+            self.similarity_boost = max(0.0, min(1.0, float(similarity_boost)))
+        if style is not None:
+            self.style = max(0.0, min(1.0, float(style)))
+        if speed is not None:
+            self.speed = max(0.7, min(1.2, float(speed)))
+        self._save_voice_config()
+        return {"status": "updated", **self.voice_config()}
+
+    def record_owner_audio_sample(self, audio_bytes: bytes, *, mime_type: str = "audio/wav") -> None:
+        if not audio_bytes:
+            return
+        self._owner_audio_samples.append((audio_bytes, mime_type))
+        self._owner_audio_bytes_total += len(audio_bytes)
+        while self._owner_audio_bytes_total > self._max_owner_audio_bytes and len(self._owner_audio_samples) > 1:
+            old_bytes, _ = self._owner_audio_samples.pop(0)
+            self._owner_audio_bytes_total -= len(old_bytes)
+
+    async def list_voices(self, *, limit: int = 25) -> list[dict[str, Any]]:
+        url = f"{ELEVENLABS_API_BASE}/voices"
+        headers = {"xi-api-key": self.api_key, "Accept": "application/json"}
+        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
+            resp = await http.get(url, headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+        voices = data.get("voices") or []
+        out: list[dict[str, Any]] = []
+        for v in voices[: max(1, min(int(limit), 50))]:
+            if not isinstance(v, dict):
+                continue
+            out.append({
+                "voice_id": v.get("voice_id", ""),
+                "name": v.get("name", ""),
+                "category": v.get("category", ""),
+                "description": (v.get("description") or "")[:160],
+                "labels": v.get("labels") or {},
+            })
+        return out
+
+    async def design_voice(
+        self,
+        *,
+        voice_description: str,
+        voice_name: str,
+        preview_text: str | None = None,
+        switch_to: bool = True,
+    ) -> dict[str, Any]:
+        desc = (voice_description or "").strip()
+        if len(desc) < 20:
+            raise ValueError("voice_description must be at least 20 characters")
+        name = (voice_name or "").strip() or "Designed Voice"
+        headers = {
+            "xi-api-key": self.api_key,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        preview_payload: dict[str, Any] = {
+            "voice_description": desc[:1000],
+            "model_id": "eleven_ttv_v3",
+        }
+        if preview_text and len(preview_text.strip()) >= 100:
+            preview_payload["text"] = preview_text.strip()[:1000]
+        else:
+            preview_payload["auto_generate_text"] = True
+
+        async with httpx.AsyncClient(transport=self._transport, timeout=max(self._timeout_s, 45.0)) as http:
+            prev_resp = await http.post(
+                f"{ELEVENLABS_API_BASE}/text-to-voice/create-previews",
+                headers=headers,
+                json=preview_payload,
+            )
+            prev_resp.raise_for_status()
+            previews = (prev_resp.json() or {}).get("previews") or []
+            if not previews:
+                raise RuntimeError("ElevenLabs Voice Design returned no previews")
+            generated_voice_id = str(previews[0].get("generated_voice_id") or "").strip()
+            if not generated_voice_id:
+                raise RuntimeError("Voice Design preview missing generated_voice_id")
+
+            create_resp = await http.post(
+                f"{ELEVENLABS_API_BASE}/text-to-voice/create",
+                headers=headers,
+                json={
+                    "voice_name": name[:80],
+                    "voice_description": desc[:1000],
+                    "generated_voice_id": generated_voice_id,
+                },
+            )
+            create_resp.raise_for_status()
+            created = create_resp.json() or {}
+        new_voice_id = str(created.get("voice_id") or generated_voice_id).strip()
+        if switch_to and new_voice_id:
+            self.configure_voice(voice_id=new_voice_id, voice_name=name)
+        return {
+            "status": "designed",
+            "voice_id": new_voice_id,
+            "voice_name": name,
+            "switched": switch_to,
+        }
+
+    async def clone_owner_voice(
+        self,
+        *,
+        name: str = "Owner Voice",
+        description: str = "Instant voice clone created with owner consent from live conversation",
+        switch_to: bool = True,
+    ) -> dict[str, Any]:
+        if not self._owner_audio_samples:
+            return {
+                "status": "needs_audio_sample",
+                "message": (
+                    "No raw owner audio samples have been captured yet in this session. "
+                    "Ask the owner to send a short voice sample (30-60 seconds of clear speech) "
+                    "before cloning."
+                ),
+            }
+        headers = {"xi-api-key": self.api_key, "Accept": "application/json"}
+        files = []
+        for idx, (raw, mime) in enumerate(self._owner_audio_samples):
+            ext = "mp3" if "mpeg" in mime else ("m4a" if "mp4" in mime or "m4a" in mime else "wav")
+            files.append(("files", (f"sample_{idx}.{ext}", raw, mime)))
+        form_data = {"name": (name or "Owner Voice").strip()[:80], "description": description[:500]}
+        async with httpx.AsyncClient(transport=self._transport, timeout=max(self._timeout_s, 45.0)) as http:
+            resp = await http.post(
+                f"{ELEVENLABS_API_BASE}/voices/add",
+                headers=headers,
+                data=form_data,
+                files=files,
+            )
+            resp.raise_for_status()
+            created = resp.json() or {}
+        new_voice_id = str(created.get("voice_id") or "").strip()
+        if switch_to and new_voice_id:
+            self.configure_voice(voice_id=new_voice_id, voice_name=form_data["name"])
+        return {
+            "status": "cloned",
+            "voice_id": new_voice_id,
+            "voice_name": form_data["name"],
+            "samples_used": len(self._owner_audio_samples),
+            "switched": switch_to,
+        }
 
     async def synthesize(self, text: str, *, output_format: str | None = None) -> tuple[str, str]:
         fmt = output_format or self.output_format
@@ -90,10 +331,21 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             "Accept": mime,
             "Content-Type": "application/json",
         }
-        payload = {
+        payload: dict[str, Any] = {
             "text": text,
             "model_id": self.model_id,
         }
+        voice_settings: dict[str, Any] = {}
+        if self.stability is not None:
+            voice_settings["stability"] = self.stability
+        if self.similarity_boost is not None:
+            voice_settings["similarity_boost"] = self.similarity_boost
+        if self.style is not None:
+            voice_settings["style"] = self.style
+        if self.speed is not None:
+            voice_settings["speed"] = self.speed
+        if voice_settings:
+            payload["voice_settings"] = voice_settings
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
             resp = await http.post(url, headers=headers, json=payload)
             resp.raise_for_status()
@@ -135,9 +387,10 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             reply = f"I heard you: {text}"
             meta = None
         audio_b64, audio_mime = await self.synthesize(reply, output_format=output_format)
+        display_reply = strip_audio_tags(reply) if self.model_id == "eleven_v3" else reply
         return VoiceTurnResult(
             user_text=text,
-            reply_text=reply,
+            reply_text=display_reply,
             audio_b64=audio_b64,
             audio_mime=audio_mime,
             meta=meta,
@@ -151,6 +404,7 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         txn_id: str | None = None,
         output_format: str | None = None,
     ) -> VoiceTurnResult:
+        self.record_owner_audio_sample(audio_bytes, mime_type=mime_type)
         if self._stt_api_key:
             transcribed = await transcribe_audio_openai(
                 audio_bytes,

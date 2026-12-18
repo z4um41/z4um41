@@ -322,6 +322,7 @@ class PersonalFaceBrain:
         self.last_app_open_at: str | None = None
         self.dossier = OwnerDossierStore(memory_dir=self.memory_dir)
         self.site_knowledge = PublicSiteKnowledgeStore(memory_dir=self.memory_dir)
+        self._voice_controller: Any = None
         self._traces_path: Path | None = (self.memory_dir / "traces.jsonl") if self.memory_dir is not None else None
         self._otlp_endpoint: str | None = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
         self._load_persisted_memory()
@@ -342,6 +343,10 @@ class PersonalFaceBrain:
             model=self.model,
             rung1_handler=self._rung1_llm_reply,
         )
+
+    def attach_voice_controller(self, controller: Any) -> None:
+        """Attach a live TTS voice controller (owner brain only, never shared with visitors)."""
+        self._voice_controller = controller
 
     @classmethod
     def has_configured_provider(cls) -> bool:
@@ -722,17 +727,32 @@ class PersonalFaceBrain:
         sa = awareness if awareness is not None else self.situational_awareness(arrival_context=arrival_context)
         matrix_bio, self_bio = self._load_bios()
 
+        tools_lines = [
+            "Tools wired in this loop:",
+            "- search_memory(query): active memory search over your stored chunks & turns; results appear in the next rendered context.",
+            "- update_bio(which, content): write or update your own matrix bio ('matrix') or private self-bio ('self').",
+            "- read_repo_file(path): read a non-secret file from this deployment's repo (e.g. README.md).",
+            "- update_owner_dossier(field_key, value, status): update what you know about the owner (trust but verify).",
+            "- create_github_issue(title, body, labels): file an issue when configured.",
+        ]
+        if self._voice_controller is not None:
+            vc = self._voice_controller.voice_config() if hasattr(self._voice_controller, "voice_config") else {}
+            tools_lines.extend([
+                "- list_voices(): inspect available voices so you or the owner can audition or switch voices.",
+                "- configure_voice(voice_id, model_id, speed, stability, similarity_boost, style): change your voice, pacing, expressiveness, or switch between fast ('eleven_flash_v2_5') and expressive ('eleven_v3' with inline cues like [whispers], [laughs], [sigh], [calm]) on the fly.",
+                "- design_voice(voice_description, voice_name): invent a brand-new voice from a natural-language description and switch to it immediately.",
+                "- clone_owner_voice(name): clone the owner's voice from captured conversation audio (only with explicit owner request).",
+                f"Active voice: id={vc.get('voice_id', 'default')} model={vc.get('model_id', 'default')}"
+                + (f" ({vc['voice_name']})" if vc.get("voice_name") else "")
+                + (" [v3 inline audio tags active]" if vc.get("v3_audio_tags_active") else ""),
+            ])
+
         # 1. System & Role + 2. Matrix Bio + 3. Self-Bio
         sections: list[str] = [
             self._base_system_prompt,
             f"Matrix bio (what you show outward):\n{matrix_bio}",
             f"Self-bio (what you tell yourself):\n{self_bio}",
-            "Tools wired in this loop:\n"
-            "- search_memory(query): active memory search over your stored chunks & turns; results appear in the next rendered context.\n"
-            "- update_bio(which, content): write or update your own matrix bio ('matrix') or private self-bio ('self').\n"
-            "- read_repo_file(path): read a non-secret file from this deployment's repo (e.g. README.md).\n"
-            "- update_owner_dossier(field_key, value, status): update what you know about the owner (trust but verify).\n"
-            "- create_github_issue(title, body, labels): file an issue when configured.",
+            "\n".join(tools_lines),
         ]
 
         # 4. Context & Matrix POV (how this context was gathered)
@@ -922,7 +942,7 @@ class PersonalFaceBrain:
         return messages
 
     def _anthropic_tool_schemas(self) -> list[dict[str, Any]]:
-        return [
+        schemas: list[dict[str, Any]] = [
             {
                 "name": "search_memory",
                 "description": "Active memory search over stored chunks and prior turns using keywords or a phrase.",
@@ -983,9 +1003,70 @@ class PersonalFaceBrain:
                     },
                     "required": ["title", "body"],
                 },
-                "cache_control": {"type": "ephemeral"},
             },
         ]
+        if self._voice_controller is not None:
+            schemas.extend([
+                {
+                    "name": "list_voices",
+                    "description": "List available TTS voices on the configured voice provider so you or the owner can audition or switch.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "limit": {"type": "integer", "description": "Max voices to return (default 20)."},
+                        },
+                    },
+                },
+                {
+                    "name": "configure_voice",
+                    "description": (
+                        "Change your own live voice settings immediately for the very next spoken reply "
+                        "(switch voice_id, adjust speed/stability/similarity_boost/style, or toggle between "
+                        "low-latency 'eleven_flash_v2_5' and expressive 'eleven_v3' with inline audio tags)."
+                    ),
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "voice_id": {"type": "string", "description": "Voice ID to switch to."},
+                            "voice_name": {"type": "string", "description": "Optional friendly name for this voice."},
+                            "model_id": {
+                                "type": "string",
+                                "enum": ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2", "eleven_turbo_v2_5"],
+                            },
+                            "speed": {"type": "number", "description": "Speaking speed (0.7 to 1.2)."},
+                            "stability": {"type": "number", "description": "0.0 (more expressive/variable) to 1.0 (steadier)."},
+                            "similarity_boost": {"type": "number", "description": "0.0 to 1.0."},
+                            "style": {"type": "number", "description": "Expressive style amplification (0.0 to 1.0)."},
+                        },
+                    },
+                },
+                {
+                    "name": "design_voice",
+                    "description": "Generate a brand-new voice from a natural-language description (at least 20 chars) and immediately switch to it.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "voice_description": {"type": "string", "description": "Rich natural-language description of the voice (20-1000 chars)."},
+                            "voice_name": {"type": "string", "description": "Name for the newly created voice."},
+                            "switch_to": {"type": "boolean", "description": "Switch to the new voice immediately (default true)."},
+                        },
+                        "required": ["voice_description", "voice_name"],
+                    },
+                },
+                {
+                    "name": "clone_owner_voice",
+                    "description": "Clone the owner's voice from captured conversation audio samples. Only call when the owner explicitly asks to clone their voice.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "description": "Name for the cloned voice (default 'Owner Voice')."},
+                            "switch_to": {"type": "boolean", "description": "Switch to the cloned voice immediately (default true)."},
+                        },
+                    },
+                },
+            ])
+        schemas[-1]["cache_control"] = {"type": "ephemeral"}
+        return schemas
 
     async def _execute_tool(self, name: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
         try:
@@ -1026,6 +1107,31 @@ class PersonalFaceBrain:
                     labels=labels,
                     transport=self._web_transport if self._web_transport is not None else self._transport,
                 )
+            if self._voice_controller is not None:
+                if name == "list_voices":
+                    voices = await self._voice_controller.list_voices(limit=int(tool_input.get("limit") or 20))
+                    return {"voices": voices, "active": self._voice_controller.voice_config()}
+                if name == "configure_voice":
+                    return self._voice_controller.configure_voice(
+                        voice_id=tool_input.get("voice_id"),
+                        voice_name=tool_input.get("voice_name"),
+                        model_id=tool_input.get("model_id"),
+                        stability=tool_input.get("stability"),
+                        similarity_boost=tool_input.get("similarity_boost"),
+                        style=tool_input.get("style"),
+                        speed=tool_input.get("speed"),
+                    )
+                if name == "design_voice":
+                    return await self._voice_controller.design_voice(
+                        voice_description=str(tool_input.get("voice_description") or ""),
+                        voice_name=str(tool_input.get("voice_name") or "Designed Voice"),
+                        switch_to=bool(tool_input.get("switch_to", True)),
+                    )
+                if name == "clone_owner_voice":
+                    return await self._voice_controller.clone_owner_voice(
+                        name=str(tool_input.get("name") or "Owner Voice"),
+                        switch_to=bool(tool_input.get("switch_to", True)),
+                    )
             return {"error": f"Unknown tool: {name}"}
         except Exception as exc:
             return {"error": str(exc)}
