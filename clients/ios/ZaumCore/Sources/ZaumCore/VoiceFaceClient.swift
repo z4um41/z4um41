@@ -228,12 +228,27 @@ public final class VoiceFaceClient {
 
     public func sendOpen(immediateText: String? = nil) async throws {
         guard let ws = ensureConnectedTask() else { return }
-        var payload: [String: String] = ["type": "open"]
+        let now = Date()
+        let timeFmt = DateFormatter()
+        timeFmt.timeStyle = .short
+        timeFmt.dateStyle = .none
+        let dayFmt = DateFormatter()
+        dayFmt.dateFormat = "EEEE"
+        var payload: [String: Any] = [
+            "type": "open",
+            "arrival_context": [
+                "timezone": TimeZone.current.identifier,
+                "local_time": timeFmt.string(from: now),
+                "local_day": dayFmt.string(from: now),
+                "language": Locale.current.identifier,
+                "device": "ios",
+            ],
+        ]
         if let immediate = immediateText?.trimmingCharacters(in: .whitespacesAndNewlines), !immediate.isEmpty {
             payload["immediate_text"] = immediate
             isAwaitingReply = true
         }
-        let data = try JSONEncoder().encode(payload)
+        let data = try JSONSerialization.data(withJSONObject: payload)
         try await ws.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
