@@ -20,6 +20,7 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
 1. **Insides & Outsides**:
    - **Insides** (`inside/`) reason inside a bounded context window (`inside/gate.py` + `inside/context.py`) using facts and durable dialogue/work stores.
    - **Outsides** (`outsides/`) hold external interfaces (Voice/Web Face, Gmail/Calendar, read-only IMAP, Prime supervisor) and communicate **only** over Zaum API HTTP (`outsides/common/`), never importing `api.*` or `inside.*`.
+   - **Recursive pairs**: An outside (such as Voice) may carry its own local inside at cadence to run immediate tools and hydrate live context, while speaking upstream across the barrier only through a dedicated rep pair.
 2. **Matrix as Sole Pair Record**:
    - Every inside/outside pair speaks in one private Matrix room with durable idempotent receipts (`api/dialogue.py` + `api.dialogue_idempotency`).
 3. **Zero Silent Fallbacks & Metered Execution**:
