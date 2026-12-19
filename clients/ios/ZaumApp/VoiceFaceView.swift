@@ -875,9 +875,11 @@ struct VoiceFaceView: View {
                    !appState.isAssistantSpeaking
                 {
                     let silenceMs = Int(Date().timeIntervalSince(lastUpdate) * 1000)
-                    if !waitingForMoreThought && silenceMs >= 850 && currentText != lastCheckedText {
+                    let pauseThreshold = appState.isUsingHeadphones ? 1150 : 950
+                    let longThreshold = appState.isUsingHeadphones ? 2500 : 2300
+                    if !waitingForMoreThought && silenceMs >= pauseThreshold && currentText != lastCheckedText {
                         submitPartialTranscript(currentText, silenceMs: silenceMs)
-                    } else if waitingForMoreThought && silenceMs >= 2100 {
+                    } else if waitingForMoreThought && silenceMs >= longThreshold {
                         submitPartialTranscript(currentText, silenceMs: silenceMs)
                     }
                 }

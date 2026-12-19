@@ -13,8 +13,8 @@ from typing import Literal
 
 TurnAction = Literal["reply", "wait", "ignore"]
 
-NATURAL_PAUSE_MS = 800
-LONG_SILENCE_MS = 2000
+NATURAL_PAUSE_MS = 950
+LONG_SILENCE_MS = 2400
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
 

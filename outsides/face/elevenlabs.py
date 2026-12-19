@@ -264,31 +264,49 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         else:
             preview_payload["auto_generate_text"] = True
 
-        async with httpx.AsyncClient(transport=self._transport, timeout=max(self._timeout_s, 45.0)) as http:
-            prev_resp = await http.post(
-                f"{ELEVENLABS_API_BASE}/text-to-voice/create-previews",
-                headers=headers,
-                json=preview_payload,
-            )
-            prev_resp.raise_for_status()
-            previews = (prev_resp.json() or {}).get("previews") or []
-            if not previews:
-                raise RuntimeError("ElevenLabs Voice Design returned no previews")
-            generated_voice_id = str(previews[0].get("generated_voice_id") or "").strip()
-            if not generated_voice_id:
-                raise RuntimeError("Voice Design preview missing generated_voice_id")
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=max(self._timeout_s, 45.0)) as http:
+                prev_resp = await http.post(
+                    f"{ELEVENLABS_API_BASE}/text-to-voice/create-previews",
+                    headers=headers,
+                    json=preview_payload,
+                )
+                prev_resp.raise_for_status()
+                previews = (prev_resp.json() or {}).get("previews") or []
+                if not previews:
+                    return {"status": "error", "message": "ElevenLabs Voice Design returned no previews."}
+                generated_voice_id = str(previews[0].get("generated_voice_id") or "").strip()
+                if not generated_voice_id:
+                    return {"status": "error", "message": "Voice Design preview missing generated_voice_id."}
 
-            create_resp = await http.post(
-                f"{ELEVENLABS_API_BASE}/text-to-voice/create",
-                headers=headers,
-                json={
-                    "voice_name": name[:80],
-                    "voice_description": desc[:1000],
-                    "generated_voice_id": generated_voice_id,
-                },
-            )
-            create_resp.raise_for_status()
-            created = create_resp.json() or {}
+                create_resp = await http.post(
+                    f"{ELEVENLABS_API_BASE}/text-to-voice/create",
+                    headers=headers,
+                    json={
+                        "voice_name": name[:80],
+                        "voice_description": desc[:1000],
+                        "generated_voice_id": generated_voice_id,
+                    },
+                )
+                create_resp.raise_for_status()
+                created = create_resp.json() or {}
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            if status_code == 403:
+                return {
+                    "status": "error",
+                    "http_status": 403,
+                    "message": (
+                        "ElevenLabs rejected Voice Design (HTTP 403). The API key likely lacks "
+                        "voices_write / Voice Design permission, or the account tier does not include "
+                        "Voice Design. Offer to switch among existing voices instead."
+                    ),
+                }
+            return {
+                "status": "error",
+                "http_status": status_code,
+                "message": f"ElevenLabs Voice Design failed (HTTP {status_code}): {exc.response.text[:200]}",
+            }
         new_voice_id = str(created.get("voice_id") or generated_voice_id).strip()
         if switch_to and new_voice_id:
             self.configure_voice(voice_id=new_voice_id, voice_name=name)
@@ -326,15 +344,32 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             ext = "mp3" if "mpeg" in mime else ("m4a" if "mp4" in mime or "m4a" in mime else "wav")
             files.append(("files", (f"sample_{idx}.{ext}", raw, mime)))
         form_data = {"name": (name or "Owner Voice").strip()[:80], "description": description[:500]}
-        async with httpx.AsyncClient(transport=self._transport, timeout=max(self._timeout_s, 45.0)) as http:
-            resp = await http.post(
-                f"{ELEVENLABS_API_BASE}/voices/add",
-                headers=headers,
-                data=form_data,
-                files=files,
-            )
-            resp.raise_for_status()
-            created = resp.json() or {}
+        try:
+            async with httpx.AsyncClient(transport=self._transport, timeout=max(self._timeout_s, 45.0)) as http:
+                resp = await http.post(
+                    f"{ELEVENLABS_API_BASE}/voices/add",
+                    headers=headers,
+                    data=form_data,
+                    files=files,
+                )
+                resp.raise_for_status()
+                created = resp.json() or {}
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            if status_code == 403:
+                return {
+                    "status": "error",
+                    "http_status": 403,
+                    "message": (
+                        "ElevenLabs rejected Instant Voice Cloning (HTTP 403). The API key likely lacks "
+                        "voices_write permission or the account plan does not include voice cloning."
+                    ),
+                }
+            return {
+                "status": "error",
+                "http_status": status_code,
+                "message": f"ElevenLabs Voice Cloning failed (HTTP {status_code}): {exc.response.text[:200]}",
+            }
         new_voice_id = str(created.get("voice_id") or "").strip()
         if switch_to and new_voice_id:
             self.configure_voice(voice_id=new_voice_id, voice_name=form_data["name"])
