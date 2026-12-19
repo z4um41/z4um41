@@ -431,7 +431,13 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
     ) -> VoiceTurnResult:
         receipt = None
         if self.client is not None:
-            receipt = await self.client.post_dialogue(text, transaction_id=txn_id)
+            if self.brain is not None:
+                try:
+                    receipt = await self.client.post_dialogue(text, transaction_id=txn_id)
+                except Exception:
+                    receipt = None
+            else:
+                receipt = await self.client.post_dialogue(text, transaction_id=txn_id)
         if self.brain is not None:
             brain_reply = await self.brain.respond(text)
             reply = brain_reply.text
