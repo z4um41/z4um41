@@ -6,6 +6,7 @@ import base64
 import json
 import os
 import uuid
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -60,6 +61,38 @@ def _resolve_auto_brain(explicit_brain: PersonalFaceBrain | None) -> PersonalFac
     return None
 
 
+def _resolve_auto_client(explicit_client: ZaumOutsideClient | None) -> ZaumOutsideClient | None:
+    if explicit_client is not None:
+        return explicit_client
+    api_url = os.environ.get("ZAUM_API_URL", "").strip()
+    if not api_url:
+        return None
+    if os.environ.get("ZAUM_FACE_MATRIX_BRIDGE", "").strip().lower() in ("off", "0", "false", "no"):
+        return None
+    key_path = Path(os.environ.get("ZAUM_OUTSIDE_JWT_KEY", "/data/credentials/outside-jwt.key"))
+    cfg_path = Path(os.environ.get("ZAUM_API_CONFIG", "/data/zaum-api-config.json"))
+    if not key_path.is_file() or not cfg_path.is_file():
+        return None
+    try:
+        pem = key_path.read_text(encoding="utf-8")
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        oi = cfg.get("outside_identity") or {}
+        issuer = str(oi.get("issuer") or "").strip()
+        trust_domain = str(oi.get("trust_domain") or issuer).strip()
+        audience = str(oi.get("audience") or "zaum-api").strip()
+        if not issuer or not trust_domain:
+            return None
+        return ZaumOutsideClient(
+            api_url,
+            private_key_pem=pem,
+            issuer=issuer,
+            subject=f"spiffe://{trust_domain}/outside/face",
+            audience=audience,
+        )
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+
+
 def create_face_app(
     *,
     pipeline: BaseVoicePipeline | None = None,
@@ -75,8 +108,9 @@ def create_face_app(
     owner_verifier: OwnerVerifier | None = None,
 ) -> FastAPI:
     mode = os.environ.get("ZAUM_VOICE_PIPELINE", "mock")
+    active_client = _resolve_auto_client(client)
     active_brain = _resolve_auto_brain(brain)
-    active_pipeline = pipeline or create_pipeline(mode, client=client, greeting=greeting, brain=active_brain)
+    active_pipeline = pipeline or create_pipeline(mode, client=active_client, greeting=greeting, brain=active_brain)
     if handoff is not None:
         active_handoff: OnboardingHandoffHook = handoff
     else:
@@ -92,7 +126,7 @@ def create_face_app(
     if app.state.brain is not None and hasattr(active_pipeline, "configure_voice"):
         app.state.brain.attach_voice_controller(active_pipeline)
     app.state.visitor_brains: dict[str, PersonalFaceBrain] = {}
-    app.state.client = client
+    app.state.client = active_client
     app.state.handoff = active_handoff
     app.state.pots_policy = pots_policy
     app.state.sms_sender = sms_sender
