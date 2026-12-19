@@ -450,3 +450,57 @@ def test_face_conversational_voice_tools_design_clone_and_v3_tags(tmp_path):
         assert pipeline.voice_id == "v_cloned_owner"
 
     asyncio.run(_run())
+
+
+def test_face_brain_persists_tool_notes_and_handles_elevenlabs_403(tmp_path):
+    """Tool outcomes survive into subsequent turn context so the model never gaslights itself; 403 is graceful."""
+    import asyncio
+    import httpx
+    from outsides.face.brain import BrainTurn, PersonalFaceBrain
+    from outsides.face.elevenlabs import ElevenLabsVoicePipeline
+
+    def _forbidden_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"detail": "missing permission"})
+
+    owner_brain = PersonalFaceBrain(memory_dir=tmp_path, provider=None)
+    pipeline = ElevenLabsVoicePipeline(
+        api_key="test-el-key",
+        voice_id="v_initial",
+        brain=owner_brain,
+        memory_dir=tmp_path,
+        transport=httpx.MockTransport(_forbidden_handler),
+    )
+
+    async def _run():
+        res = await pipeline.design_voice(
+            voice_description="A playful cat boy voice with bright energetic cadence.",
+            voice_name="Cat Boy",
+        )
+        assert res["status"] == "error"
+        assert res["http_status"] == 403
+        assert "voices_write" in res["message"]
+
+    asyncio.run(_run())
+
+    note = owner_brain._summarize_tool_note("design_voice", {"status": "error", "message": "HTTP 403"})
+    assert "design_voice->error" in note
+    turn = BrainTurn(
+        turn_id="turn-000001-a",
+        role="assistant",
+        text="That didn't go through.",
+        timestamp="2026-12-18T19:48:13+00:00",
+        tool_notes=(note,),
+    )
+    owner_brain.turns.append(turn)
+    owner_brain.turns.append(
+        BrainTurn(
+            turn_id="turn-000002-u",
+            role="user",
+            text="What happened?",
+            timestamp="2026-12-18T19:48:20+00:00",
+        )
+    )
+    msgs = owner_brain._recent_messages("turn-000002-u")
+    assert "Tool actions performed on that turn" in msgs[0]["content"]
+    assert "design_voice->error" in msgs[0]["content"]
+    assert BrainTurn.from_dict(turn.to_dict()).tool_notes == (note,)

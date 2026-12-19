@@ -174,9 +174,10 @@ class BrainTurn:
     reply_to: str | None = None
     provider: str | None = None
     rung: int | None = None
+    tool_notes: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "turn_id": self.turn_id,
             "role": self.role,
             "text": self.text,
@@ -185,9 +186,14 @@ class BrainTurn:
             "provider": self.provider,
             "rung": self.rung,
         }
+        if self.tool_notes:
+            payload["tool_notes"] = list(self.tool_notes)
+        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> BrainTurn:
+        raw_notes = data.get("tool_notes")
+        notes = tuple(str(n) for n in raw_notes) if isinstance(raw_notes, list) else ()
         return cls(
             turn_id=str(data["turn_id"]),
             role=str(data["role"]),
@@ -196,6 +202,7 @@ class BrainTurn:
             reply_to=data.get("reply_to"),
             provider=data.get("provider"),
             rung=data.get("rung"),
+            tool_notes=notes,
         )
 
 
@@ -325,6 +332,7 @@ class PersonalFaceBrain:
         self.dossier = OwnerDossierStore(memory_dir=self.memory_dir)
         self.site_knowledge = PublicSiteKnowledgeStore(memory_dir=self.memory_dir)
         self._voice_controller: Any = None
+        self._last_turn_tool_notes: list[str] = []
         self._traces_path: Path | None = (self.memory_dir / "traces.jsonl") if self.memory_dir is not None else None
         self._otlp_endpoint: str | None = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
         self._load_persisted_memory()
@@ -938,7 +946,11 @@ class PersonalFaceBrain:
         messages: list[dict[str, str]] = []
         for t in window:
             role = "assistant" if t.role == "assistant" else "user"
-            messages.append({"role": role, "content": t.text})
+            content = t.text
+            if role == "assistant" and t.tool_notes:
+                notes_str = "; ".join(t.tool_notes)
+                content = f"{content}\n[Tool actions performed on that turn: {notes_str}]".strip()
+            messages.append({"role": role, "content": content})
         if not messages or self.turns[-1].turn_id != current_turn_id:
             messages.append({"role": "user", "content": self.turns[-1].text})
         return messages
@@ -1203,6 +1215,28 @@ class PersonalFaceBrain:
         except Exception:
             pass
 
+    @staticmethod
+    def _summarize_tool_note(name: str, result: Any) -> str:
+        if isinstance(result, dict):
+            status = result.get("status")
+            err = result.get("error") or result.get("message")
+            if err and status in (None, "error", "needs_audio_sample"):
+                return f"{name}->{status or 'error'}: {str(err)[:120]}"
+            if name == "configure_voice":
+                vname = result.get("voice_name") or result.get("voice_id") or ""
+                model = result.get("model_id") or ""
+                return f"configure_voice->{status or 'ok'} ({vname}, {model})"
+            if name == "list_voices":
+                total = result.get("total", len(result.get("voices") or []))
+                return f"list_voices->returned {result.get('count', total)}/{total}"
+            if name in ("design_voice", "clone_owner_voice"):
+                vid = result.get("voice_id") or ""
+                vname = result.get("voice_name") or ""
+                return f"{name}->{status or 'ok'} ({vname or vid})"
+            if status:
+                return f"{name}->{status}"
+        return f"{name}->ok"
+
     async def _call_anthropic(self, system: str, messages: list[dict[str, Any]]) -> str:
         headers = {
             "x-api-key": self._api_key,
@@ -1215,15 +1249,21 @@ class PersonalFaceBrain:
         final_text = ""
         in_tokens = 0
         out_tokens = 0
+        max_rounds = 5
+        turn_tool_notes: list[str] = []
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
-            for _ in range(3):
+            for round_idx in range(max_rounds):
+                is_final_round = round_idx == max_rounds - 1
                 payload: dict[str, Any] = {
                     "model": self.model,
-                    "max_tokens": 512,
+                    "max_tokens": 1024,
                     "system": system,
                     "messages": conv,
                     "tools": tools,
                 }
+                if is_final_round:
+                    # Guarantee a spoken text reply rather than exiting the loop with "".
+                    payload["tool_choice"] = {"type": "none"}
                 resp = await http.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
@@ -1232,11 +1272,13 @@ class PersonalFaceBrain:
                 out_tokens += int(usage.get("output_tokens") or 0)
                 blocks = data.get("content") or []
                 tool_uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
-                if data.get("stop_reason") == "tool_use" and tool_uses:
+                if not is_final_round and data.get("stop_reason") == "tool_use" and tool_uses:
                     conv.append({"role": "assistant", "content": blocks})
                     tool_results: list[dict[str, Any]] = []
                     for tu in tool_uses:
-                        res = await self._execute_tool(str(tu.get("name") or ""), tu.get("input") or {})
+                        tname = str(tu.get("name") or "")
+                        res = await self._execute_tool(tname, tu.get("input") or {})
+                        turn_tool_notes.append(self._summarize_tool_note(tname, res))
                         tool_results.append({
                             "type": "tool_result",
                             "tool_use_id": tu.get("id"),
@@ -1247,6 +1289,9 @@ class PersonalFaceBrain:
                 parts = [str(b.get("text", "")).strip() for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
                 final_text = "\n".join(p for p in parts if p).strip()
                 break
+        if not final_text and turn_tool_notes:
+            final_text = "Done — I ran " + ", ".join(turn_tool_notes) + "."
+        self._last_turn_tool_notes = turn_tool_notes
         await self._emit_live_trace(
             started_ns=started_ns,
             ended_ns=time.time_ns(),
@@ -1311,6 +1356,7 @@ class PersonalFaceBrain:
         self._append_turn(user_turn)
         recalled = self.recall(user_turn_id, limit=5)
 
+        self._last_turn_tool_notes = []
         resolution = await self.inside.process_turn(
             user_text,
             turns_count=len(self.turns),
@@ -1319,10 +1365,12 @@ class PersonalFaceBrain:
             recalled=recalled,
             extra_context={"user_turn_id": user_turn_id},
         )
-        reply_text = resolution.text
+        reply_text = resolution.text.strip() or "I caught that, go ahead."
         used_provider = resolution.provider
         used_model = resolution.model
         rung = resolution.rung
+        tool_notes = tuple(self._last_turn_tool_notes)
+        self._last_turn_tool_notes = []
 
         reply_turn = BrainTurn(
             turn_id=f"turn-{len(self.turns) + 1:06d}-a",
@@ -1332,6 +1380,7 @@ class PersonalFaceBrain:
             reply_to=user_turn_id,
             provider=used_provider,
             rung=rung,
+            tool_notes=tool_notes,
         )
         self._append_turn(reply_turn)
 
