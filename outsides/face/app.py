@@ -82,12 +82,21 @@ def _resolve_auto_client(explicit_client: ZaumOutsideClient | None) -> ZaumOutsi
         audience = str(oi.get("audience") or "zaum-api").strip()
         if not issuer or not trust_domain:
             return None
+        from urllib.parse import urlsplit
+        origin_host = urlsplit(str(cfg.get("origin") or "")).netloc or issuer
+        http = httpx.AsyncClient(
+            base_url=api_url,
+            trust_env=False,
+            timeout=35.0,
+            headers={"Host": origin_host},
+        )
         return ZaumOutsideClient(
             api_url,
             private_key_pem=pem,
             issuer=issuer,
             subject=f"spiffe://{trust_domain}/outside/face",
             audience=audience,
+            http=http,
         )
     except (OSError, json.JSONDecodeError, ValueError):
         return None
