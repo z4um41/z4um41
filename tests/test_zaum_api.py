@@ -154,7 +154,7 @@ def test_openapi_documents_routes_models_and_problem_types():
     with client(application()) as c:
         spec = c.get('/openapi.json', headers=AUTH).json()
     assert spec['openapi'].startswith('3.1')
-    assert set(spec['paths']) == {'/', '/healthz', '/docs', '/openapi.json', '/v1/console', '/v1/model-calls',
+    assert set(spec['paths']) == {'/', '/healthz', '/docs', '/openapi.json', '/v1/console', '/v1/console/traces', '/v1/console/chat', '/v1/model-calls',
         '/v1/model-calls/quote', '/v1/model-calls/pointers', '/v1/funding/spend', '/v1/funding', '/v1/funding/envelopes', '/v1/funding/envelopes/{envelope_id}/notice', '/v1/funding/stop', '/v1/context', '/v1/memory/search', '/v1/tools/{tool}/calls', '/v1/status', '/status', '/v1/identity', '/v1/dialogue', '/v1/dialogue/events', '/v1/beings', '/v1/beings/{being}/birth',
         '/v1/credentials/{name}', '/v1/credentials', '/v1/credentials/{name}/releases', '/v1/outside/action-requests', '/v1/outside/action-requests/{request_id}/decision', '/v1/outside/actions', '/v1/beings/{being}/outside-state',
         '/v1/owner/factory-reset', '/v1/owner/memory/{kind}', '/v1/owner/memory/{kind}/{item_id}', '/v1/owner/export', '/v1/owner/import', '/v1/owner/pairing-qr',

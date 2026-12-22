@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import asyncpg
@@ -112,6 +113,125 @@ async def console_snapshot(
     }
 
 
+def load_face_traces(memory_dir: str | Path | None = None, *, limit: int = 30) -> dict[str, Any]:
+    """Read full, untruncated OpenInference/OTLP spans and recent turns from face memory."""
+    base = Path(memory_dir or os.environ.get("ZAUM_FACE_MEMORY_DIR") or "/data/face_memory")
+    traces_path = base / "traces.jsonl"
+    turns_path = base / "turns.jsonl"
+    voice_cfg_path = base / "voice_config.json"
+
+    spans: list[dict[str, Any]] = []
+    if traces_path.is_file():
+        raw_lines = traces_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for line in raw_lines:
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                env = json.loads(s)
+                span = env["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+                attrs: dict[str, Any] = {}
+                for a in span.get("attributes") or []:
+                    key = a.get("key")
+                    val_dict = a.get("value") or {}
+                    if key and val_dict:
+                        attrs[key] = next(iter(val_dict.values()))
+                latency_ms = float(attrs.get("llm.latency_ms") or 0.0)
+                in_tok = int(attrs.get("llm.token_count.prompt") or 0)
+                out_tok = int(attrs.get("llm.token_count.completion") or 0)
+                tool_notes_raw = attrs.get("llm.tool_notes")
+                tool_notes: list[str] = []
+                if isinstance(tool_notes_raw, str) and tool_notes_raw.strip():
+                    try:
+                        parsed_notes = json.loads(tool_notes_raw)
+                        if isinstance(parsed_notes, list):
+                            tool_notes = [str(n) for n in parsed_notes]
+                    except json.JSONDecodeError:
+                        tool_notes = [tool_notes_raw]
+                output_text = str(attrs.get("output.value") or "")
+                flags: list[str] = []
+                if not output_text.strip():
+                    flags.append("empty_output")
+                if latency_ms >= 4000.0:
+                    flags.append("slow")
+                if any("error" in n.lower() or "403" in n or "failed" in n.lower() for n in tool_notes):
+                    flags.append("tool_error")
+                spans.append({
+                    "trace_id": span.get("traceId", ""),
+                    "name": span.get("name", "presence.live_turn"),
+                    "start_ns": span.get("startTimeUnixNano", ""),
+                    "model": str(attrs.get("llm.model_name") or ""),
+                    "provider": str(attrs.get("llm.provider") or ""),
+                    "decision_point": str(attrs.get("decision.point") or ""),
+                    "recipe": str(attrs.get("context.recipe") or ""),
+                    "latency_ms": latency_ms,
+                    "prompt_tokens": in_tok,
+                    "completion_tokens": out_tok,
+                    "tool_rounds": int(attrs.get("llm.tool_rounds") or 0),
+                    "tool_notes": tool_notes,
+                    "system_prompt": str(attrs.get("llm.system_prompt") or ""),
+                    "input_messages": str(attrs.get("llm.input_messages") or ""),
+                    "output": output_text,
+                    "flags": flags,
+                })
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError, ValueError):
+                continue
+
+    recent_turns: list[dict[str, Any]] = []
+    if turns_path.is_file():
+        for line in turns_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                recent_turns.append(json.loads(s))
+            except json.JSONDecodeError:
+                continue
+
+    voice_cfg: dict[str, Any] = {}
+    if voice_cfg_path.is_file():
+        try:
+            loaded = json.loads(voice_cfg_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(loaded, dict):
+                voice_cfg = loaded
+        except json.JSONDecodeError:
+            voice_cfg = {}
+
+    total_spans = len(spans)
+    error_count = sum(1 for sp in spans if "tool_error" in sp["flags"] or "empty_output" in sp["flags"])
+    slow_count = sum(1 for sp in spans if "slow" in sp["flags"])
+    avg_latency_ms = round(sum(sp["latency_ms"] for sp in spans) / total_spans, 1) if total_spans else 0.0
+    total_in = sum(sp["prompt_tokens"] for sp in spans)
+    total_out = sum(sp["completion_tokens"] for sp in spans)
+
+    issues: list[dict[str, str]] = []
+    for t in reversed(recent_turns):
+        for note in t.get("tool_notes") or []:
+            if "error" in str(note).lower() or "403" in str(note) or "failed" in str(note).lower():
+                issues.append({"kind": "tool_error", "timestamp": str(t.get("timestamp") or ""), "detail": str(note)})
+    for sp in reversed(spans):
+        if "empty_output" in sp["flags"]:
+            issues.append({"kind": "empty_output", "timestamp": sp["start_ns"], "detail": f"{sp['model']} returned empty reply ({sp['latency_ms']} ms)"})
+        elif "slow" in sp["flags"]:
+            issues.append({"kind": "slow_turn", "timestamp": sp["start_ns"], "detail": f"{sp['model']} took {sp['latency_ms']} ms ({sp['completion_tokens']} out tok)"})
+
+    shown = list(reversed(spans[-max(1, int(limit)):]))
+    return {
+        "summary": {
+            "total_spans": total_spans,
+            "error_count": error_count,
+            "slow_count": slow_count,
+            "avg_latency_ms": avg_latency_ms,
+            "total_prompt_tokens": total_in,
+            "total_completion_tokens": total_out,
+        },
+        "voice_config": voice_cfg,
+        "issues": issues[:20],
+        "spans": shown,
+        "recent_turns": list(reversed(recent_turns[-20:])),
+    }
+
+
 def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
     initial_json = json.dumps(snapshot).replace("</", "<\\/") if snapshot is not None else "null"
     html = f"""<!doctype html>
@@ -203,6 +323,25 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   <section>
     <h2>Recent Outside Receipts</h2>
     <div id="receipts-list"></div>
+  </section>
+
+  <section style="grid-column: 1 / -1;">
+    <h2>On-Page Chat &amp; Live Diagnostics</h2>
+    <div style="display:grid; grid-template-columns: 1fr 1.4fr; gap:16px; align-items:start;">
+      <div>
+        <div id="admin-chat-log" class="card" style="max-height:360px; overflow-y:auto; margin-bottom:8px;"></div>
+        <div style="display:flex; gap:8px;">
+          <input id="admin-chat-input" type="text" placeholder="Message the system directly..." style="flex:1; background:#0d1117; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:13px;" />
+          <button id="admin-chat-send" class="ok">Send</button>
+        </div>
+        <div id="admin-readiness" style="margin-top:12px;"></div>
+      </div>
+      <div>
+        <div id="trace-summary" class="spend-bar" style="margin-bottom:10px;">Loading traces...</div>
+        <div id="issues-list" style="margin-bottom:10px;"></div>
+        <div id="traces-list" style="max-height:460px; overflow-y:auto;"></div>
+      </div>
+    </div>
   </section>
 </main>
 <script>
@@ -345,12 +484,86 @@ async function showPairingQr() {{
     modal.classList.remove('open');
   }}
 }}
+async function loadTraces() {{
+  try {{
+    const data = await apiJson('/v1/console/traces?limit=25');
+    renderTraces(data);
+  }} catch (e) {{
+    document.getElementById('trace-summary').textContent = 'Traces unavailable';
+  }}
+}}
+function renderTraces(data) {{
+  if (!data) return;
+  const s = data.summary || {{}};
+  document.getElementById('trace-summary').innerHTML =
+    '<span class="pill">Spans: <strong>' + esc(s.total_spans || 0) + '</strong></span>' +
+    '<span class="pill">Errors: <strong style="color:' + (s.error_count > 0 ? 'var(--bad)' : 'var(--ok)') + '">' + esc(s.error_count || 0) + '</strong></span>' +
+    '<span class="pill">Slow (&ge;4s): <strong style="color:' + (s.slow_count > 0 ? 'var(--warn)' : 'var(--ok)') + '">' + esc(s.slow_count || 0) + '</strong></span>' +
+    '<span class="pill">Avg: <strong>' + esc(s.avg_latency_ms || 0) + ' ms</strong></span>' +
+    '<span class="pill">Tokens: <strong>' + esc(s.total_prompt_tokens || 0) + ' / ' + esc(s.total_completion_tokens || 0) + '</strong></span>';
+
+  const vc = data.voice_config || {{}};
+  document.getElementById('admin-readiness').innerHTML =
+    '<div class="card mono muted">Active voice: ' + esc(vc.voice_name || vc.voice_id || 'default') +
+    ' | Model: ' + esc(vc.model_id || 'default') +
+    ' | v3 tags: ' + (vc.v3_audio_tags_active ? 'on' : 'off') + '</div>';
+
+  const issues = data.issues || [];
+  document.getElementById('issues-list').innerHTML = issues.length
+    ? issues.slice(0, 6).map(i => '<div class="card" style="border-color:var(--warn); margin-bottom:6px;"><strong style="color:var(--warn);">' + esc(i.kind) + '</strong> <span class="muted mono">' + esc(i.timestamp) + '</span><div class="mono" style="margin-top:4px; white-space:pre-wrap;">' + esc(i.detail) + '</div></div>').join('')
+    : '<div class="muted" style="margin-bottom:6px;">No recent tool errors, empty replies, or slow turns detected.</div>';
+
+  const spans = data.spans || [];
+  document.getElementById('traces-list').innerHTML = spans.map(sp => {{
+    const badge = (sp.flags && sp.flags.length) ? ' <span style="color:var(--warn);">[' + esc(sp.flags.join(', ')) + ']</span>' : '';
+    const notes = (sp.tool_notes && sp.tool_notes.length) ? '<div class="mono" style="color:var(--warn); margin:4px 0;">Tools: ' + esc(sp.tool_notes.join(' | ')) + '</div>' : '';
+    return '<details class="card" style="margin-bottom:6px;"><summary class="mono" style="cursor:pointer;"><strong>' + esc(sp.latency_ms) + 'ms</strong> | ' + esc(sp.model) + ' | in ' + esc(sp.prompt_tokens) + ' / out ' + esc(sp.completion_tokens) + badge + '<div class="muted" style="margin-top:3px;">' + esc((sp.output || '').slice(0, 140)) + '</div></summary>' +
+      notes +
+      '<div class="muted" style="margin-top:6px;">Output:</div><pre class="mono" style="white-space:pre-wrap; margin:4px 0;">' + esc(sp.output) + '</pre>' +
+      '<div class="muted" style="margin-top:6px;">System Prompt (full, untruncated):</div><pre class="mono" style="white-space:pre-wrap; margin:4px 0; max-height:240px; overflow:auto;">' + esc(sp.system_prompt) + '</pre>' +
+      '<div class="muted" style="margin-top:6px;">Input Messages (full, untruncated):</div><pre class="mono" style="white-space:pre-wrap; margin:4px 0; max-height:240px; overflow:auto;">' + esc(sp.input_messages) + '</pre>' +
+      '</details>';
+  }}).join('') || '<div class="muted">No trace spans recorded yet.</div>';
+
+  const chatLog = document.getElementById('admin-chat-log');
+  if (chatLog && !chatLog.dataset.seeded) {{
+    const turns = (data.recent_turns || []).slice().reverse().slice(-8);
+    chatLog.innerHTML = turns.map(t => '<div style="margin-bottom:8px;"><strong style="color:' + (t.role === 'user' ? 'var(--accent)' : 'var(--ok)') + '">' + esc(t.role) + ':</strong> ' + esc(t.text) + ((t.tool_notes && t.tool_notes.length) ? '<div class="mono muted" style="font-size:11px;">' + esc(t.tool_notes.join(' | ')) + '</div>' : '') + '</div>').join('') || '<div class="muted">Say something to start chatting with the system.</div>';
+    chatLog.scrollTop = chatLog.scrollHeight;
+    chatLog.dataset.seeded = '1';
+  }}
+}}
+async function sendAdminChat() {{
+  const input = document.getElementById('admin-chat-input');
+  const btn = document.getElementById('admin-chat-send');
+  const log = document.getElementById('admin-chat-log');
+  const text = (input.value || '').trim();
+  if (!text) return;
+  input.value = '';
+  btn.disabled = true;
+  log.innerHTML += '<div style="margin-bottom:8px;"><strong style="color:var(--accent);">user:</strong> ' + esc(text) + '</div>';
+  log.scrollTop = log.scrollHeight;
+  try {{
+    const res = await apiJson('/v1/console/chat', {{method: 'POST', body: JSON.stringify({{message: text}})}});
+    const reply = (res && res.reply) || '';
+    log.innerHTML += '<div style="margin-bottom:8px;"><strong style="color:var(--ok);">assistant:</strong> ' + esc(reply) + '</div>';
+    log.scrollTop = log.scrollHeight;
+    await loadTraces();
+  }} catch (e) {{
+    log.innerHTML += '<div style="margin-bottom:8px; color:var(--bad);"><strong>error:</strong> ' + esc(e.message || e) + '</div>';
+  }} finally {{
+    btn.disabled = false;
+  }}
+}}
+document.getElementById('admin-chat-send').addEventListener('click', sendAdminChat);
+document.getElementById('admin-chat-input').addEventListener('keydown', (e) => {{ if (e.key === 'Enter') sendAdminChat(); }});
 document.getElementById('pair-qr-btn').addEventListener('click', showPairingQr);
 document.getElementById('qr-close-btn').addEventListener('click', () => document.getElementById('qr-modal').classList.remove('open'));
 document.getElementById('qr-modal').addEventListener('click', (e) => {{ if (e.target.id === 'qr-modal') e.target.classList.remove('open'); }});
-document.getElementById('refresh-btn').addEventListener('click', refresh);
+document.getElementById('refresh-btn').addEventListener('click', () => {{ refresh(); loadTraces(); }});
 document.getElementById('export-btn').addEventListener('click', exportKit);
 if (STATE) {{ render(); }} else {{ refresh(); }}
+loadTraces();
 </script>
 </body>
 </html>"""
