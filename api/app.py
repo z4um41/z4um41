@@ -727,7 +727,7 @@ def create_app(*, startup=lifespan):
                     [{'OutsideSVID': []}] if path in ('/v1/identity', '/v1/dialogue/events', '/v1/outside/action-requests', '/v1/outside/actions') or path.startswith('/v1/credentials/') or (path == '/v1/dialogue' and operation is operations.get('post')) or (path == '/v1/credentials' and operation is operations.get('put')) else
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
-                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/', '/v1/witness/')) or path in ('/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
+                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/', '/v1/witness/', '/v1/console/')) or path in ('/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
                     [{'OutsideSVID': []}, {}] if path in ('/v1/credentials', '/v1/soma/observations') else
                     [{'MatrixToken': []}, {}] if path in ('/v1/funding', '/v1/beings/{being}/outside-state', '/v1/soma/state') else
                     [{'MatrixToken': []}, {}, {'HomeserverToken': []}, {'OutsideSVID': []}])
