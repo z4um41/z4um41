@@ -1293,7 +1293,7 @@ class PersonalFaceBrain:
                         tool_results.append({
                             "type": "tool_result",
                             "tool_use_id": tu.get("id"),
-                            "content": json.dumps(res)[:12000],
+                            "content": json.dumps(res),
                         })
                     conv.append({"role": "user", "content": tool_results})
                     continue
