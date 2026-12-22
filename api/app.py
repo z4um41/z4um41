@@ -377,6 +377,41 @@ def create_app(*, startup=lifespan):
         from fastapi.responses import JSONResponse
         return JSONResponse(snap, headers={'Cache-Control': 'no-store'})
 
+    @app.get('/v1/console/traces', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_console_traces(request: Request, limit: int = 25):
+        require(request, 'owner')
+        data = ui.load_face_traces(limit=max(1, min(limit, 100)))
+        from fastapi.responses import JSONResponse
+        return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/v1/console/chat', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_console_chat(request: Request):
+        require(request, 'owner')
+        body = await request.json()
+        message = str(body.get('message') or '').strip()
+        if not message:
+            raise Failure(400, 'console-chat', 'message is required')
+        face_internal = os.environ.get('ZAUM_FACE_INTERNAL_URL', 'http://face-outside:8090').rstrip('/')
+        fwd_headers: dict[str, str] = {}
+        if request.headers.get('authorization'):
+            fwd_headers['Authorization'] = request.headers['authorization']
+        if request.headers.get('cookie'):
+            fwd_headers['Cookie'] = request.headers['cookie']
+        async with httpx.AsyncClient(timeout=60.0) as client_http:
+            sess_res = await client_http.post(f'{face_internal}/v1/face/voice-session', headers=fwd_headers, json={})
+            sess_res.raise_for_status()
+            token = (sess_res.json() or {}).get('token', '')
+            chat_res = await client_http.post(
+                f'{face_internal}/v1/face/chat/completions',
+                headers={'Authorization': f'Bearer {token}'},
+                json={'model': 'zaum-outside', 'stream': False, 'messages': [{'role': 'user', 'content': message}]},
+            )
+            chat_res.raise_for_status()
+            choices = (chat_res.json() or {}).get('choices') or []
+            reply = ((choices[0].get('message') or {}).get('content') or '') if choices else ''
+        from fastapi.responses import JSONResponse
+        return JSONResponse({'reply': reply}, headers={'Cache-Control': 'no-store'})
+
     @app.get('/', response_class=HTMLResponse, dependencies=[Depends(principal)])
     async def owner_console_html(request: Request):
         require(request, 'owner')
