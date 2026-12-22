@@ -1172,6 +1172,8 @@ class PersonalFaceBrain:
         output: str,
         prompt_tokens: int,
         completion_tokens: int,
+        tool_notes: Sequence[str] = (),
+        tool_rounds: int = 0,
     ) -> None:
         """Best-effort OpenInference/OTLP JSON span writer (strictly severed from apis.*)."""
         attrs = [
@@ -1183,12 +1185,15 @@ class PersonalFaceBrain:
             {"key": "llm.provider", "value": {"stringValue": "anthropic"}},
             {"key": "llm.model_name", "value": {"stringValue": self.model}},
             {"key": "llm.system_prompt", "value": {"stringValue": system}},
-            {"key": "llm.input_messages", "value": {"stringValue": json.dumps(list(messages), default=str)[:8000]}},
+            {"key": "llm.input_messages", "value": {"stringValue": json.dumps(list(messages), default=str)}},
             {"key": "output.value", "value": {"stringValue": output}},
             {"key": "llm.token_count.prompt", "value": {"intValue": str(prompt_tokens)}},
             {"key": "llm.token_count.completion", "value": {"intValue": str(completion_tokens)}},
             {"key": "llm.latency_ms", "value": {"doubleValue": round((ended_ns - started_ns) / 1_000_000, 1)}},
+            {"key": "llm.tool_rounds", "value": {"intValue": str(tool_rounds)}},
         ]
+        if tool_notes:
+            attrs.append({"key": "llm.tool_notes", "value": {"stringValue": json.dumps(list(tool_notes), ensure_ascii=False)}})
         envelope = {
             "resourceSpans": [{
                 "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "zaum-presence"}}]},
@@ -1302,10 +1307,12 @@ class PersonalFaceBrain:
             started_ns=started_ns,
             ended_ns=time.time_ns(),
             system=system,
-            messages=messages,
+            messages=conv,
             output=final_text,
             prompt_tokens=in_tokens,
             completion_tokens=out_tokens,
+            tool_notes=turn_tool_notes,
+            tool_rounds=len(turn_tool_notes),
         )
         return final_text
 
