@@ -39,6 +39,9 @@ services:
       ZAUM_DOMAIN: ${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
       ZAUM_WITNESS_WRITER: daemon
       ZAUM_FACE_URL: https://${ZAUM_DOMAIN:?Set ZAUM_DOMAIN in .env}
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      ZAUM_OWNER_SSO_EMAILS: ${ZAUM_OWNER_SSO_EMAILS:-}
     ports: !override
       - "127.0.0.1:8000:8000"
     healthcheck:
