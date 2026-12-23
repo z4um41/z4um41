@@ -50,6 +50,12 @@ services:
   witness:
     restart: unless-stopped
 
+  prime-inside:
+    restart: unless-stopped
+
+  face-inside:
+    restart: unless-stopped
+
   face-outside:
     restart: unless-stopped
     environment:
