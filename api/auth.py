@@ -23,7 +23,8 @@ class Authentication:
                  owner_login, owner_nodes=(), hs_token, timeout_s, outside=None,
                  allow_insecure_local_homeserver: bool = False,
                  owner_auth_mode: str = 'tailscale',
-                 owner_token: str | None = None):
+                 owner_token: str | None = None,
+                 session_verifier=None):
         parsed = urlsplit(homeserver)
         valid_scheme = parsed.scheme == 'https' or (
             allow_insecure_local_homeserver and parsed.scheme == 'http' and bool(parsed.netloc)
@@ -42,6 +43,7 @@ class Authentication:
         self.owner_login, self.owner_nodes = owner_login, set(owner_nodes)
         self.hs_token, self.timeout = hs_token, timeout_s
         self.owner_auth_mode, self.owner_token = owner_auth_mode, owner_token
+        self.session_verifier = session_verifier
 
     async def authenticate(self, request):
         headers = request.headers.getlist('authorization')
@@ -72,6 +74,10 @@ class Authentication:
             if not isinstance(user, str) or user not in insides or data.get('is_guest') is True:
                 raise Failure(403, 'inside-registration', 'Matrix user is not a registered inside', cause='no_grant')
             return Principal('inside', user, insides[user])
+        if self.session_verifier is not None and request.cookies:
+            email = self.session_verifier(request.cookies)
+            if email:
+                return Principal('owner', email)
         if self.owner_auth_mode != 'tailscale':
             raise Failure(401, 'credentials', 'Authorization credential is required', cause='unknown_token')
         # Owner: direct socket peer only. Uvicorn proxy headers MUST be disabled.

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager, nullcontext, suppress
 import asyncio
 from datetime import datetime
 import json
+import secrets
 from decimal import Decimal
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ from . import tools as broker
 from . import memory as memory_reads, context as context_reads
 from .schemas import OutsideIdentity, MemoryTool, MemorySearch, MemoryResult, MemoryToolResult, ContextResult, ContextAccess
 from .problems import Problem, Failure, response, event
-from . import connectors, gate, custody, owner_ops, qr, soma, ui
+from . import connectors, gate, custody, owner_ops, qr, soma, sso, ui
 from witness.disclosure import export_disclosure
 from witness.store import WitnessStore
 from witness.verify import VerificationError, verify_bundle
@@ -65,12 +66,14 @@ async def lifespan(app):
             raise ValueError('Import registrations to api.beings and remove insides/dialogue.pairs from config')
         pairs = await app.state.beings.pairs()
         owner_token = (credentials / 'owner-token').read_text().strip() if owner_auth_mode == 'bearer_token' else None
+        app.state.sso = sso.OwnerSSO.from_env(origin=config['origin'], fallback_email=config.get('owner_login', ''))
         app.state.auth = Authentication(matrix_http=http, tailscale_http=tail if owner_auth_mode == 'tailscale' else None,
             homeserver=config['homeserver'], insides=app.state.beings, owner_login=config['owner_login'],
             owner_nodes=config.get('owner_nodes', ()), hs_token=(credentials / 'hs-token').read_text().strip(),
             timeout_s=config['identity_timeout_s'],
             allow_insecure_local_homeserver=bool(config.get('allow_insecure_local_homeserver', False)),
-            owner_auth_mode=owner_auth_mode, owner_token=owner_token)
+            owner_auth_mode=owner_auth_mode, owner_token=owner_token,
+            session_verifier=(app.state.sso.verify_request_cookies if app.state.sso is not None else None))
         app.state.http = http
         dialogue_settings = pair_dialogue.Settings.model_validate({**config['dialogue'], 'pairs': pairs})
         if any(pair.indexer != runtime_config.installation()['memory']['matrix_id']
@@ -412,9 +415,70 @@ def create_app(*, startup=lifespan):
         from fastapi.responses import JSONResponse
         return JSONResponse({'reply': reply}, headers={'Cache-Control': 'no-store'})
 
-    @app.get('/', response_class=HTMLResponse, dependencies=[Depends(principal)])
+    @app.get('/auth/login', response_class=HTMLResponse)
+    async def owner_sso_login():
+        provider = getattr(app.state, 'sso', None)
+        if provider is None:
+            return sso.render_login_html(error='Google Sign-In is not configured on this installation.')
+        from starlette.responses import RedirectResponse
+        state = provider.new_state()
+        resp = RedirectResponse(url=provider.build_login_url(state=state), status_code=302)
+        resp.set_cookie(
+            sso.STATE_COOKIE,
+            state,
+            max_age=600,
+            httponly=True,
+            secure=provider.origin.startswith('https://'),
+            samesite='lax',
+            path='/',
+        )
+        return resp
+
+    @app.get('/auth/callback', response_class=HTMLResponse)
+    async def owner_sso_callback(request: Request, code: str = '', state: str = ''):
+        provider = getattr(app.state, 'sso', None)
+        if provider is None:
+            return sso.render_login_html(error='Google Sign-In is not configured.')
+        expected_state = request.cookies.get(sso.STATE_COOKIE, '')
+        if not code or not state or not expected_state or not secrets.compare_digest(state, expected_state):
+            return sso.render_login_html(error='Invalid or expired sign-in state. Please try again.')
+        try:
+            email = await provider.exchange_and_verify(code)
+        except Exception as exc:
+            return sso.render_login_html(error=f'Sign-in failed: {exc}')
+        from starlette.responses import RedirectResponse
+        session_jwt = provider.mint_session_cookie(email)
+        resp = RedirectResponse(url='/', status_code=302)
+        resp.delete_cookie(sso.STATE_COOKIE, path='/')
+        resp.set_cookie(
+            sso.SESSION_COOKIE,
+            session_jwt,
+            max_age=sso.SESSION_TTL_S,
+            httponly=True,
+            secure=provider.origin.startswith('https://'),
+            samesite='lax',
+            path='/',
+        )
+        return resp
+
+    @app.post('/auth/logout')
+    async def owner_sso_logout():
+        from starlette.responses import JSONResponse
+        resp = JSONResponse({'status': 'signed_out'}, headers={'Cache-Control': 'no-store'})
+        resp.delete_cookie(sso.SESSION_COOKIE, path='/')
+        return resp
+
+    @app.get('/', response_class=HTMLResponse)
     async def owner_console_html(request: Request):
-        require(request, 'owner')
+        try:
+            person = await app.state.auth.authenticate(request)
+            request.state.principal = person
+            require(request, 'owner')
+        except Failure:
+            accept = (request.headers.get('accept') or '').lower()
+            if getattr(app.state, 'sso', None) is not None and 'text/html' in accept:
+                return sso.render_login_html()
+            raise
         snap = await ui.console_snapshot(
             app.state.pool,
             custody_store=getattr(app.state, 'custody', None),
@@ -723,7 +787,7 @@ def create_app(*, startup=lifespan):
                 if not isinstance(operation, dict):
                     continue
                 operation['x-owner-authentication'] = 'Direct tailnet socket peer verified by tailscaled; approved owner devices only. No identity header is accepted.'
-                operation['security'] = ([] if path == '/healthz' else
+                operation['security'] = ([] if path in ('/healthz', '/auth/login', '/auth/callback', '/auth/logout') else
                     [{'OutsideSVID': []}] if path in ('/v1/identity', '/v1/dialogue/events', '/v1/outside/action-requests', '/v1/outside/actions') or path.startswith('/v1/credentials/') or (path == '/v1/dialogue' and operation is operations.get('post')) or (path == '/v1/credentials' and operation is operations.get('put')) else
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
