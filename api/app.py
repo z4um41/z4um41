@@ -139,7 +139,17 @@ def create_app(*, startup=lifespan):
             origin = app.state.origin
             if request.headers.get('host') != urlsplit(origin).netloc:
                 raise Failure(400, 'host', 'Request Host does not match this API')
-            if request.url.path != '/healthz':
+            public_sso_paths = ('/auth/login', '/auth/callback', '/auth/logout')
+            accept_html = 'text/html' in (request.headers.get('accept') or '').lower()
+            sso_enabled = getattr(app.state, 'sso', None) is not None
+            if request.url.path == '/healthz' or request.url.path in public_sso_paths:
+                if (request.url.path == '/auth/logout' and request.method not in ('GET', 'HEAD', 'OPTIONS')
+                        and request.headers.get('origin') not in (None, origin)):
+                    raise Failure(403, 'origin', 'Owner mutation has a foreign browser origin', cause='no_grant')
+            elif request.url.path == '/' and request.method == 'GET' and sso_enabled and accept_html:
+                # Let owner_console_html render the Google Sign-In page on unauthenticated HTML visits.
+                pass
+            else:
                 request.state.principal = await app.state.auth.authenticate(request)
                 if (request.state.principal.kind == 'owner' and request.method not in ('GET', 'HEAD', 'OPTIONS')
                         and request.headers.get('origin') not in (None, origin)):
