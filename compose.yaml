@@ -117,12 +117,21 @@ services:
   prime-inside:
     build: .
     depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      synapse:
+        condition: service_healthy
       zaum-api:
         condition: service_started
-    entrypoint: ["python", "-c", "import time; print('prime-inside ready', flush=True); time.sleep(3600)"]
+    entrypoint: ["python", "-m", "inside.loop", "--being", "prime", "--tick-s", "${ZAUM_PRIME_TICK_S:-15}"]
     environment:
       ZAUM_API_URL: http://zaum-api:8000
       ZAUM_BEING: prime
+      ZAUM_FACE_MEMORY_DIR: /data/face_memory
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
 
   prime-outside:
     build: .
@@ -136,12 +145,21 @@ services:
   face-inside:
     build: .
     depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      synapse:
+        condition: service_healthy
       zaum-api:
         condition: service_started
-    entrypoint: ["python", "-c", "import time; print('face-inside ready', flush=True); time.sleep(3600)"]
+    entrypoint: ["python", "-m", "inside.loop", "--being", "face", "--tick-s", "${ZAUM_FACE_INSIDE_TICK_S:-10}"]
     environment:
       ZAUM_API_URL: http://zaum-api:8000
       ZAUM_BEING: face
+      ZAUM_FACE_MEMORY_DIR: /data/face_memory
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
 
   face-outside:
     build: .
