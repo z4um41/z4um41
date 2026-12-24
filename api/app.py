@@ -764,6 +764,64 @@ def create_app(*, startup=lifespan):
         event('witness-records-listed', status=200, actor=person.subject)
         return {'records': records}
 
+    @app.get('/v1/witness/pinch', response_model=dict, dependencies=[Depends(principal)])
+    async def pinch_witness(
+        request: Request,
+        result: Response,
+        kind: str | None = None,
+        record_id: str | None = None,
+        limit: int = Query(default=5, ge=1, le=20),
+    ):
+        """Verify recent or targeted 3d witness records (Ed25519, salted leaf, Merkle path, Bitcoin OTS)."""
+        person = require(request, 'owner', 'inside', 'outside')
+        store = require_witness()
+        from witness.pinch import pinch_self
+        report = await asyncio.to_thread(pinch_self, store.root, kind=kind, record_id=record_id, limit=limit)
+        result.headers['Cache-Control'] = 'no-store'
+        event('witness-pinched', status=200, actor=person.subject)
+        return report
+
+    @app.post('/v1/witness/receipts', response_model=dict, status_code=201, dependencies=[Depends(principal)])
+    async def record_witness_receipt(request: Request, result: Response):
+        """Commit an auth/validation attempt receipt into 3d for permanent timestamping."""
+        person = require(request, 'owner', 'inside', 'outside')
+        body = await request.json()
+        kind = str(body.get('kind') or 'auth_validation').strip()
+        record_id = str(body.get('record_id') or '').strip()
+        outcome = str(body.get('outcome') or '').strip()
+        if not record_id or outcome not in ('ok', 'denied', 'error'):
+            raise Failure(422, 'witness-receipt', 'record_id and outcome (ok|denied|error) are required')
+        from datetime import timezone as _tz
+        recorded_at = datetime.now(_tz.utc).isoformat()
+        record = {
+            'id': record_id,
+            'kind': kind,
+            'record_id': record_id,
+            'being': person.being,
+            'actor_kind': person.kind,
+            'actor': person.subject,
+            'provider': str(body.get('provider') or ''),
+            'outcome': outcome,
+            'detail': str(body.get('detail') or ''),
+            'occurred_at': str(body.get('occurred_at') or recorded_at),
+            'recorded_at': recorded_at,
+        }
+        store = require_witness()
+        commit, _ = await asyncio.to_thread(store.commit_tick, [record])
+        commit_hash = commit.get('commit_hash')
+        merkle_root = (commit.get('commit_body') or {}).get('merkle_root')
+        result.headers['Cache-Control'] = 'no-store'
+        event('witness-receipt-recorded', status=201, actor=person.subject)
+        return {
+            'kind': kind,
+            'record_id': record_id,
+            'being': person.being,
+            'outcome': outcome,
+            'commit_hash': commit_hash,
+            'merkle_root': merkle_root,
+            'recorded_at': recorded_at,
+        }
+
     @app.post('/v1/witness/disclose', response_model=dict, dependencies=[Depends(principal)])
     async def disclose_witness_record(body: WitnessDisclosure, request: Request, result: Response):
         """Return one entry with its salt and Merkle path, checked by the same verifier a reader runs."""
@@ -801,6 +859,7 @@ def create_app(*, startup=lifespan):
                     [{'OutsideSVID': []}] if path in ('/v1/identity', '/v1/dialogue/events', '/v1/outside/action-requests', '/v1/outside/actions') or path.startswith('/v1/credentials/') or (path == '/v1/dialogue' and operation is operations.get('post')) or (path == '/v1/credentials' and operation is operations.get('put')) else
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
+                    [{'MatrixToken': []}, {'OutsideSVID': []}, {}] if path in ('/v1/witness/pinch', '/v1/witness/receipts') else
                     [{}] if path.startswith(('/v1/funding/', '/v1/owner/', '/v1/witness/', '/v1/console/')) or path in ('/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
                     [{'OutsideSVID': []}, {}] if path in ('/v1/credentials', '/v1/soma/observations') else
                     [{'MatrixToken': []}, {}] if path in ('/v1/funding', '/v1/beings/{being}/outside-state', '/v1/soma/state') else

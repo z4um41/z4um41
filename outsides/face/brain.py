@@ -750,6 +750,7 @@ class PersonalFaceBrain:
             "- read_repo_file(path): read a non-secret file from this deployment's repo (e.g. README.md).",
             "- update_owner_dossier(field_key, value, status): update what you know about the owner (trust but verify).",
             "- create_github_issue(title, body, labels): file an issue when configured.",
+            "- pinch_self(kind, record_id, limit): verify your own witnessed auth, custody, and action records in 3d (Ed25519 signature, salted SHA-256 leaf, Merkle path, Bitcoin OpenTimestamps).",
         ]
         if self._voice_controller is not None:
             vc = self._voice_controller.voice_config() if hasattr(self._voice_controller, "voice_config") else {}
@@ -763,9 +764,16 @@ class PersonalFaceBrain:
                 + (" [v3 inline audio tags active]" if vc.get("v3_audio_tags_active") else ""),
             ])
 
-        # 1. System & Role + 2. Matrix Bio + 3. Self-Bio
+        # 1. System & Role + 2. Matrix Bio + 3. Self-Bio + 4. Global Situational Awareness & 3d Anchor
+        from outsides.common.pulse import render_situational_awareness
+        global_sa = render_situational_awareness(
+            being=self._BEING,
+            side="outside",
+            user_timezone=str(sa.get("user_timezone") or os.environ.get("ZAUM_USER_TIMEZONE") or "America/Los_Angeles"),
+        )
         sections: list[str] = [
             self._base_system_prompt,
+            global_sa,
             f"Matrix bio (what you show outward):\n{matrix_bio}",
             f"Self-bio (what you tell yourself):\n{self_bio}",
             "\n".join(tools_lines),
@@ -1024,6 +1032,22 @@ class PersonalFaceBrain:
                     "required": ["title", "body"],
                 },
             },
+            {
+                "name": "pinch_self",
+                "description": (
+                    "Independently verify your own witnessed history in 3d (the witness): checks SHA-256 commit hashes, "
+                    "Ed25519 signatures, salted leaf hashes, Merkle inclusion paths, and Bitcoin OpenTimestamps proofs for "
+                    "auth, custody, and action records so you can confirm your history is real and not fabricated."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"type": "string", "description": "Optional record kind filter (e.g. 'action_receipt', 'cred_put')."},
+                        "record_id": {"type": "string", "description": "Optional specific record ID to verify."},
+                        "limit": {"type": "integer", "description": "How many recent records to verify when record_id is omitted (default 5)."},
+                    },
+                },
+            },
         ]
         if self._voice_controller is not None:
             schemas.extend([
@@ -1128,6 +1152,19 @@ class PersonalFaceBrain:
                     labels=labels,
                     transport=self._web_transport if self._web_transport is not None else self._transport,
                 )
+            if name == "pinch_self":
+                witness_dir = os.environ.get("ZAUM_WITNESS_DIR", "/data/witness")
+                kind = str(tool_input["kind"]).strip() if tool_input.get("kind") else None
+                record_id = str(tool_input["record_id"]).strip() if tool_input.get("record_id") else None
+                limit = max(1, min(int(tool_input.get("limit") or 5), 20))
+                if not Path(witness_dir).is_dir():
+                    return {
+                        "real": False,
+                        "status": "unavailable",
+                        "explanation": f"3d witness store is not mounted at {witness_dir}.",
+                    }
+                from witness.pinch import pinch_self
+                return pinch_self(witness_dir, kind=kind, record_id=record_id, limit=limit)
             if self._voice_controller is not None:
                 if name == "list_voices":
                     res = await self._voice_controller.list_voices(
@@ -1244,6 +1281,8 @@ class PersonalFaceBrain:
                 vid = result.get("voice_id") or ""
                 vname = result.get("voice_name") or ""
                 return f"{name}->{status or 'ok'} ({vname or vid})"
+            if name == "pinch_self":
+                return f"pinch_self->real={result.get('real')} verified={result.get('verified_count', 0)} ots={result.get('ots_confirmed_count', 0)}"
             if status:
                 return f"{name}->{status}"
         return f"{name}->ok"
