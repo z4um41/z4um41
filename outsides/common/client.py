@@ -205,3 +205,38 @@ class ZaumOutsideClient:
 
     async def call_model(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self.request("POST", "/v1/model-calls", json_body=payload)
+
+    async def record_witness_receipt(
+        self,
+        *,
+        record_id: str | None = None,
+        kind: str = "auth_validation",
+        outcome: str = "ok",
+        provider: str = "",
+        detail: str = "",
+        occurred_at: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "record_id": record_id or f"auth-{uuid.uuid4().hex}",
+            "kind": kind,
+            "outcome": outcome,
+            "provider": provider,
+            "detail": detail,
+        }
+        if occurred_at is not None:
+            payload["occurred_at"] = occurred_at
+        return await self.request("POST", "/v1/witness/receipts", json_body=payload)
+
+    async def pinch_self(
+        self,
+        *,
+        kind: str | None = None,
+        record_id: str | None = None,
+        limit: int = 5,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"limit": limit}
+        if kind is not None:
+            params["kind"] = kind
+        if record_id is not None:
+            params["record_id"] = record_id
+        return await self.request("GET", "/v1/witness/pinch", params=params)

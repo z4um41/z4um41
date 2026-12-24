@@ -32,6 +32,8 @@ from typing import Any
 import asyncpg
 import httpx
 
+from outsides.common.pulse import make_pulse, save_pulse_atomic
+
 log = logging.getLogger("zaum.inside.loop")
 
 
@@ -51,10 +53,7 @@ def _load_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
 
 
 def _save_json_atomic(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    save_pulse_atomic(path, payload)
 
 
 class InsideLoop:
@@ -184,6 +183,27 @@ class InsideLoop:
                 log.warning("skipping unreadable trace line: %s", exc)
         return findings
 
+    def _persist_state(self) -> dict[str, Any]:
+        pulse = make_pulse(
+            being=self.being,
+            side="inside",
+            status=str(self.state.get("status") or "unknown"),
+            cadence_s=self.tick_s,
+            ticks=int(self.state.get("ticks") or 0),
+            started_at=str(self.state.get("started_at") or _utc_now()),
+            last_tick_at=self.state.get("last_tick_at"),
+            last_sync_at=self.state.get("last_tick_at") if self.state.get("status") == "awake" else self.state.get("last_sync_at"),
+            last_event_at=self.state.get("last_event_at"),
+            cursor=self.state.get("last_event_id"),
+            summary=self.state.get("room"),
+            reports_since_wake=int(self.state.get("events_seen") or 0),
+            last_error=self.state.get("last_error"),
+            consecutive_errors=1 if self.state.get("last_error") else 0,
+        )
+        merged = {**self.state, **pulse}
+        _save_json_atomic(self.state_path, merged)
+        return merged
+
     async def tick(
         self,
         *,
@@ -198,8 +218,7 @@ class InsideLoop:
 
         if active_pair is None:
             self.state["status"] = "waiting_for_registration"
-            _save_json_atomic(self.state_path, self.state)
-            return self.state
+            return self._persist_state()
 
         room_id = active_pair["room"]
         inside_id = active_pair["inside"]
@@ -288,8 +307,7 @@ class InsideLoop:
                 if delivered:
                     self.state["proposals_sent"] = int(self.state.get("proposals_sent") or 0) + 1
 
-        _save_json_atomic(self.state_path, self.state)
-        return self.state
+        return self._persist_state()
 
     async def run_forever(self) -> None:
         log.info("starting %s-inside loop (tick=%ss)", self.being, self.tick_s)
