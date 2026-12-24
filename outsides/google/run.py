@@ -60,14 +60,21 @@ class GoogleOutside:
             self.store.set("gmail.history", str(google.profile()["historyId"]))
             return 0
         ids, latest = google.added(start)
+        posted = 0
         for mid in ids:
+            seen_key = f"gmail.seen.{mid}"
+            if self.store.get(seen_key) is not None:
+                continue
             raw = google.raw(mid)
             if raw is None:
+                self.store.set(seen_key, "missing")
                 continue
             ev = mail_event(raw, account=self.account, id=mid, text_chars=self.text_chars)
             await self.client.post_dialogue(json.dumps({"events": [ev]}, ensure_ascii=False), transaction_id=f"gmail.{mid}")
+            self.store.set(seen_key, "1")
+            posted += 1
         self.store.set("gmail.history", latest)
-        return len(ids)
+        return posted
 
     async def poll_calendar(self, calendar_id: str = "primary") -> int:
         google = await self._google()
