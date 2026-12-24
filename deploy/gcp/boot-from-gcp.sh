@@ -51,6 +51,7 @@ declare -A SECRET_MAP=(
   ["elevenlabs-voice-id"]="ELEVENLABS_VOICE_ID"
   ["google-oauth-client-id"]="GOOGLE_OAUTH_CLIENT_ID"
   ["google-oauth-client-secret"]="GOOGLE_OAUTH_CLIENT_SECRET"
+  ["owner-sso-emails"]="ZAUM_OWNER_SSO_EMAILS"
   ["github-oauth-client-id"]="GITHUB_OAUTH_CLIENT_ID"
   ["github-oauth-client-secret"]="GITHUB_OAUTH_CLIENT_SECRET"
   ["slack-oauth-client-id"]="SLACK_OAUTH_CLIENT_ID"
