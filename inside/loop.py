@@ -280,11 +280,31 @@ class InsideLoop:
                     if '"inside_proposal"' in body or '"being_report"' in body:
                         self.state["proposals_received"] = int(self.state.get("proposals_received") or 0) + 1
         else:
-            # Dedicated sensory beings (e.g. `google`) forward new outside events to `prime` and `face`.
+            # Dedicated sensory beings (e.g. `google`) forward new outside events to `prime` and `face`
+            # in compact batches so Matrix event size limits never drop a whole backlog.
+            def _compact_event_body(raw_body: str) -> dict[str, Any] | str:
+                try:
+                    parsed = json.loads(raw_body)
+                except json.JSONDecodeError:
+                    return raw_body
+                items = parsed.get("events") if isinstance(parsed, dict) else None
+                if not isinstance(items, list):
+                    return parsed
+                compact: list[dict[str, Any]] = []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    compact.append({
+                        k: it.get(k)
+                        for k in ("kind", "id", "account", "subject", "summary", "from", "organizer", "date", "start", "end", "link")
+                        if it.get(k) not in (None, "", [])
+                    })
+                return {"events": compact}
+
             outside_msgs = [
                 {
                     "event_id": str(ev.get("event_id") or ""),
-                    "body": str((ev.get("content") or {}).get("body") or ""),
+                    "body": _compact_event_body(str((ev.get("content") or {}).get("body") or "")),
                 }
                 for ev in new_events
                 if ev.get("sender") == outside_id and str((ev.get("content") or {}).get("body") or "").strip()
@@ -292,20 +312,26 @@ class InsideLoop:
             if outside_msgs:
                 target_prime = prime_pair if prime_pair is not None else await self._fetch_pair("prime")
                 target_face = face_pair if face_pair is not None else await self._fetch_pair("face")
-                report = {
-                    "kind": "being_report",
-                    "from_being": self.being,
-                    "at": _utc_now(),
-                    "events": outside_msgs,
-                }
-                encoded = json.dumps(report, ensure_ascii=False)
-                delivered = False
-                for target in (target_prime, target_face):
-                    if target is not None:
-                        await self._send_room_message(target["room"], target["inside"], encoded)
-                        delivered = True
-                if delivered:
-                    self.state["proposals_sent"] = int(self.state.get("proposals_sent") or 0) + 1
+                delivered_batches = 0
+                batch_size = 10
+                for i in range(0, len(outside_msgs), batch_size):
+                    batch = outside_msgs[i : i + batch_size]
+                    report = {
+                        "kind": "being_report",
+                        "from_being": self.being,
+                        "at": _utc_now(),
+                        "events": batch,
+                    }
+                    encoded = json.dumps(report, ensure_ascii=False)
+                    sent_any = False
+                    for target in (target_prime, target_face):
+                        if target is not None:
+                            await self._send_room_message(target["room"], target["inside"], encoded)
+                            sent_any = True
+                    if sent_any:
+                        delivered_batches += 1
+                if delivered_batches:
+                    self.state["proposals_sent"] = int(self.state.get("proposals_sent") or 0) + delivered_batches
 
         return self._persist_state()
 
