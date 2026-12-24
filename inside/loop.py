@@ -184,7 +184,13 @@ class InsideLoop:
                 log.warning("skipping unreadable trace line: %s", exc)
         return findings
 
-    async def tick(self, *, pair: dict[str, str] | None = None, prime_pair: dict[str, str] | None = None) -> dict[str, Any]:
+    async def tick(
+        self,
+        *,
+        pair: dict[str, str] | None = None,
+        prime_pair: dict[str, str] | None = None,
+        face_pair: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         """Run one cadence tick: poll pair room, inspect face traces if applicable, persist state."""
         active_pair = pair if pair is not None else await self._fetch_pair(self.being)
         self.state["last_tick_at"] = _utc_now()
@@ -252,8 +258,35 @@ class InsideLoop:
             for ev in new_events:
                 if ev.get("sender") == outside_id or ev.get("sender") == inside_id:
                     body = str((ev.get("content") or {}).get("body") or "").strip()
-                    if '"inside_proposal"' in body:
+                    if '"inside_proposal"' in body or '"being_report"' in body:
                         self.state["proposals_received"] = int(self.state.get("proposals_received") or 0) + 1
+        else:
+            # Dedicated sensory beings (e.g. `google`) forward new outside events to `prime` and `face`.
+            outside_msgs = [
+                {
+                    "event_id": str(ev.get("event_id") or ""),
+                    "body": str((ev.get("content") or {}).get("body") or ""),
+                }
+                for ev in new_events
+                if ev.get("sender") == outside_id and str((ev.get("content") or {}).get("body") or "").strip()
+            ]
+            if outside_msgs:
+                target_prime = prime_pair if prime_pair is not None else await self._fetch_pair("prime")
+                target_face = face_pair if face_pair is not None else await self._fetch_pair("face")
+                report = {
+                    "kind": "being_report",
+                    "from_being": self.being,
+                    "at": _utc_now(),
+                    "events": outside_msgs,
+                }
+                encoded = json.dumps(report, ensure_ascii=False)
+                delivered = False
+                for target in (target_prime, target_face):
+                    if target is not None:
+                        await self._send_room_message(target["room"], target["inside"], encoded)
+                        delivered = True
+                if delivered:
+                    self.state["proposals_sent"] = int(self.state.get("proposals_sent") or 0) + 1
 
         _save_json_atomic(self.state_path, self.state)
         return self.state

@@ -56,6 +56,12 @@ services:
   prime-inside:
     restart: unless-stopped
 
+  google-inside:
+    restart: unless-stopped
+
+  google-outside:
+    restart: unless-stopped
+
   face-inside:
     restart: unless-stopped
 
