@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from outsides.common import ZaumAPIError, ZaumOutsideClient
+from outsides.common.pulse import make_pulse, save_pulse_atomic
 from outsides.imap.store import Store
 from .oauth import CustodyAccess
 from .run import GoogleOutside
@@ -105,12 +106,47 @@ class GoogleOutsideService:
             "last_error": None,
         }
 
+    def _write_pulse(self) -> dict[str, Any]:
+        pulse = make_pulse(
+            being="google",
+            side="outside",
+            status=str(self.state.get("status") or "unknown"),
+            cadence_s=self.tick_s,
+            ticks=int(self.state.get("ticks") or 0),
+            started_at=str(self.state.get("started_at") or _utc_now()),
+            last_tick_at=self.state.get("last_tick_at"),
+            last_sync_at=self.state.get("last_sync_at"),
+            last_event_at=self.state.get("last_event_at"),
+            summary=self.state.get("account"),
+            reports_since_wake=int(self.state.get("mail_events_sent") or 0) + int(self.state.get("calendar_events_sent") or 0),
+            last_error=self.state.get("last_error"),
+            consecutive_errors=int(self.state.get("consecutive_errors") or 0),
+        )
+        # Preserve top-level legacy counters alongside `zaum.pulse/v1` blocks.
+        merged = {**self.state, **pulse}
+        save_pulse_atomic(self.state_path, merged)
+        return merged
+
     async def tick(self) -> dict[str, Any]:
-        self.state["last_tick_at"] = _utc_now()
+        now_iso = _utc_now()
+        self.state["last_tick_at"] = now_iso
         self.state["ticks"] = int(self.state.get("ticks") or 0) + 1
         try:
             # Verify custody credential & refresh token before polling APIs.
+            prev_tok = getattr(getattr(self.outside, "access", None), "_access_token", None)
             google = await self.outside._google()
+            cur_tok = getattr(getattr(self.outside, "access", None), "_access_token", None)
+            if cur_tok and cur_tok != prev_tok and hasattr(getattr(self.outside, "client", None), "record_witness_receipt"):
+                try:
+                    await self.outside.client.record_witness_receipt(
+                        kind="auth_validation",
+                        outcome="ok",
+                        provider="google",
+                        detail="OAuth refresh succeeded via custody",
+                        occurred_at=now_iso,
+                    )
+                except Exception as exc:
+                    log.warning("failed recording auth validation receipt: %s", type(exc).__name__)
             if not self.outside.account:
                 prof = google.profile()
                 addr = str(prof.get("emailAddress") or "").strip()
@@ -122,9 +158,14 @@ class GoogleOutsideService:
             cal_count = await self.outside.poll_calendar(self.calendar_id)
             self.state["mail_events_sent"] = int(self.state.get("mail_events_sent") or 0) + mail_count
             self.state["calendar_events_sent"] = int(self.state.get("calendar_events_sent") or 0) + cal_count
+            self.state["last_sync_at"] = now_iso
+            if mail_count > 0 or cal_count > 0:
+                self.state["last_event_at"] = now_iso
             self.state["status"] = "awake"
             self.state["last_error"] = None
+            self.state["consecutive_errors"] = 0
         except ZaumAPIError as exc:
+            self.state["consecutive_errors"] = int(self.state.get("consecutive_errors") or 0) + 1
             if exc.status == 404:
                 self.state["status"] = "waiting_for_credential"
                 self.state["last_error"] = None
@@ -136,11 +177,11 @@ class GoogleOutsideService:
                 self.state["last_error"] = f"{exc.status}: {exc.code}"
                 log.warning("google-outside API error: %s", exc)
         except Exception as exc:
+            self.state["consecutive_errors"] = int(self.state.get("consecutive_errors") or 0) + 1
             self.state["status"] = "error"
             self.state["last_error"] = type(exc).__name__
             log.warning("google-outside tick failed (%s): %s", type(exc).__name__, exc)
-        _save_json_atomic(self.state_path, self.state)
-        return self.state
+        return self._write_pulse()
 
     async def run_forever(self) -> None:
         log.info("google-outside starting (tick_s=%.1f, state=%s)", self.tick_s, self.state_path)
