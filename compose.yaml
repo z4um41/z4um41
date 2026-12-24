@@ -215,13 +215,37 @@ services:
     ports:
       - "8791:8791"
 
+  google-inside:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      synapse:
+        condition: service_healthy
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-m", "inside.loop", "--being", "google", "--tick-s", "${ZAUM_GOOGLE_INSIDE_TICK_S:-15}"]
+    environment:
+      ZAUM_API_URL: http://zaum-api:8000
+      ZAUM_BEING: google
+      ZAUM_FACE_MEMORY_DIR: /data/face_memory
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
+
   google-outside:
     build: .
-    profiles: ["google"]
     depends_on:
       zaum-api:
         condition: service_started
-    entrypoint: ["python", "-c", "from outsides.google import GoogleOutside; print('google-outside ready', flush=True)"]
+    entrypoint: ["python", "-m", "outsides.google"]
+    environment:
+      ZAUM_API_URL: http://zaum-api:8000
+      ZAUM_GOOGLE_TICK_S: ${ZAUM_GOOGLE_TICK_S:-60}
+      ZAUM_GOOGLE_CALENDAR_ID: ${ZAUM_GOOGLE_CALENDAR_ID:-primary}
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
 
   imap-outside:
     build: .
