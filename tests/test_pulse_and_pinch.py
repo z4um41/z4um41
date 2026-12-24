@@ -53,6 +53,21 @@ def test_pulse_schema_and_situational_awareness(tmp_path: Path):
     assert "`prime-inside`: status=awake" in text
     assert "pinch_self" in text
     assert "OpenTimestamps" in text
+    assert "### System Overview (from `README.md`)" in text
+    assert "Core Architectural Invariants" in text
+    assert "## Quickstart" not in text
+
+    inside_text = render_situational_awareness(
+        being="google",
+        side="inside",
+        user_timezone="America/Los_Angeles",
+        host="app.example.test",
+        state_dir=state_dir,
+        now=now,
+        promised_outcomes=["auth_validation: ok (committed to 3d)"],
+    )
+    assert "Inside self-inquiry:" in inside_text
+    assert "auth_validation: ok (committed to 3d)" in inside_text
 
 
 def test_pinch_self_verifies_real_witness_commit(tmp_path: Path):

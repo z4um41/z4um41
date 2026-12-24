@@ -202,6 +202,45 @@ def load_pulses(state_dir: Path | str | None = None) -> list[dict[str, Any]]:
     return pulses
 
 
+_README_CACHE: dict[str, tuple[float, str]] = {}
+
+
+def load_readme_overview(readme_path: Path | str | None = None) -> str:
+    """Load the architecture overview from README.md up to `## Quickstart`.
+
+    Uses a structural Markdown heading boundary (no arbitrary character slicing)
+    and caches by file mtime so edits stay live without extra disk I/O.
+    """
+    candidates = (
+        [Path(readme_path)]
+        if readme_path is not None
+        else [
+            Path(os.environ["ZAUM_README_PATH"]) if os.environ.get("ZAUM_README_PATH") else Path("README.md"),
+            Path("/app/README.md"),
+            Path(__file__).resolve().parents[2] / "README.md",
+        ]
+    )
+    target = next((p for p in candidates if p.is_file()), None)
+    if target is None:
+        return ""
+    try:
+        mtime = target.stat().st_mtime
+        key = str(target.resolve())
+        cached = _README_CACHE.get(key)
+        if cached is not None and cached[0] == mtime:
+            return cached[1]
+        lines: list[str] = []
+        for line in target.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("## Quickstart"):
+                break
+            lines.append(line)
+        text = "\n".join(lines).strip()
+        _README_CACHE[key] = (mtime, text)
+        return text
+    except OSError:
+        return ""
+
+
 def render_situational_awareness(
     *,
     being: str,
@@ -211,6 +250,9 @@ def render_situational_awareness(
     state_dir: Path | str | None = None,
     now: datetime | None = None,
     witness_summary: str | None = None,
+    include_readme: bool = True,
+    readme_path: Path | str | None = None,
+    promised_outcomes: list[str] | None = None,
 ) -> str:
     """Render the compact global situational awareness briefing included in every prompt."""
     ts = now if now is not None else utc_now()
@@ -222,11 +264,29 @@ def render_situational_awareness(
     local_str = ts.astimezone(tz).strftime("%a %b %-d, %Y %I:%M %p %Z")
     where = host or os.environ.get("ZAUM_DOMAIN") or "local"
 
-    lines = [
+    lines: list[str] = []
+    if include_readme:
+        overview = load_readme_overview(readme_path)
+        if overview:
+            lines.append("### System Overview (from `README.md`)")
+            lines.append(overview)
+            lines.append("")
+
+    lines.extend([
         "### Situational Awareness (Global Pulse)",
         f"- **User time:** {local_str} (`{user_timezone}`)",
         f"- **You are:** `{being}` (`{side}` side) on `{where}`",
-    ]
+        "- **Full beings vs. direct tools:** Full beings authenticate as the user and must submit validation/auth receipts via `zaum-api` (`POST /v1/witness/receipts`) into `3d`. Anonymous public reads may be called directly as tools.",
+    ])
+    if side == "inside":
+        lines.append(
+            "- **Inside self-inquiry:** You may inspect sibling pulses, query memory, review pending proposals, "
+            "and verify your own witnessed history against `3d` via `pinch_self` anytime."
+        )
+    if promised_outcomes:
+        lines.append("- **Outcomes from prior frame:**")
+        for item in promised_outcomes:
+            lines.append(f"  - {item}")
 
     pulses = load_pulses(state_dir)
     if pulses:
