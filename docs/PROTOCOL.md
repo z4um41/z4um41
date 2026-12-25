@@ -4,6 +4,8 @@
 
 Any system—assistant, mobile app, server, or CLI in any language—can emit leaves, hold private files wherever the user chooses, and verify a single disclosed leaf completely offline.
 
+> **Why Bitcoin?** `zaum.witness/v1` does not use Bitcoin as a currency or store personal data on-chain. It uses the chain solely as a neutral, distributed **public clock**—borrowing its physical ordering in time via compact aggregated Merkle roots (`.ots`) so no single company, lab, or state can silently rewrite history.
+
 ## 1. The Line: Protocol vs. Implementation
 
 | Frozen (Protocol) | Free (Implementation) |
