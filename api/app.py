@@ -893,10 +893,24 @@ def create_app(*, startup=lifespan):
         return store
 
     @app.get('/v1/witness/records', response_model=WitnessRecords, dependencies=[Depends(principal)])
-    async def list_witness_records(request: Request, result: Response):
+    async def list_witness_records(
+        request: Request,
+        result: Response,
+        kind: str | None = None,
+        artifact_type: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+    ):
         """List what the owner can disclose: kinds, IDs and commits. Salts and entry bodies stay in the store."""
         person = require(request, 'owner')
-        records = await asyncio.to_thread(require_witness().list_private_records)
+        records = await asyncio.to_thread(
+            lambda: require_witness().list_private_records(
+                kind=kind,
+                artifact_type=artifact_type,
+                since=since,
+                until=until,
+            )
+        )
         result.headers['Cache-Control'] = 'no-store'
         event('witness-records-listed', status=200, actor=person.subject)
         return {'records': records}
@@ -954,6 +968,71 @@ def create_app(*, startup=lifespan):
             'record_id': record_id,
             'being': person.being,
             'outcome': outcome,
+            'commit_hash': commit_hash,
+            'merkle_root': merkle_root,
+            'recorded_at': recorded_at,
+        }
+
+    @app.post('/v1/witness/artifacts', response_model=dict, status_code=201, dependencies=[Depends(principal)])
+    async def record_witness_artifact(request: Request, result: Response):
+        """Seal a typed identity, credential-activation, or selfie-with-document digest into 3d.
+
+        Raw media files, card numbers, PINs, and passport numbers stay strictly in the owner's
+        private vault — only lowercase 64-hex SHA-256 digests and redacted metadata are committed.
+        """
+        person = require(request, 'owner', 'inside', 'outside')
+        body = await request.json()
+        import re as _re
+        hex64 = _re.compile(r'^[0-9a-f]{64}$')
+        type_re = _re.compile(r'^[a-z][a-z0-9_.-]{1,63}$')
+
+        record_id = str(body.get('record_id') or '').strip()
+        artifact_type = str(body.get('artifact_type') or '').strip()
+        media_sha256 = str(body.get('media_sha256') or '').strip()
+        credential_digest = str(body.get('credential_digest') or '').strip() or None
+        linked_obs = str(body.get('linked_observation_hash') or '').strip() or None
+        raw_links = body.get('linked_artifact_ids') or []
+        if not isinstance(raw_links, list) or not all(isinstance(x, str) and x.strip() for x in raw_links):
+            raise Failure(422, 'witness-artifact', 'linked_artifact_ids must be a list of non-empty strings')
+        if not record_id or not type_re.match(artifact_type):
+            raise Failure(422, 'witness-artifact', 'record_id and lowercase artifact_type are required')
+        if not hex64.match(media_sha256):
+            raise Failure(422, 'witness-artifact', 'media_sha256 must be a 64-char lowercase hex SHA-256 digest')
+        if credential_digest is not None and not hex64.match(credential_digest):
+            raise Failure(422, 'witness-artifact', 'credential_digest must be a 64-char lowercase hex SHA-256 digest')
+        if linked_obs is not None and not hex64.match(linked_obs):
+            raise Failure(422, 'witness-artifact', 'linked_observation_hash must be a 64-char lowercase hex SHA-256 digest')
+
+        from datetime import timezone as _tz
+        recorded_at = datetime.now(_tz.utc).isoformat()
+        record = {
+            'id': record_id,
+            'kind': 'identity_artifact',
+            'record_id': record_id,
+            'artifact_type': artifact_type,
+            'media_sha256': media_sha256,
+            'credential_digest': credential_digest,
+            'linked_observation_hash': linked_obs,
+            'linked_artifact_ids': [x.strip() for x in raw_links],
+            'issuer': str(body.get('issuer') or '').strip(),
+            'note': str(body.get('note') or '').strip(),
+            'being': person.being,
+            'actor_kind': person.kind,
+            'actor': person.subject,
+            'captured_at': str(body.get('captured_at') or recorded_at),
+            'recorded_at': recorded_at,
+        }
+        store = require_witness()
+        commit, _ = await asyncio.to_thread(store.commit_tick, [record])
+        commit_hash = commit.get('commit_hash')
+        merkle_root = (commit.get('commit_body') or {}).get('merkle_root')
+        result.headers['Cache-Control'] = 'no-store'
+        event('witness-artifact-recorded', status=201, actor=person.subject)
+        return {
+            'kind': 'identity_artifact',
+            'record_id': record_id,
+            'artifact_type': artifact_type,
+            'media_sha256': media_sha256,
             'commit_hash': commit_hash,
             'merkle_root': merkle_root,
             'recorded_at': recorded_at,
