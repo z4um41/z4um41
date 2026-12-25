@@ -139,6 +139,15 @@ CONNECTORS: dict[str, ConnectorSpec] = {
         credential_name="imap-credentials",
         provider="imap",
     ),
+    "twilio": ConnectorSpec(
+        id="twilio",
+        name="Twilio (POTS / SMS)",
+        description="Phone number & SMS gateway for non-smartphone voice and payphone access",
+        kind="credentials",
+        being="face",
+        credential_name="twilio-credentials",
+        provider="twilio",
+    ),
 }
 
 
