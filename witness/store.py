@@ -212,14 +212,32 @@ class WitnessStore:
             return None
         return meta
 
-    def list_private_records(self) -> list[dict[str, str]]:
-        """Return the kind, ID and commit of every record available to disclose, without salts or bodies."""
+    def list_private_records(
+        self,
+        *,
+        kind: str | None = None,
+        artifact_type: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+    ) -> list[dict[str, str]]:
+        """Return the kind, ID and commit of matching records available to disclose, without salts or bodies."""
         listed = []
         for path in self.records_dir.glob("*.json"):
             meta = json.loads(path.read_text(encoding="utf-8"))
+            entry = meta["entry"]
+            entry_kind = str(entry["kind"])
+            if kind and entry_kind != kind:
+                continue
+            if artifact_type and str(entry.get("artifact_type") or "") != artifact_type:
+                continue
+            ts = str(entry.get("captured_at") or entry.get("occurred_at") or entry.get("recorded_at") or "")
+            if since and (not ts or ts < since):
+                continue
+            if until and (not ts or ts > until):
+                continue
             listed.append({
-                "kind": meta["entry"]["kind"],
-                "record_id": str(meta["entry"]["id"]),
+                "kind": entry_kind,
+                "record_id": str(entry["id"]),
                 "commit_hash": meta["commit_hash"],
             })
         return sorted(listed, key=lambda r: (r["kind"], r["record_id"]))
