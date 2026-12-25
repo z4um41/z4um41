@@ -1,0 +1,2013 @@
+{
+ "links": {
+  "readme": "https://github.com/z4um41/z4um41/blob/main/README.md",
+  "spec": "https://github.com/z4um41/z4um41/blob/main/docs/SPEC.md",
+  "architecture": "https://github.com/z4um41/z4um41/blob/main/docs/ARCHITECTURE.md",
+  "protocol": "https://github.com/z4um41/z4um41/blob/main/docs/PROTOCOL.md",
+  "soma": "https://github.com/z4um41/z4um41/blob/main/docs/SOMA_WITNESS.md"
+ },
+ "acts": [
+  {
+   "id": "person",
+   "title": "What each person gets"
+  },
+  {
+   "id": "works",
+   "title": "How it works"
+  },
+  {
+   "id": "org",
+   "title": "From people to the organization"
+  },
+  {
+   "id": "build",
+   "title": "Building and running it"
+  },
+  {
+   "id": "proof",
+   "title": "Proof, presence, and protocol"
+  }
+ ],
+ "concepts": [
+  {
+   "id": "principle",
+   "act": "person",
+   "status": "proposed",
+   "mode": "Cases",
+   "title": "Built from each person out",
+   "thesis": "Every agent serves one named person, and the organization's view is assembled from what those agents share.",
+   "blocks": [
+    {
+     "t": "cases",
+     "head": "One test decides every feature: does it need a central reader of private records?",
+     "items": [
+      {
+       "case": "A supervisor's [[analysts|analyst]] flags a pump running hot on their own crew's line",
+       "verdict": "passes",
+       "why": "It reads only what the supervisor can already see."
+      },
+      {
+       "case": "The [[channel-pairs|channel]] for a level's drills reports Drill 12's vibration to the crew's pairs",
+       "verdict": "passes",
+       "why": "It reports only to the groups responsible for those drills."
+      },
+      {
+       "case": "A model reads every person's mail to rank engagement",
+       "verdict": "fails",
+       "why": "It requires reading private records from outside each person's seat."
+      },
+      {
+       "case": "The [[knowledge-graph|knowledge graph]] ingests a work order from SAP",
+       "verdict": "passes",
+       "why": "SAP's channel pair, attributed to the group that answers for SAP, writes it into the platform."
+      },
+      {
+       "case": "A dashboard of every operator's conversations with their companion",
+       "verdict": "fails",
+       "why": "A pair's own dialogue is never ingested."
+      },
+      {
+       "case": "Monthly model spend per department",
+       "verdict": "passes",
+       "why": "Cost is tracked in real time and averaged per seat; it is never attributed to individuals ([[cost|cost]])."
+      }
+     ]
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC §1, Purpose",
+     "url": "spec"
+    },
+    {
+     "label": "Decision: built from the individual person out",
+     "url": "decisions"
+    }
+   ],
+   "related": [
+    "companion",
+    "analysts",
+    "rooms",
+    "cost"
+   ],
+   "slide": {
+    "n": 2,
+    "title": "Built from each person out"
+   }
+  },
+  {
+   "id": "companion",
+   "act": "person",
+   "status": "proposed",
+   "mode": "Comparison",
+   "title": "The companion: one pair, two sides",
+   "thesis": "A companion is two agents with one identity: an outside side that converses and an inside side that remembers and acts.",
+   "blocks": [
+    {
+     "t": "compare",
+     "cols": [
+      {
+       "title": "Outside side",
+       "items": [
+        "Converses at conversational speed and never waits",
+        "Reads one snapshot the inside side keeps current",
+        "Receives [[memory|associations]] every turn, marked unverified",
+        "Can [[speak-first|speak first]] when the inside side has news"
+       ]
+      },
+      {
+       "title": "Inside side",
+       "items": [
+        "Holds [[memory|memory]] and searches it on purpose",
+        "Holds the tools and the grants",
+        "Talks with other agents in the [[rooms|rooms]]",
+        "Decides what leaves the pair"
+       ]
+      }
+     ],
+     "shared": "Shared: one private dialogue, one envelope (grants, budget, position), one record of what the pair has done. The model is not the identity."
+    },
+    {
+     "t": "p",
+     "text": "An executor checks every action against the grants before it runs, and every inference ends in a [[gate|gate]]. The companion talks with its person; it does not talk for them."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC §5, The pair",
+     "url": "spec"
+    },
+    {
+     "label": "design/swarm.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/swarm.md"
+    }
+   ],
+   "related": [
+    "swarm",
+    "context",
+    "speak-first",
+    "channels"
+   ],
+   "slide": {
+    "n": 6,
+    "title": "Anatomy of an agent"
+   },
+   "book": [
+    {
+     "label": "Ch. 1: agent anatomy (capabilities, resources, environment)",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch01.html#ch01_agent_architecture_1783966125436639"
+    }
+   ]
+  },
+  {
+   "id": "channels",
+   "act": "person",
+   "status": "proposed",
+   "mode": "Matrix",
+   "title": "Any channel, always running",
+   "thesis": "The companion belongs to the person, not to a channel; every channel reaches the same memory.",
+   "blocks": [
+    {
+     "t": "table",
+     "cls": "matrix",
+     "head": [
+      "",
+      "Phone number",
+      "iOS and Android app",
+      "Browser"
+     ],
+     "rows": [
+      [
+       "Same companion and memory",
+       "✓",
+       "✓",
+       "✓"
+      ],
+      [
+       "Identity at the start",
+       "Caller ID and voice: factors, not proof",
+       "Device key and Face ID",
+       "Single sign-on"
+      ],
+      [
+       "Steps up assurance",
+       "PIN, app push, or call-back",
+       "Face ID",
+       "Re-authentication"
+      ],
+      [
+       "Companion can start the contact",
+       "Calls the person",
+       "Push or CallKit call",
+       "When open"
+      ],
+      [
+       "[[emergency|Emergency path]]",
+       "No authentication",
+       "One tap from the lock screen",
+       "Links to the line"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "text": "The swarm runs whether or not any channel is open and scales to zero when nothing needs doing. Preferences decide which channel carries unprompted news."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 5.10, 5.12",
+     "url": "spec"
+    },
+    {
+     "label": "design/continuous-auth.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/continuous-auth.md"
+    }
+   ],
+   "related": [
+    "front-door",
+    "emergency",
+    "app",
+    "speak-first"
+   ],
+   "slide": {
+    "n": 3,
+    "title": "Any channel, one companion, the door to all of work"
+   }
+  },
+  {
+   "id": "front-door",
+   "act": "person",
+   "status": "proposed",
+   "mode": "Catalog",
+   "title": "The door to all of work",
+   "thesis": "The companion can be a person's single access point to every work system, and every system stays directly reachable.",
+   "blocks": [
+    {
+     "t": "catalog",
+     "items": [
+      {
+       "system": "HR and leave",
+       "knows": "A leave request is approved"
+      },
+      {
+       "system": "Pay and benefits",
+       "knows": "A pay stub is posted; an enrolment window opens"
+      },
+      {
+       "system": "Mail and chat",
+       "knows": "A thread names the person and waits on them"
+      },
+      {
+       "system": "Tickets",
+       "knows": "An assigned issue changes state"
+      },
+      {
+       "system": "Documents",
+       "knows": "A shared document gains a comment for them"
+      },
+      {
+       "system": "Code",
+       "knows": "A check fails on their pull request"
+      }
+     ],
+     "note": "Each system is a [[connections|connection]], authorized by its own OAuth grant. A person's own data is connected only with that person's consent, never through administrator delegation."
+    },
+    {
+     "t": "quote",
+     "text": "The only thing a person signs in to.",
+     "source": "the installation charter"
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.26",
+     "url": "spec"
+    },
+    {
+     "label": "design/connections.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/connections.md"
+    }
+   ],
+   "related": [
+    "onboarding",
+    "connections",
+    "where-it-lives"
+   ],
+   "slide": {
+    "n": 3,
+    "title": "Any channel, one companion, the door to all of work"
+   }
+  },
+  {
+   "id": "onboarding",
+   "act": "person",
+   "status": "proposed",
+   "mode": "Transcript",
+   "title": "Onboarding is a conversation",
+   "thesis": "Onboarding is the first conversation; each answer becomes a preference, an automation, or a link the person can read and change.",
+   "blocks": [
+    {
+     "t": "dialogue",
+     "items": [
+      {
+       "who": "Companion",
+       "text": "Morning. When is a call fine, and when would you rather get a text?"
+      },
+      {
+       "who": "Person",
+       "text": "Calls on shift. After six, text only.",
+       "writes": "Preference · calls 06:00–18:00, text after"
+      },
+      {
+       "who": "Person",
+       "text": "Remind me Thursday about the crane inspection.",
+       "writes": "Automation · reminder, Thursday"
+      },
+      {
+       "who": "Companion",
+       "text": "Want me to watch your leave requests? One tap with your face connects it.",
+       "writes": "Link offered · HR"
+      },
+      {
+       "who": "Person",
+       "text": "Later.",
+       "writes": "Nothing connected; offer kept"
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Voice first, chat as an equal. Stoppable and resumable on any [[channels|channel]]. Nothing is required beyond signing in. The organization prepares connectors and single sign-on in advance; a person's own data is connected only by their own consent."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.27",
+     "url": "spec"
+    },
+    {
+     "label": "design/onboarding.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/onboarding.md"
+    },
+    {
+     "label": "facts: what each vendor allows",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/facts/org-consent-by-system-2026-10-03.md"
+    }
+   ],
+   "related": [
+    "front-door",
+    "app",
+    "swarm"
+   ],
+   "slide": {
+    "n": 4,
+    "title": "Onboarding is a conversation"
+   }
+  },
+  {
+   "id": "swarm",
+   "act": "works",
+   "status": "proposed",
+   "mode": "Tree",
+   "title": "One person, one swarm",
+   "thesis": "Each person has exactly one swarm of pairs, and authority only narrows from parent to child.",
+   "blocks": [
+    {
+     "t": "tree",
+     "root": {
+      "label": "Primary pair",
+      "note": "the person's grants",
+      "children": [
+       {
+        "label": "Mail connection",
+        "note": "read mail; no send"
+       },
+       {
+        "label": "Chat connection",
+        "note": "read the person's channels"
+       },
+       {
+        "label": "HR connection",
+        "note": "read leave and pay"
+       },
+       {
+        "label": "Rooms connection",
+        "note": "post findings; read rooms the person can read"
+       },
+       {
+        "label": "[[analysts|Analyst]]",
+        "note": "read what the person can see; raise findings",
+        "children": [
+         {
+          "label": "Child of a child",
+          "note": "a subset of the analyst's grants"
+         }
+        ]
+       }
+      ]
+     }
+    },
+    {
+     "t": "p",
+     "text": "A child talks only with its own twin side, its parent, and its children. A machine is in no person's swarm: it connects to the data platform through a [[channel-pairs|channel pair]] attributed to the group responsible for it."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC §12",
+     "url": "spec"
+    },
+    {
+     "label": "design/swarm.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/swarm.md"
+    }
+   ],
+   "related": [
+    "companion",
+    "connections",
+    "analysts"
+   ],
+   "slide": {
+    "n": 7,
+    "title": "One person, one swarm"
+   },
+   "book": [
+    {
+     "label": "Ch. 1: autonomy, action, authority",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch01.html#ch01_what_is_an_agent_anyway_1783966125436410"
+    },
+    {
+     "label": "Ch. 3: the capability model",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch03.html#ch03_capability_model_pattern_1783966130265146"
+    }
+   ]
+  },
+  {
+   "id": "context",
+   "act": "works",
+   "status": "proposed",
+   "mode": "Stack",
+   "title": "Context assembly",
+   "thesis": "Every wake builds one context from three blocks, in the same order, and records it.",
+   "blocks": [
+    {
+     "t": "layers",
+     "items": [
+      {
+       "label": "1 · Situational awareness",
+       "items": [
+        "The time, and what woke this side",
+        "Who it serves and where it sits",
+        "Its own settings and open promises"
+       ],
+       "note": "Refreshed every turn"
+      },
+      {
+       "label": "2 · Memory",
+       "items": [
+        "The ladder of summaries",
+        "The working set: recent topics, tools, people",
+        "Associations recalled for this input"
+       ],
+       "note": "See [[memory|memory]]"
+      },
+      {
+       "label": "3 · Actions",
+       "items": [
+        "The grants this side holds",
+        "The tools those grants allow"
+       ],
+       "note": "Nothing outside this list"
+      }
+     ],
+     "foot": "Stable prefix first, so it stays cached. Every context is recorded, so any wake can be replayed."
+    },
+    {
+     "t": "p",
+     "text": "Agentic GraphRAG names temporal ignorance as a flaw of retrieval systems; the per-turn situational block is the remedy."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.4",
+     "url": "spec"
+    }
+   ],
+   "related": [
+    "memory",
+    "companion",
+    "gate"
+   ],
+   "slide": {
+    "n": 8,
+    "title": "Context assembly, side by side"
+   },
+   "book": [
+    {
+     "label": "Preface: the five flaws (temporal ignorance)",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/preface01.html#ch00_why_we_wrote_this_book_1783966124410409"
+    },
+    {
+     "label": "Ch. 1: the opening on temporal ignorance",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch01.html"
+    }
+   ]
+  },
+  {
+   "id": "memory",
+   "act": "works",
+   "status": "proposed",
+   "mode": "Chart",
+   "title": "Memory lives with the inside side",
+   "thesis": "Memory in context is a ladder of summaries that shrinks logarithmically with age: a few items stand for everything ever said.",
+   "blocks": [
+    {
+     "t": "bars",
+     "caption": "One ladder: 24 items in context stand for 584 entries",
+     "items": [
+      {
+       "label": "Last hour",
+       "items": 8,
+       "entries": 8
+      },
+      {
+       "label": "Today",
+       "items": 6,
+       "entries": 24
+      },
+      {
+       "label": "This week",
+       "items": 4,
+       "entries": 72
+      },
+      {
+       "label": "This month",
+       "items": 3,
+       "entries": 160
+      },
+      {
+       "label": "Earlier",
+       "items": 3,
+       "entries": 320
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Rungs follow ingest order and break at semantic boundaries. The outside side never searches; it receives associations recalled without a model. The inside side searches on purpose by latency class and consolidates while idle. Underneath sits the person's own store, with links into the [[knowledge-graph|knowledge graph]] read through permissions, never copied. Every entry is [[tritemporal|tritemporal]]."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.5, 12.15–12.19",
+     "url": "spec"
+    },
+    {
+     "label": "design/memory.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/memory.md"
+    }
+   ],
+   "related": [
+    "tritemporal",
+    "speak-first",
+    "knowledge-graph",
+    "context"
+   ],
+   "slide": {
+    "n": 9,
+    "title": "Memory lives with the inside side"
+   },
+   "book": [
+    {
+     "label": "Ch. 4: memory layers",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch04.html#ch04_the_computer_architecture_of_agent_memory_1783966134155745"
+    },
+    {
+     "label": "Ch. 4: consolidation and sleep-time compute",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch04.html#ch04_consolidation_from_experience_to_knowledge_1783966134156610"
+    },
+    {
+     "label": "Ch. 4: memory as Git",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch04.html#ch04_what_graph_memory_gives_you_1783966134155271"
+    }
+   ]
+  },
+  {
+   "id": "tritemporal",
+   "act": "works",
+   "status": "proposed",
+   "mode": "Timeline",
+   "title": "Tritemporal memory",
+   "thesis": "Every entry records who said it and three times: when it was true, when it was said, and when it was learned.",
+   "blocks": [
+    {
+     "t": "axis",
+     "caption": "One hoist reading, three hops",
+     "points": [
+      {
+       "at": "14:02:07",
+       "field": "refers_to",
+       "text": "The rope tension the sensor measured"
+      },
+      {
+       "at": "14:02:09",
+       "field": "said_at",
+       "text": "The hoist reports it; the hoist is the speaker"
+      },
+      {
+       "at": "14:02:10",
+       "field": "ingested_at",
+       "text": "The companion's store records it; the pipeline is the conduit, never the speaker"
+      }
+     ]
+    },
+    {
+     "t": "qa",
+     "items": [
+      {
+       "q": "What was known at 02:47, and what was true then?",
+       "a": "Filter on ingested_at ≤ 02:47, then read refers_to. Both answers come from the store."
+      },
+      {
+       "q": "Who is speaking when an agent interprets a machine?",
+       "a": "The agent, as itself. The machine speaks only its own measurements."
+      }
+     ]
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 3.5, 3.6",
+     "url": "spec"
+    }
+   ],
+   "related": [
+    "memory",
+    "bus",
+    "surprise"
+   ],
+   "slide": {
+    "n": 10,
+    "title": "One reading, three times, three roles"
+   },
+   "book": [
+    {
+     "label": "Ch. 2: bitemporal metadata in context graphs",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch02.html#ch02_a_note_on_context_graphs_1783966126523111"
+    },
+    {
+     "label": "Ch. 4: temporal awareness (valid, ingested, as-of)",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch04.html#ch04_temporal_awareness_making_memory_evolve_1783966134156166"
+    }
+   ]
+  },
+  {
+   "id": "speak-first",
+   "act": "works",
+   "status": "proposed",
+   "mode": "Lanes",
+   "title": "The agent can speak first",
+   "thesis": "Context reaches the outside side asynchronously, so the companion can address the person without a turn.",
+   "blocks": [
+    {
+     "t": "lanes",
+     "lanes": [
+      "Person",
+      "Outside side",
+      "Inside side"
+     ],
+     "events": [
+      {
+       "at": "0.0 s",
+       "lane": 0,
+       "text": "\"Did my leave go through?\""
+      },
+      {
+       "at": "0.4 s",
+       "lane": 1,
+       "text": "\"Hold on, I'll check.\""
+      },
+      {
+       "at": "0.5 s",
+       "lane": 2,
+       "text": "Queries the HR connection"
+      },
+      {
+       "at": "3.8 s",
+       "lane": 2,
+       "text": "Updates the snapshot: approved"
+      },
+      {
+       "at": "4.0 s",
+       "lane": 1,
+       "text": "\"Approved, the 14th to the 18th.\""
+      },
+      {
+       "at": "2 h",
+       "lane": 2,
+       "text": "A room reports the crane inspection moved"
+      },
+      {
+       "at": "2 h",
+       "lane": 1,
+       "text": "\"Your crane inspection moved to Friday.\" No reply needed."
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Unprompted speech is warranted, never talks over the person, and needs no reply. A promised follow-up stays open until kept. It depends on news, which is why every pair raises findings the moment it has them and [[surprise|surprise]] interrupts at once."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 5.11, 12.24",
+     "url": "spec"
+    }
+   ],
+   "related": [
+    "memory",
+    "channels",
+    "news-travel"
+   ],
+   "slide": {
+    "n": 12,
+    "title": "The agent can speak first"
+   }
+  },
+  {
+   "id": "gate",
+   "act": "works",
+   "status": "proposed",
+   "mode": "Flow",
+   "title": "Inference is a gated stage",
+   "thesis": "An inference step is one stage among many, and its output passes a gate onto a fixed set of outcomes before anything acts on it.",
+   "blocks": [
+    {
+     "t": "flow",
+     "nodes": [
+      "Input",
+      "Function, rule or query?",
+      "Cheapest model that meets the bar",
+      "Gate"
+     ],
+     "branch": {
+      "from": 1,
+      "label": "yes",
+      "to": "Deterministic result"
+     },
+     "outcomes": [
+      "Act",
+      "Ask a person",
+      "Record and wait",
+      "Reject"
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Free-form output never reaches a branch, an action, or the record as fact. Every gated decision is recorded; a gate that keeps choosing the same outcome marks a step a function can replace. The [[classifier|classification tier]] and the infrastructure test gate are instances. Loops that feed loops stay stable because every loop's model output is bounded."
+    }
+   ],
+   "charter": [
+    {
+     "label": "Charter PR #4: inference is a gated stage",
+     "url": "https://github.com/the installation/zaum-charter/pull/4"
+    }
+   ],
+   "related": [
+    "classifier",
+    "cost",
+    "dual-graph",
+    "context"
+   ],
+   "book": [
+    {
+     "label": "Ch. 2: deterministic structure around probabilistic execution",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch02.html#ch02_defining_the_harness_1783966126522839"
+    },
+    {
+     "label": "Ch. 5: grammars that make invalid output impossible",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch05.html#ch05_structured_generation_the_keystone_of_reliable_co_1783966137412206"
+    },
+    {
+     "label": "Ch. 7: deterministic decisions on verifier output",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch07.html#ch07_a_note_on_loop_engineering_1783966154190054"
+    },
+    {
+     "label": "Ch. 7: choosing the intervention, deterministically",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch07.html#ch07_choosing_the_right_intervention_prompt_fine_tune_1783966154189024"
+    },
+    {
+     "label": "Ch. 8: the cheapest model that clears the bar",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch08.html#ch08_selective_intelligence_1783966159567528"
+    }
+   ]
+  },
+  {
+   "id": "authorization",
+   "act": "works",
+   "status": "proposed",
+   "mode": "Sort",
+   "title": "Three levels of authorization",
+   "thesis": "Every action an agent takes runs at a declared level, pre-authorized, interruptive, or passive continuous, and the record names the evidence.",
+   "blocks": [
+    {
+     "t": "sort",
+     "cols": [
+      {
+       "title": "Pre-authorized",
+       "rule": "A grant from an earlier authentication event; nothing new to start",
+       "items": [
+        "A [[connections|connection]] reads and records",
+        "A reminder set last week fires",
+        "A declared class of status message goes out alone"
+       ]
+      },
+      {
+       "title": "Interruptive",
+       "rule": "A real-time event the person is asked for: step-up, re-authentication, biometric",
+       "items": [
+        "A drafted reply is sent with approval",
+        "A new system is connected",
+        "A sensitive read on a [[emergency|dial-in]] call"
+       ]
+      },
+      {
+       "title": "Passive continuous",
+       "rule": "The identity posterior held at a level for a period, without asking",
+       "items": [
+        "The person's own messages read aloud while voice and device hold the level",
+        "A step-up waived after a long enough hold",
+        "A pre-authorized process that pauses when the phone leaves the hand"
+       ]
+      }
+     ],
+     "foot": "No exceptions. Every action is an executor acting outside the agent, every executor is reached through some authorization, and every authorization traces to a person, or to a group of people each and all responsible."
+    },
+    {
+     "t": "p",
+     "text": "Passive continuous authentication combines with either other level. As its factors mature, actions move from interrupting the person to proving identity silently. A child pair never holds an action at a weaker level than its parent ([[swarm|swarm]])."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.31, 6.7, 4.3",
+     "url": "spec"
+    },
+    {
+     "label": "design/continuous-auth.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/continuous-auth.md"
+    },
+    {
+     "label": "Open question 22",
+     "url": "openQuestions"
+    }
+   ],
+   "related": [
+    "emergency",
+    "channels",
+    "connections",
+    "swarm"
+   ]
+  },
+  {
+   "id": "connections",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Template",
+   "title": "One pair per connection",
+   "thesis": "Every connection is a child pair built from a reviewed template; MCP is the transport, the template is the policy.",
+   "blocks": [
+    {
+     "t": "code",
+     "lang": "yaml",
+     "caption": "A connection template",
+     "text": "template: mail-reader\nversion: 3\ndata_owner: person          # whose tier records it\ntransport: mcp\nmode: push                  # push | poll\nperiod: 15m                 # one report per period\ninterrupt:\n  - sender_in: person.reporting_line\n  - surprise: novelty\nrecord: all                 # every item, to the owner's tier\nmodel: none                 # accumulator; wakes the agent only on change\nescalate_to: parent\noutbound: none              # no send grant"
+    },
+    {
+     "t": "p",
+     "text": "Most connections run without a model: an accumulator records every event and builds one report per period, and the agent wakes only when the report changed or an interrupt fired. An organization-owned source enters the [[knowledge-graph|data platform]] as one stream, through its [[channel-pairs|channel pair]]."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.20–12.23",
+     "url": "spec"
+    },
+    {
+     "label": "design/connections.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/connections.md"
+    }
+   ],
+   "related": [
+    "surprise",
+    "front-door",
+    "swarm"
+   ],
+   "slide": {
+    "n": 13,
+    "title": "Sensing surprise"
+   }
+  },
+  {
+   "id": "surprise",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Quadrant",
+   "title": "Sensing surprise",
+   "thesis": "The signal is the deviation from a memory of normal, in one of four kinds.",
+   "blocks": [
+    {
+     "t": "quad",
+     "items": [
+      {
+       "title": "Departure",
+       "def": "A value outside its own running band",
+       "spark": [
+        5,
+        5,
+        6,
+        5,
+        5,
+        6,
+        5,
+        11
+       ]
+      },
+      {
+       "title": "Novelty",
+       "def": "A value or category never seen before",
+       "spark": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+       ],
+       "novel": true
+      },
+      {
+       "title": "Persistence",
+       "def": "A state wrong for longer than it has ever been",
+       "spark": [
+        5,
+        5,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8
+       ]
+      },
+      {
+       "title": "Absence",
+       "def": "A stream gone quiet; a dead sensor is not \"nothing wrong\"",
+       "spark": [
+        5,
+        6,
+        5,
+        5,
+        null,
+        null,
+        null,
+        null
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Cadence sets the routine look, a minute for a hoist and a day for a board; surprise never waits for it. An unsurprising reading is recorded and wakes nothing. A surprising one posts into its team's room on the [[bus|bus]]."
+    }
+   ],
+   "record": [
+    {
+     "label": "design/instrumented-shift.md: the score store",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/instrumented-shift.md"
+    },
+    {
+     "label": "design/first-principles.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/first-principles.md"
+    }
+   ],
+   "related": [
+    "connections",
+    "news-travel",
+    "bus",
+    "cost"
+   ],
+   "slide": {
+    "n": 13,
+    "title": "Sensing surprise, at every stream's own pace"
+   }
+  },
+  {
+   "id": "rooms",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Derivation",
+   "title": "Agent rooms",
+   "thesis": "Rooms are computed from the org chart and the process chart, built in-house, and open to the people whose agents are in them.",
+   "blocks": [
+    {
+     "t": "derive",
+     "input": {
+      "title": "Org chart",
+      "lines": [
+       "Ana, site lead",
+       "  Ben, shift supervisor",
+       "    Cy, operator",
+       "    Dee, operator",
+       "  Eli, maintenance lead"
+      ]
+     },
+     "output": {
+      "title": "Rooms the reconciler keeps",
+      "lines": [
+       "Team: Ana · Ben · Eli",
+       "Team: Ben · Cy · Dee",
+       "Direct: Ana–Ben, Ana–Eli",
+       "Direct: Ben–Cy, Ben–Dee",
+       "Process: work orders (Eli, SAP)",
+       "Announcements: site"
+      ]
+     }
+    },
+    {
+     "t": "p",
+     "text": "A manager sits in two team rooms, so news climbs one hop at a time and no room is larger than a team. Each room is an ordered log in the record's store, shown in the installation's own views. People see every room their agent is in and can post into it; a post is attributed to its author, who sees who will read it before sending."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 7.1, 7.5, 7.6",
+     "url": "spec"
+    },
+    {
+     "label": "design/rooms.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/rooms.md"
+    }
+   ],
+   "related": [
+    "bus",
+    "news-travel",
+    "principle"
+   ],
+   "slide": {
+    "n": 14,
+    "title": "The agent fabric"
+   },
+   "book": [
+    {
+     "label": "Ch. 4: broadcast, publish-subscribe, request-grant",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch04.html#ch04_cache_sharing_in_multi_agent_systems_1783966134155017"
+    }
+   ]
+  },
+  {
+   "id": "channel-pairs",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Traversal",
+   "title": "Channel pairs",
+   "thesis": "Every machine and system connects through a pair attributed to one or more responsible groups; that network of pairs is the digital twin of the site's material assets.",
+   "blocks": [
+    {
+     "t": "path",
+     "caption": "From a person to a drill",
+     "steps": [
+      {
+       "node": "Cy",
+       "kind": "Person",
+       "note": "Operator; companion in Cy's swarm"
+      },
+      {
+       "node": "Drill operators · drill maintenance",
+       "kind": "Responsible roles",
+       "note": "Role-based groups hold the channel's grants; Cy inherits them by membership in drill operators. A reorganization changes who is in a role, not what the role may do"
+      },
+      {
+       "node": "Drills, level 4",
+       "kind": "Channel pair for a set",
+       "note": "Represents every drill on the level; still not a person; the parent of each drill's channel, in a room of the drills"
+      },
+      {
+       "node": "Drill 12 channel pair",
+       "kind": "Channel pair",
+       "note": "Outside side receives the drill's samples; inside side normalizes, summarizes and internalizes them, with gated inference where needed, and reports to its parent. It may never speak to a person"
+      },
+      {
+       "node": "Drill 12",
+       "kind": "Machine",
+       "note": "Principal of the channel's reports; speaker of its own samples"
+      }
+     ],
+     "foot": "A channel acts on its asset only through methods the group's connector exposes, each at a declared [[authorization|authorization level]] that traces to the group."
+    },
+    {
+     "t": "p",
+     "text": "A channel can answer to several groups at different levels: the crew that runs Drill 12 and the team that maintains it. The reconciler moves attributions when the charts change and places the channel's account in the [[rooms|rooms]] of its groups. The data platform is the graph of people's pairs, extended, and that graph is the twin's basic network: every material asset a pair, joined to the people's pairs responsible for it."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.29, 12.22, 12.28, 3.6",
+     "url": "spec"
+    },
+    {
+     "label": "design/connections.md: channel pairs",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/connections.md"
+    }
+   ],
+   "related": [
+    "bus",
+    "knowledge-graph",
+    "connections",
+    "rooms"
+   ]
+  },
+  {
+   "id": "bus",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Feed",
+   "title": "The rooms are the bus",
+   "thesis": "People's agents and the data platform exchange everything through the rooms, in both directions.",
+   "blocks": [
+    {
+     "t": "feed",
+     "room": "Team room · Ben, Cy, Dee",
+     "items": [
+      {
+       "at": "14:02",
+       "who": "Drills, level 4 · channel",
+       "kind": "machine",
+       "text": "Drill 12 vibration above its band since 14:02; the other drills on the level are normal.",
+       "ingest": false
+      },
+      {
+       "at": "14:03",
+       "who": "Cy's companion",
+       "kind": "agent",
+       "text": "Finding: Cy reported a worn bit on Drill 12 yesterday.",
+       "ingest": true
+      },
+      {
+       "at": "14:05",
+       "who": "Cy",
+       "kind": "person",
+       "text": "Bit was worn. What's Drill 12 reading now?",
+       "ingest": true
+      },
+      {
+       "at": "14:05",
+       "who": "Drills, level 4 · channel",
+       "kind": "machine",
+       "text": "Drill 12: 4.1 mm/s, inside its band since 14:04.",
+       "ingest": false
+      },
+      {
+       "at": "15:40",
+       "who": "SAP · channel",
+       "kind": "system",
+       "text": "Work order 4411 on Drill 12 closed.",
+       "ingest": false
+      }
+     ],
+     "legend": "Ingested: typed findings and posts in rooms classified for organization reading. A channel's posts come from its channel pair: the pair is the speaker, the machine the principal. Never ingested: a pair's dialogue, private rooms, direct rooms."
+    },
+    {
+     "t": "p",
+     "text": "People's agents never write to the [[knowledge-graph|knowledge graph]]; only [[channel-pairs|channel pairs]] do, each for its own channel. The data platform is a visible member of the rooms it reads."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.28, 12.29",
+     "url": "spec"
+    }
+   ],
+   "related": [
+    "knowledge-graph",
+    "rooms",
+    "analysts",
+    "tritemporal"
+   ],
+   "slide": {
+    "n": 15,
+    "title": "The rooms are the bus, both ways"
+   },
+   "book": [
+    {
+     "label": "Ch. 5: \"the graph plans, events execute, and results reshape the graph\"",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch05.html#ch05_event_driven_orchestration_the_production_scaling_1783966137413641"
+    }
+   ]
+  },
+  {
+   "id": "knowledge-graph",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Stages",
+   "title": "The knowledge graph",
+   "thesis": "The organization's knowledge graph lives in the data platform, and nothing an agent says becomes fact without an owner's promotion.",
+   "blocks": [
+    {
+     "t": "stages",
+     "items": [
+      {
+       "stage": "Lexical",
+       "state": "As received",
+       "text": "Cy's post: \"Bit was worn.\" Stored verbatim, with speaker and three times."
+      },
+      {
+       "stage": "Subject",
+       "state": "Extracted, with confidence",
+       "text": "Drill 12 · component bit · condition worn · 0.82 · source Cy."
+      },
+      {
+       "stage": "Domain",
+       "state": "Accepted by the data's owner",
+       "text": "Eli's maintenance team, the drill channel's responsible group, promotes it: Drill 12 bit replaced on work order 4411."
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Systems of record (SAP, the historian, sensors) feed the graph through their [[channel-pairs|channel pairs]], one stream each. Companions read it through their person's permissions and never copy it into memory. Findings arrive through the [[bus|bus]] into the subject layer only."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.28",
+     "url": "spec"
+    },
+    {
+     "label": "Mapping to the charter",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/work/charter-and-platform-mapping-2026-10-03.md"
+    }
+   ],
+   "related": [
+    "bus",
+    "dual-graph",
+    "memory"
+   ],
+   "slide": {
+    "n": 18,
+    "title": "The map and the route"
+   },
+   "book": [
+    {
+     "label": "Ch. 3: lexical, domain and subject graphs",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch03.html#ch03_the_three_graph_architecture_for_agent_knowledge_1783966130264368"
+    }
+   ]
+  },
+  {
+   "id": "analysts",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Table",
+   "title": "Analysts at every seat",
+   "thesis": "Every swarm has an analyst that sees what its person sees; system-wide analysts read the bus.",
+   "blocks": [
+    {
+     "t": "table",
+     "head": [
+      "Seat",
+      "Sees",
+      "A finding it raises"
+     ],
+     "rows": [
+      [
+       "Operator",
+       "Their machines and crew",
+       "Drill 12 runs hotter on night shift"
+      ],
+      [
+       "Shift supervisor",
+       "Their crew's machines and work",
+       "Two operators reported the same worn bit this week"
+      ],
+      [
+       "Site lead",
+       "Nearly everything at the site",
+       "Stoppages on two levels share a supplier lot"
+      ],
+      [
+       "System-wide, over the [[bus|bus]]",
+       "Everything posted in rooms classified for organization reading",
+       "Readings that preceded the last three hoist stoppages; where news stalls"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "text": "The organization-wide view comes from position, with no design imposed from the top. Which analysis about individual people is appropriate is open question 21."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.25, 12.30",
+     "url": "spec"
+    },
+    {
+     "label": "Open question 21",
+     "url": "openQuestions"
+    }
+   ],
+   "related": [
+    "principle",
+    "bus",
+    "surprise",
+    "news-travel"
+   ],
+   "slide": {
+    "n": 17,
+    "title": "Analysts at every seat, and across the bus"
+   }
+  },
+  {
+   "id": "news-travel",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Figures",
+   "title": "One surprise, through the organization",
+   "thesis": "A surprise reaches four levels of the organization in about thirty seconds, each person on their own terms.",
+   "blocks": [
+    {
+     "t": "figures",
+     "items": [
+      {
+       "value": "~30 s",
+       "label": "Design target: machine to site lead"
+      },
+      {
+       "value": "4",
+       "label": "Levels up from the machine to the site lead"
+      },
+      {
+       "value": "Hours",
+       "label": "Today: radio, shift report, morning meeting"
+      }
+     ]
+    },
+    {
+     "t": "table",
+     "head": [
+      "Hop",
+      "Route",
+      "How it reaches the person"
+     ],
+     "rows": [
+      [
+       "1",
+       "Person of record for the machine now",
+       "Their companion calls; they are on shift"
+      ],
+      [
+       "2",
+       "Accountable in the process chart",
+       "A push; their threshold says this is urgent"
+      ],
+      [
+       "3",
+       "Their manager, one team room up",
+       "A line in the next summary"
+      ],
+      [
+       "4",
+       "Site lead",
+       "Only if it persists or repeats"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Each person's own agent rewrites what arrives in their terms and decides how soon they hear it; an ignored alert raises that person's threshold."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 12.3, 12.23, 12.24",
+     "url": "spec"
+    }
+   ],
+   "related": [
+    "surprise",
+    "rooms",
+    "speak-first"
+   ],
+   "slide": {
+    "n": 16,
+    "title": "One surprise, through the organization"
+   }
+  },
+  {
+   "id": "dual-graph",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Glossary",
+   "title": "The map and the route",
+   "thesis": "The graph plans, events execute, and results reshape the graph.",
+   "blocks": [
+    {
+     "t": "glossary",
+     "head": [
+      "Term",
+      "In Agentic GraphRAG",
+      "In the companion"
+     ],
+     "items": [
+      [
+       "Map",
+       "The knowledge graph: entities and typed edges with time, confidence and source",
+       "The [[knowledge-graph|knowledge graph]] in the data platform"
+      ],
+      [
+       "Route",
+       "The workflow graph: the steps an agent takes",
+       "A pair's loop, its procedures and child pairs"
+      ],
+      [
+       "Autobiography",
+       "An append-only record of every step",
+       "Each pair's ledger"
+      ],
+      [
+       "Write-back",
+       "Results update the map",
+       "Findings on the [[bus|bus]], promoted by owners"
+      ],
+      [
+       "Control",
+       "Deterministic structure around probabilistic steps",
+       "The [[gate|gate]] after every inference"
+      ]
+     ]
+    }
+   ],
+   "related": [
+    "knowledge-graph",
+    "gate",
+    "memory"
+   ],
+   "slide": {
+    "n": 18,
+    "title": "Putting it together"
+   },
+   "book": [
+    {
+     "label": "Ch. 2: the dual-graph architecture",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch02.html#ch02_the_dual_graph_architecture_1783966126522349"
+    },
+    {
+     "label": "Ch. 7: the execution graph",
+     "url": "https://learning.oreilly.com/library/view/agentic-graphrag/9798341623163/ch07.html#ch07_the_execution_graph_the_agent_s_autobiography_1783966154187643"
+    }
+   ]
+  },
+  {
+   "id": "emergency",
+   "act": "org",
+   "status": "proposed",
+   "mode": "Procedure",
+   "title": "Dial-in and the emergency line",
+   "thesis": "Authentication steps up only before something sensitive; an emergency report needs none.",
+   "blocks": [
+    {
+     "t": "procedure",
+     "steps": [
+      {
+       "if": "A call arrives on the emergency line",
+       "then": "Record the report, bridge at once to a live human at the site, run no model in the critical path, disclose nothing."
+      },
+      {
+       "if": "A call arrives on the companion's number",
+       "then": "Help at once at low assurance: general answers, reminders, the person's own schedule."
+      },
+      {
+       "if": "The caller asks for something sensitive",
+       "then": "Ask for one factor: a known number with a PIN, a push to the app, or a call-back."
+      },
+      {
+       "if": "The factor fails",
+       "then": "Keep helping at low assurance; never reveal why."
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "text": "The emergency line sits beside the site's own safety systems, never in place of them."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 5.13",
+     "url": "spec"
+    },
+    {
+     "label": "design/continuous-auth.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/continuous-auth.md"
+    }
+   ],
+   "related": [
+    "channels",
+    "app",
+    "authorization"
+   ]
+  },
+  {
+   "id": "where-it-lives",
+   "act": "build",
+   "status": "proposed",
+   "mode": "Board",
+   "title": "Where it lives",
+   "thesis": "The companion is ZAUM, grown; each part has a named home in the installation's platform.",
+   "blocks": [
+    {
+     "t": "board",
+     "items": [
+      {
+       "home": "ZAUM",
+       "holds": [
+        "Pair and swarm",
+        "Memory and analysts",
+        "Onboarding",
+        "Room service",
+        "Voice edge"
+       ],
+       "status": "Outer agent built; the rest proposed"
+      },
+      {
+       "home": "Data platform",
+       "holds": [
+        "[[knowledge-graph|Knowledge graph]]",
+        "[[channel-pairs|Channel pairs]]",
+        "Ingest from rooms"
+       ],
+       "status": "Platform built; these parts proposed"
+      },
+      {
+       "home": "Skills server",
+       "holds": [
+        "Connection templates, from its registry"
+       ],
+       "status": "Proposed"
+      },
+      {
+       "home": "frontend/apps",
+       "holds": [
+        "[[app|iOS and Android apps]]",
+        "Browser"
+       ],
+       "status": "Proposed"
+      }
+     ]
+    },
+    {
+     "t": "quote",
+     "text": "One product sits behind OIDC/SSO, and it is the only thing a person signs in to.",
+     "source": ""
+    }
+   ],
+   "record": [
+    {
+     "label": "Mapping to the charter and the platform",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/work/charter-and-platform-mapping-2026-10-03.md"
+    }
+   ],
+   "charter": [
+    {
+     "label": "Charter version 1 (PR #2)",
+     "url": "https://github.com/the installation/zaum-charter/pull/2"
+    }
+   ],
+   "related": [
+    "app",
+    "front-door"
+   ],
+   "slide": {
+    "n": 21,
+    "title": "Where it lives"
+   }
+  },
+  {
+   "id": "app",
+   "act": "build",
+   "status": "proposed",
+   "mode": "Screens",
+   "title": "The app",
+   "thesis": "The app is a thin client; the swarm runs whether it is open or not.",
+   "blocks": [
+    {
+     "t": "screens",
+     "items": [
+      {
+       "name": "Talk",
+       "lines": [
+        "Voice and chat",
+        "Onboarding happens here"
+       ]
+      },
+      {
+       "name": "Rooms",
+       "lines": [
+        "Every room the agent is in",
+        "Post, see who reads"
+       ]
+      },
+      {
+       "name": "Inbox",
+       "lines": [
+        "Findings and follow-ups"
+       ]
+      },
+      {
+       "name": "You",
+       "lines": [
+        "Preferences",
+        "Automations, links"
+       ]
+      },
+      {
+       "name": "Connections",
+       "lines": [
+        "Each OAuth grant",
+        "Revoke in one tap"
+       ]
+      },
+      {
+       "name": "Privacy",
+       "lines": [
+        "What is recorded",
+        "Who can read it"
+       ]
+      },
+      {
+       "name": "Emergency",
+       "lines": [
+        "One tap from",
+        "the lock screen"
+       ],
+       "alert": true
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "text": "The companion can call through CallKit; Face ID confirms connections and sensitive actions. Keys stay in the Secure Enclave, no system's token reaches the phone, and voice runs through the installation's own edge. Android follows the same contract."
+    }
+   ],
+   "record": [
+    {
+     "label": "design/ios-app.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/ios-app.md"
+    }
+   ],
+   "related": [
+    "channels",
+    "onboarding",
+    "rooms",
+    "emergency"
+   ],
+   "slide": {
+    "n": 22,
+    "title": "The app"
+   }
+  },
+  {
+   "id": "cost",
+   "act": "build",
+   "status": "proposed",
+   "mode": "Calculator",
+   "title": "Built lean, every dollar watched live",
+   "thesis": "The companion costs about five dollars a workday, averaged per seat, and spend is watched as a live stream.",
+   "blocks": [
+    {
+     "t": "calc",
+     "perSeatDay": 5,
+     "seats": 1000,
+     "days": 21
+    },
+    {
+     "t": "table",
+     "head": [
+      "Lever",
+      "Effect"
+     ],
+     "rows": [
+      [
+       "Wake only on change",
+       "Most connection periods end without a model call"
+      ],
+      [
+       "Light model by default",
+       "Frontier model only where judgment is needed ([[gate|gate]])"
+      ],
+      [
+       "Stable prompt prefix",
+       "Most input read from cache"
+      ],
+      [
+       "Batched background work",
+       "Consolidation and analysis at batch prices"
+      ]
+     ]
+    },
+    {
+     "t": "p",
+     "text": "Every model call is metered as it completes; spend off its pattern alerts at once, like any [[surprise|surprise]]. Cost is never placed on individual people."
+    }
+   ],
+   "record": [
+    {
+     "label": "SPEC 5.10, 8.11",
+     "url": "spec"
+    },
+    {
+     "label": "design/memory.md §9",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/memory.md"
+    }
+   ],
+   "related": [
+    "gate",
+    "hardware",
+    "surprise"
+   ],
+   "slide": {
+    "n": 24,
+    "title": "Built lean, and every dollar watched live"
+   }
+  },
+  {
+   "id": "hardware",
+   "act": "build",
+   "status": "proposed",
+   "mode": "Spec sheet",
+   "title": "Owning the inference hardware",
+   "thesis": "Owned GPUs in Québec cost less over their life than renting them, and do what the cloud cannot.",
+   "blocks": [
+    {
+     "t": "spec",
+     "items": [
+      [
+       "Card",
+       "RTX PRO 6000 Server Edition · 96 GB · FP4 · PCIe"
+      ],
+      [
+       "Chassis",
+       "Built for eight; two or four to start"
+      ],
+      [
+       "Breakeven",
+       "Owning beats renting above about 30–50% utilization, over three to five years"
+      ],
+      [
+       "Residency",
+       "Québec, for Law 25"
+      ],
+      [
+       "Runs",
+       "The [[classifier|classification tier]], embeddings, voice"
+      ],
+      [
+       "Stays on the API",
+       "Frontier reasoning"
+      ],
+      [
+       "At a site",
+       "An edge unit keeps the site working when its link is down"
+      ]
+     ]
+    }
+   ],
+   "record": [
+    {
+     "label": "work/hardware-advice-2026-10-03.md",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/work/hardware-advice-2026-10-03.md"
+    }
+   ],
+   "related": [
+    "classifier",
+    "cost"
+   ]
+  },
+  {
+   "id": "classifier",
+   "act": "build",
+   "status": "proposed",
+   "mode": "Decision record",
+   "title": "The classification tier, in-house",
+   "thesis": "The tier that answers many closed questions about one state is built in-house; the model is the replaceable part.",
+   "blocks": [
+    {
+     "t": "decision",
+     "decision": "Build the calibrated classification tier as an adapter behind the model router: small open models with constrained decoding, classic classifiers for numeric state, thresholds where they suffice.",
+     "replaced": "TypeSafe's Jev, rented per token, as the expected shape of the tier.",
+     "why": "The mechanism is standard batched classification. The assets are the question set, the memory of normal and the outcome labels, which are the installation's whatever model answers. In-house keeps state on [[hardware|owned hardware]].",
+     "reopen": "A rented model proves materially better calibrated on the installation's own data, on one frozen harness, at a cost in-house cannot match."
+    },
+    {
+     "t": "p",
+     "text": "Its outputs pass a [[gate|gate]] like any inference."
+    }
+   ],
+   "record": [
+    {
+     "label": "design/instrumented-shift.md: three tiers",
+     "url": "https://github.com/z4um41/z4um41/blob/main/docs/design/instrumented-shift.md"
+    },
+    {
+     "label": "Decision: build the classification tier in-house",
+     "url": "decisions"
+    }
+   ],
+   "related": [
+    "gate",
+    "hardware",
+    "surprise"
+   ]
+  },
+  {
+   "id": "three-d",
+   "act": "proof",
+   "status": "built",
+   "mode": "Definition",
+   "title": "3d, the witness",
+   "thesis": "3d traces one body and its witnessed actions over time; read aloud it is ed, Hebrew for witness.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "3d does not use Bitcoin as a currency and never stores private data on-chain. It uses the chain solely as a neutral, distributed public clock—anchoring compact aggregated Merkle roots (.ots) so no single vendor, lab, or state can silently backdate or rewrite history."
+    },
+    {
+     "t": "p",
+     "text": "Every leaf is salted with random bytes before hashing and sealed inside a fixed power-of-two Merkle tree signed with the installation's Ed25519 key. Sibling leaves stay invisible when one leaf is disclosed through [[witness-protocol|zaum.witness/v1]]."
+    }
+   ],
+   "related": [
+    "witness-protocol",
+    "identity-artifacts",
+    "pulse",
+    "checkpoints"
+   ]
+  },
+  {
+   "id": "witness-protocol",
+   "act": "proof",
+   "status": "built",
+   "mode": "Contract",
+   "title": "The witness protocol (zaum.witness/v1)",
+   "thesis": "The proof format is frozen and tiny so any assistant or language can emit leaves and verify disclosures offline.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Only canonical JSON bytes, SHA-256, Ed25519, the salted Merkle tree rule, and the standalone disclosure bundle are frozen. Storage (an Obsidian vault, flat Markdown, SQLite, Postgres, or a phone), language, capture UX, and indexing remain completely free."
+    },
+    {
+     "t": "p",
+     "text": "Because the protocol does not require any specific server or database, any system—Muse, Dots, Duet, Gemini, a local model, or a CLI—can emit receipts and verify disclosed bundles offline against the golden conformance vectors."
+    }
+   ],
+   "related": [
+    "three-d",
+    "identity-artifacts",
+    "principle"
+   ]
+  },
+  {
+   "id": "identity-artifacts",
+   "act": "proof",
+   "status": "built",
+   "mode": "Leaves",
+   "title": "Identity artifacts & minimal disclosure",
+   "thesis": "Raw documents, photos, and secrets stay in the private vault; only typed SHA-256 digests and linked proof metadata enter 3d.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Digital logins (id.me, OAuth, MFA, auth mail) produce redacted auth_validation or auth_mail_judgment leaves. Physical credentials (passport, passport_stamp, drivers_license, card_activation, mail_credential, selfie_with_document) produce typed identity_artifact leaves linked by media_sha256, optional salted credential_digest, linked_observation_hash, and linked_artifact_ids."
+    },
+    {
+     "t": "p",
+     "text": "Indexed queries filter by kind, artifact_type, and time window without revealing sibling salts or bodies. For timespace claims, derived zone attestations prove enclosure, continuity, and plausibility without disclosing raw GPS coordinates."
+    }
+   ],
+   "related": [
+    "three-d",
+    "witness-protocol",
+    "checkpoints"
+   ]
+  },
+  {
+   "id": "doorman",
+   "act": "person",
+   "status": "built",
+   "mode": "Boundary",
+   "title": "Doorman (the living answering machine)",
+   "thesis": "Every unauthenticated PSTN caller meets a structurally isolated doorman that holds zero owner memories, dossier fields, or tools.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Caller ID is never trusted as authentication—even a call claiming the owner's own number stays in the unauthenticated doorman tier until MFA passes. Obvious spam is screened before spending any model tokens."
+    },
+    {
+     "t": "p",
+     "text": "Known contacts receive only explicit owner-published relay notes and leave structured messages. An owner calling from any phone—lost, borrowed, or landline—verifies via DTMF PIN and step-up MFA, logging an auth_validation receipt in [[three-d|3d]] before unlocking their full assistant."
+    }
+   ],
+   "related": [
+    "emergency",
+    "authorization",
+    "three-d",
+    "explicit-config"
+   ]
+  },
+  {
+   "id": "gemel",
+   "act": "build",
+   "status": "built",
+   "mode": "Self-improvement",
+   "title": "Gemel (the coding being)",
+   "thesis": "Every installation includes a dedicated coding being pair that holds GitHub access and improves the system through issues and exact-state review.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Gemel mints short-lived GitHub App installation tokens on demand (never static keys on disk), polls open issues, reads referenced repo files, drafts scoped triage and proposed changes, and reports structured events into Matrix."
+    },
+    {
+     "t": "p",
+     "text": "When write scopes are granted, disposable git worktrees isolate changes, independent verification checks run, and adversarial review binds approvals to the exact commit SHA and diff digest before proposing a merge."
+    }
+   ],
+   "related": [
+    "connections",
+    "pulse",
+    "explicit-config"
+   ]
+  },
+  {
+   "id": "pulse",
+   "act": "works",
+   "status": "built",
+   "mode": "Heartbeat",
+   "title": "Pulse & situational awareness",
+   "thesis": "Every inside and outside emits one uniform heartbeat separating loop, world, attention, user, and error clocks.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "The zaum.pulse/v1 schema lets every being—and the owner—see whether a loop is awake, how stale world sync is, what arrived since the last wake, and whether errors are consecutive. Beings inject this situational awareness briefing into every frame and can call pinch_self to verify their own history against [[three-d|3d]]."
+    }
+   ],
+   "related": [
+    "three-d",
+    "context",
+    "gemel"
+   ]
+  },
+  {
+   "id": "explicit-config",
+   "act": "build",
+   "status": "built",
+   "mode": "Rule",
+   "title": "Visible limits & explicit config",
+   "thesis": "Fail loud: no hidden fallbacks, no silent defaults, and no arbitrary tunables sprinkled through code.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Cadences, timeouts, pagination limits, output token caps, models, and retry policies live in explicit per-being runtime.json files (for example beings/prime/runtime.json, beings/gemel/runtime.json, and beings/face/runtime.json). Agents can inspect their own limits and know their stated source."
+    }
+   ],
+   "related": [
+    "cost",
+    "gate",
+    "gemel",
+    "doorman"
+   ]
+  },
+  {
+   "id": "checkpoints",
+   "act": "proof",
+   "status": "built",
+   "mode": "Branching",
+   "title": "Checkpoints & rewind",
+   "thesis": "Mutable lived state can be saved, wiped for a fresh start, branched, or restored without ever erasing the append-only witness chain.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Saving a checkpoint snapshots mutable memory directories and Matrix watermarks while committing a checkpoint_saved event to [[three-d|3d]]. Restoring automatically stashes the current state first and records checkpoint_restored—so fresh onboarding trials are safe and every prior branch remains retrievable."
+    }
+   ],
+   "related": [
+    "three-d",
+    "onboarding",
+    "memory"
+   ]
+  }
+ ]
+}
