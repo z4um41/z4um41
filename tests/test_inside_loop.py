@@ -160,6 +160,10 @@ def test_google_inside_forwards_outside_events_to_prime_and_face(tmp_path: Path)
             assert report["kind"] == "being_report"
             assert report["from_being"] == "google"
             assert report["events"][0]["event_id"] == "$g1"
+            from outsides.common.pulse import load_recent_reports
+            feed = load_recent_reports(tmp_path / "inside_state", from_being="google", limit=5)
+            assert len(feed) == 1
+            assert feed[0]["from_being"] == "google"
 
             # Re-tick is idempotent
             snap2 = await gloop.tick(pair=google_pair, prime_pair=prime_pair, face_pair=face_pair)

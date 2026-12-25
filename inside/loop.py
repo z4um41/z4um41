@@ -330,6 +330,10 @@ class InsideLoop:
                             sent_any = True
                     if sent_any:
                         delivered_batches += 1
+                        feed_path = self.state_path.parent / "reports_feed.jsonl"
+                        feed_path.parent.mkdir(parents=True, exist_ok=True)
+                        with feed_path.open("a", encoding="utf-8") as fh:
+                            fh.write(encoded + "\n")
                 if delivered_batches:
                     self.state["proposals_sent"] = int(self.state.get("proposals_sent") or 0) + delivered_batches
 
