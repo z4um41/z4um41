@@ -46,16 +46,19 @@ def test_face_web_ws_speaks_first_twilio_twiml_media_and_handoff():
         assert twiml.status_code == 200
         assert "<Connect><Stream url=\"ws://voice.zaum.local/twilio/media-stream\"/></Connect>" in twiml.text
 
-        # Twilio Media Streams WS handles start, media mulaw chunks, barge-in, stop
+        # Twilio Media Streams WS handles start, buffered mulaw chunks, barge-in, stop
+        import audioop
+        import struct
+        loud_b64 = base64.b64encode(audioop.lin2ulaw(struct.pack("<" + "h" * 160, *([4000, -4000] * 80)), 2)).decode("ascii")
+        quiet_b64 = base64.b64encode(audioop.lin2ulaw(b"\x00" * 320, 2)).decode("ascii")
         with client.websocket_connect("/twilio/media-stream") as tws:
             tws.send_json({"event": "connected"})
             assert tws.receive_json()["event"] == "session"
             tws.send_json({"event": "start", "start": {"streamSid": "MZ123"}})
-            assert tws.receive_json()["event"] == "greeting"
-            tws.send_json({
-                "event": "media",
-                "media": {"payload": base64.b64encode(b"hello phone").decode("ascii")},
-            })
+            for _ in range(5):
+                tws.send_json({"event": "media", "media": {"payload": loud_b64}})
+            for _ in range(46):
+                tws.send_json({"event": "media", "media": {"payload": quiet_b64}})
             out_media = tws.receive_json()
             assert out_media["event"] == "media"
             assert out_media["streamSid"] == "MZ123"

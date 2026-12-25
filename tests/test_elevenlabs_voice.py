@@ -139,6 +139,10 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
             assert reply["audio_mime"] == "audio/mpeg"
             assert base64.b64decode(reply["audio_b64"]) == b"MP3AUDIO"
 
+        import audioop
+        import struct
+        loud_b64 = base64.b64encode(audioop.lin2ulaw(struct.pack("<" + "h" * 160, *([4000, -4000] * 80)), 2)).decode("ascii")
+        quiet_b64 = base64.b64encode(audioop.lin2ulaw(b"\x00" * 320, 2)).decode("ascii")
         with tc.websocket_connect("/twilio/media-stream") as tws:
             tws.send_json({"event": "connected"})
             sess = tws.receive_json()
@@ -147,18 +151,19 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
 
             tws.send_json({"event": "start", "start": {"streamSid": "MZ-EL-1"}})
             greet = tws.receive_json()
-            assert greet["event"] == "greeting"
-            assert greet["audio_mime"] == "audio/mulaw"
-            assert base64.b64decode(greet["audio_b64"]) == b"ULAW8K"
+            assert greet["event"] == "media"
+            assert greet["streamSid"] == "MZ-EL-1"
+            assert base64.b64decode(greet["media"]["payload"]) == b"ULAW8K"
 
-            tws.send_json({
-                "event": "media",
-                "media": {"payload": base64.b64encode(b"hello landline").decode("ascii")},
-            })
+            for _ in range(5):
+                tws.send_json({"event": "media", "media": {"payload": loud_b64}})
+            clear = tws.receive_json()
+            assert clear["event"] == "clear"
+            for _ in range(46):
+                tws.send_json({"event": "media", "media": {"payload": quiet_b64}})
             out = tws.receive_json()
             assert out["event"] == "media"
             assert out["streamSid"] == "MZ-EL-1"
-            assert out["audio_mime"] == "audio/mulaw"
             assert base64.b64decode(out["media"]["payload"]) == b"ULAW8K"
             tws.send_json({"event": "stop"})
 
