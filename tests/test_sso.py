@@ -112,3 +112,15 @@ def test_sso_routes_bypass_middleware_while_api_stays_closed():
 
         r_logout_csrf = client.post("/auth/logout", headers={"Host": "console.example.com", "Origin": "https://evil.example"})
         assert r_logout_csrf.status_code == 403
+
+        r_privacy = client.get("/privacy", headers=headers_html)
+        assert r_privacy.status_code == 200
+        assert "will be sold, rented, or shared" in r_privacy.text and "No mobile information" in r_privacy.text
+
+        r_terms = client.get("/terms", headers=headers_html)
+        assert r_terms.status_code == 200
+        assert "STOP" in r_terms.text and "0BSD" in r_terms.text
+
+        r_optin = client.get("/sms-opt-in", headers=headers_html)
+        assert r_optin.status_code == 200
+        assert "opt in" in r_optin.text.lower() and "STOP" in r_optin.text

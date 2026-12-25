@@ -139,7 +139,7 @@ def create_app(*, startup=lifespan):
             origin = app.state.origin
             if request.headers.get('host') != urlsplit(origin).netloc:
                 raise Failure(400, 'host', 'Request Host does not match this API')
-            public_sso_paths = ('/auth/login', '/auth/callback', '/auth/logout')
+            public_sso_paths = ('/auth/login', '/auth/callback', '/auth/logout', '/privacy', '/terms', '/sms-opt-in')
             accept_html = 'text/html' in (request.headers.get('accept') or '').lower()
             sso_enabled = getattr(app.state, 'sso', None) is not None
             if request.url.path == '/healthz' or request.url.path in public_sso_paths:
@@ -195,6 +195,89 @@ def create_app(*, startup=lifespan):
     @app.get('/healthz', response_model=Health)
     async def health():
         return Health(status='alive')
+
+    def _legal_page(title: str, body_html: str) -> HTMLResponse:
+        html = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title}</title>
+<style>
+  body {{ margin:0; padding:40px 20px; background:#0b0e14; color:#e6edf3;
+         font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; line-height:1.6; }}
+  main {{ max-width:680px; margin:0 auto; background:#161b22; border:1px solid #30363d;
+          border-radius:12px; padding:32px; }}
+  h1 {{ font-size:20px; margin:0 0 12px; }}
+  h2 {{ font-size:15px; margin:20px 0 8px; color:#58a6ff; }}
+  p, li {{ font-size:14px; color:#c9d1d9; }}
+  a {{ color:#58a6ff; }}
+</style>
+</head>
+<body><main>{body_html}<p style="margin-top:24px;"><a href="/">Back to Console</a></p></main></body>
+</html>"""
+        return HTMLResponse(
+            html,
+            headers={
+                'Cache-Control': 'public, max-age=300',
+                'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+            },
+        )
+
+    @app.get('/privacy', response_class=HTMLResponse)
+    async def privacy_page():
+        return _legal_page(
+            'Privacy Policy',
+            '<h1>Privacy Policy</h1>'
+            '<p>This installation runs open-source ZAUM software designed so a single human owner retains control over their own data, credentials, and memory.</p>'
+            '<h2>What We Collect</h2>'
+            '<p>Only the information you explicitly provide or connect (such as your verified email for sign-in, your phone number if you opt in to SMS/voice, and any external connectors you choose to authorize).</p>'
+            '<h2>How SMS &amp; Mobile Information Is Used</h2>'
+            '<p>If you opt in to SMS or voice messaging, your phone number is used strictly for verification codes, reminders, conversation summaries, and two-way assistance you initiate or authorize.</p>'
+            '<p><strong>No mobile information, phone numbers, or SMS opt-in consent data will be sold, rented, or shared with third parties or affiliates for marketing or promotional purposes.</strong></p>'
+            '<h2>Security &amp; Verifiability</h2>'
+            '<p>External credentials are stored encrypted in custody and released only on audited calls. Witness proofs submitted to public timestamping calendars contain only 32-byte SHA-256 digests — never message contents or personal data.</p>'
+            '<h2>Opt-Out &amp; Support</h2>'
+            '<p>Reply <strong>STOP</strong> to any SMS message to opt out immediately. Reply <strong>HELP</strong> for assistance.</p>'
+        )
+
+    @app.get('/sms-opt-in', response_class=HTMLResponse)
+    async def sms_opt_in_page():
+        return _legal_page(
+            'SMS Opt-In & Messaging Instructions',
+            '<h1>SMS Opt-In &amp; Messaging Instructions</h1>'
+            '<p>People opt in to receive SMS messages from this ZAUM personal AI installation in two explicit ways:</p>'
+            '<h2>1. Authenticated Console Opt-In</h2>'
+            '<p>During setup or in settings after signing in to the console, the owner may enter their mobile number and check an explicit opt-in consent box stating: '
+            '<em>&ldquo;I agree to receive SMS messages from ZAUM (verification codes, reminders, summaries, and two-way assistant replies). Message frequency varies. Msg &amp; data rates may apply. Reply STOP to opt out or HELP for help.&rdquo;</em></p>'
+            '<h2>2. Inbound SMS / Call Initiation</h2>'
+            '<p>A user may initiate messaging directly by texting or calling the installation\'s phone number. Only transactional verification codes, requested reminders, voice summaries, and conversational replies are sent.</p>'
+            '<h2>Opt-Out &amp; Support</h2>'
+            '<ul>'
+            '<li>Reply <strong>STOP</strong> at any time to opt out immediately.</li>'
+            '<li>Reply <strong>HELP</strong> at any time for help.</li>'
+            '<li>Message frequency varies. Message and data rates may apply.</li>'
+            '</ul>'
+            '<p><a href="/privacy">Privacy Policy</a> &middot; <a href="/terms">Terms of Service</a></p>'
+        )
+
+    @app.get('/terms', response_class=HTMLResponse)
+    async def terms_page():
+        return _legal_page(
+            'Terms of Service',
+            '<h1>Terms of Service</h1>'
+            '<p>This service provides access to an open-source (0BSD) ZAUM personal AI installation. Hosted instances offered during early access are provided free of charge at the operator\'s expense and may carry usage or spend limits.</p>'
+            '<h2>SMS &amp; Voice Messaging Program</h2>'
+            '<ul>'
+            '<li><strong>Program:</strong> Transactional and conversational assistant messages including one-time verification codes, reminders, conversation summaries, and requested two-way replies.</li>'
+            '<li><strong>Opt-in:</strong> You opt in by verifying your phone number in the console or by texting/calling the installation\'s phone number directly.</li>'
+            '<li><strong>Opt-out:</strong> Reply <strong>STOP</strong> at any time to stop receiving SMS messages.</li>'
+            '<li><strong>Help:</strong> Reply <strong>HELP</strong> at any time for support.</li>'
+            '<li><strong>Frequency &amp; rates:</strong> Message frequency varies. Message and data rates may apply. Carriers are not liable for delayed or undelivered messages.</li>'
+            '</ul>'
+            '<h2>No Warranty</h2>'
+            '<p>The software and any hosted instance are provided "as is", without warranty of any kind, express or implied, consistent with the 0BSD license.</p>'
+        )
 
     @app.get('/openapi.json', response_model=dict, dependencies=[Depends(principal)])
     async def schema():
@@ -909,7 +992,7 @@ def create_app(*, startup=lifespan):
                 if not isinstance(operation, dict):
                     continue
                 operation['x-owner-authentication'] = 'Direct tailnet socket peer verified by tailscaled; approved owner devices only. No identity header is accepted.'
-                operation['security'] = ([] if path in ('/healthz', '/auth/login', '/auth/callback', '/auth/logout') else
+                operation['security'] = ([] if path in ('/healthz', '/auth/login', '/auth/callback', '/auth/logout', '/privacy', '/terms', '/sms-opt-in') else
                     [{'OutsideSVID': []}] if path in ('/v1/identity', '/v1/dialogue/events', '/v1/outside/action-requests', '/v1/outside/actions') or path.startswith('/v1/credentials/') or (path == '/v1/dialogue' and operation is operations.get('post')) or (path == '/v1/credentials' and operation is operations.get('put')) else
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
