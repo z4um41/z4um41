@@ -96,8 +96,11 @@ async def console_snapshot(
             "ots_status": "unconfigured",
         }
 
+    from outsides.common.pulse import load_pulses
+    pulses = load_pulses()
     return {
         "network": {"nodes": nodes, "edges": edges},
+        "pulses": pulses,
         "spend": {
             "envelope": env,
             "spend_24h_usd": str(total_24h),
@@ -316,6 +319,12 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   <section>
     <h2>3d, the witness</h2>
     <div id="witness-box"></div>
+    <div style="margin-top:8px;">
+      <button id="pinch-btn" class="ok">Pinch Self (Verify 3d)</button>
+    </div>
+    <div id="pinch-result" style="margin-top:8px;"></div>
+    <h2 style="margin-top:16px;">Live Pulses (zaum.pulse/v1)</h2>
+    <div id="pulses-list"></div>
     <h2 style="margin-top:16px;">Voice &amp; Web Face</h2>
     <div id="face-drawer"></div>
   </section>
@@ -460,6 +469,22 @@ function render() {{
     '<div class="card"><div class="mono">Status: ' + (w.configured ? 'active' : 'unconfigured') + ' | Commits: ' + esc(w.commit_count) + ' | OTS: ' + esc(w.ots_status) + '</div>' +
     '<div class="mono muted">HEAD: ' + esc(w.head || 'none') + '</div></div>';
 
+  const pulses = STATE.pulses || [];
+  document.getElementById('pulses-list').innerHTML = pulses.map(p => {{
+    const loop = p.loop || {{}};
+    const world = p.world || {{}};
+    const attn = p.attention || {{}};
+    const err = p.error || {{}};
+    const col = loop.status === 'awake' ? 'var(--ok)' : (loop.status === 'error' ? 'var(--bad)' : 'var(--warn)');
+    const lag = (typeof world.lag_s === 'number') ? (' | lag ' + Math.round(world.lag_s) + 's') : '';
+    const errHtml = err.last_error ? '<div class="mono" style="color:var(--bad); font-size:11px; margin-top:2px;">err: ' + esc(err.last_error) + '</div>' : '';
+    return '<div class="card"><div class="row"><strong>' + esc(p.being) + '-' + esc(p.side) + '</strong>' +
+      '<span class="mono" style="color:' + col + ';">● ' + esc(loop.status || 'unknown') + '</span></div>' +
+      '<div class="mono muted" style="font-size:11px;">ticks ' + esc(loop.ticks || 0) + lag +
+      ' | reports ' + esc(attn.reports_since_wake || 0) + (world.summary ? ' | ' + esc(world.summary) : '') + '</div>' +
+      errHtml + '</div>';
+  }}).join('') || '<div class="muted">No live pulses found in /data/inside_state.</div>';
+
   document.getElementById('face-drawer').innerHTML =
     '<div class="card row"><div><strong>Unified Voice &amp; Web Face</strong><div class="muted">Speaks first with live microphone/WebRTC/Twilio onboarding</div></div>' +
     '<a href="' + esc(STATE.face_url) + '" target="_blank" rel="noopener"><button class="ok">Open Voice Face</button></a></div>';
@@ -555,6 +580,29 @@ async function sendAdminChat() {{
     btn.disabled = false;
   }}
 }}
+async function runPinchSelf() {{
+  const btn = document.getElementById('pinch-btn');
+  const box = document.getElementById('pinch-result');
+  btn.disabled = true;
+  box.innerHTML = '<div class="muted mono">Verifying 3d witness chain...</div>';
+  try {{
+    const res = await apiJson('/v1/witness/pinch?limit=5');
+    const col = res.real ? 'var(--ok)' : 'var(--bad)';
+    const rows = (res.checks || []).map(c =>
+      '<div class="mono muted" style="font-size:11px; margin-top:3px;">' +
+      esc(c.kind) + ' / ' + esc(c.record_id) + ' → ' + (c.verified ? 'verified' : 'FAILED') +
+      (c.ots_confirmed ? ' [BTC OTS confirmed]' : ' [OTS pending]') + '</div>'
+    ).join('');
+    box.innerHTML = '<div class="card" style="border-color:' + col + ';"><strong style="color:' + col + ';">' +
+      (res.real ? 'VERIFIED REAL' : 'VERIFICATION FAILED') + '</strong>' +
+      '<div class="mono" style="font-size:12px; margin-top:4px;">' + esc(res.explanation || '') + '</div>' + rows + '</div>';
+  }} catch (e) {{
+    box.innerHTML = '<div class="card" style="border-color:var(--bad); color:var(--bad);">' + esc(e.message || e) + '</div>';
+  }} finally {{
+    btn.disabled = false;
+  }}
+}}
+document.getElementById('pinch-btn').addEventListener('click', runPinchSelf);
 document.getElementById('admin-chat-send').addEventListener('click', sendAdminChat);
 document.getElementById('admin-chat-input').addEventListener('keydown', (e) => {{ if (e.key === 'Enter') sendAdminChat(); }});
 document.getElementById('pair-qr-btn').addEventListener('click', showPairingQr);
