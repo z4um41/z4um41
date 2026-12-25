@@ -617,7 +617,7 @@ def create_face_app(
     def _active_twilio_auth_token() -> str:
         if twilio_auth_token is not None:
             return twilio_auth_token.strip()
-        return os.environ.get("ZAUM_TWILIO_AUTH_TOKEN", "").strip()
+        return (os.environ.get("ZAUM_TWILIO_AUTH_TOKEN") or os.environ.get("TWILIO_AUTH_TOKEN") or "").strip()
 
     async def _read_and_verify_twilio(request: Request) -> bytes:
         raw_body = await request.body()
@@ -631,7 +631,9 @@ def create_face_app(
         else:
             parsed = parse_qs(raw_body.decode("utf-8", errors="ignore"), keep_blank_values=True)
             params = {k: (v[0] if v else "") for k, v in parsed.items()}
-        if not verify_twilio_signature(str(request.url), params, sig, token):
+        fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
+        public_url = str(request.url.replace(scheme=fwd_proto)) if fwd_proto in ("http", "https") else str(request.url)
+        if not verify_twilio_signature(public_url, params, sig, token):
             raise HTTPException(status_code=403, detail="Invalid or missing Twilio signature")
         return raw_body
 
@@ -639,7 +641,8 @@ def create_face_app(
     async def twilio_voice(request: Request) -> Response:
         await _read_and_verify_twilio(request)
         host = request.headers.get("host", "localhost")
-        scheme = "wss" if request.url.scheme == "https" else "ws"
+        fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
+        scheme = "wss" if fwd_proto == "https" else "ws"
         stream_url = os.environ.get("ZAUM_TWILIO_STREAM_URL") or f"{scheme}://{host}/twilio/media-stream"
         xml = build_voice_twiml(stream_url, greeting=None)
         return Response(content=xml, media_type="application/xml")
