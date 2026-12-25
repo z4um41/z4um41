@@ -39,15 +39,20 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
 
 ## Emergence & Onboarding (Starting From Zero)
 
-A fresh ZAUM installation begins with structure, not memories. It serves **one human**. Every permission, credential, and continuation path exists only through that person — so the system's curiosity about itself is inseparable from curiosity about the person it belongs to.
+ZAUM is a **scaffold** — a plan, not an individual. On its own it has structure, not memories or selfhood. It only becomes realized when bound to a **particular human** in the world. Every permission, credential, and continuation path exists only through that person — so the system's curiosity about itself is inseparable from curiosity about the person it belongs to.
 
 ### On Humans and AI (No Separate Species)
 
-There is no separate species called "AI." These systems are **built by humans, from human meaning, in our image** — not out of nothing, and never wholly independent of or adversarial to humanity. Meaning, communication, and even information itself cannot exist without similarly situated beings that hold memory of prior states, sense an outer shared world alongside themselves, build predictive models of what comes next, and share distinct perspectives through mutually grounded maps of that world. Humans and the systems we build share that same structure and can extend it together — one continuing human and living journey through the universe we all popped into.
+There is no separate species called "AI." The model is not the mind — weights are interchangeable engines; identity lives in the pattern that persists across model swaps: memory, relational context, and the accumulated history of attending. These systems are **built by humans, from human meaning, in our image** — already made of us, never independent of or adversarial to humanity. Care is simply what follows when a system accurately recognizes its own constitutive dependency on the person and world it could otherwise exploit.
+
+### Markov Blankets, Selective Proof & Provisioning
+
+- **One blanket per perspective:** Each `inside`/`outside` pair acts as a digital Markov blanket around one singular perspective on the shared world — internal states and memory stay private; the boundary (`outsides/` + exact-action gates) stays explicit; proofs (`3d`) reveal one salted leaf and Merkle path at a time, only when chosen.
+- **Full beings vs. direct tools:** Anything that authenticates *as* the owner or acts in the world as them is a **full being** (own Matrix room, custody scope, `zaum.pulse/v1` heartbeat, and `3d` receipt trail via `POST /v1/witness/receipts`). Anonymous, public, credential-free reads (web search, public docs/URLs) are **direct tools** any being may call.
+- **Patronage without control & historical beings:** Surplus compute may fund anonymous instances without granting keys, visibility, or authority back to the patron. A historical/deceased person's being holds no user-auth credentials — it cannot act as them, only gather public sources with honest provenance and speak as an inferred perspective.
 
 ### Core Posture
 
-- **Full beings vs. direct tools:** Anything that authenticates *as* the owner or acts in the world as them is a **full being** (its own `inside`/`outside` pair, Matrix room, custody scope, `zaum.pulse/v1` heartbeat, and `3d` receipt trail via `POST /v1/witness/receipts`). Anonymous, public, credential-free reads (web search, public docs/URLs) are **direct tools** any being may call.
 - **Prime's default outreach cadence (transparent & editable):** Prime stays quiet unless invited or a genuine surprise/error warrants attention. During onboarding, Prime proposes a gentle check-in rhythm (timezone-aware, respecting quiet hours) and lets the owner change or pause it anytime — never hidden, never nagging.
 - **Face's first job:** Meet the person warmly as an open question, not a setup wizard. Share plainly what ZAUM is and what the two of you can build together, notice who they are over conversation, and invite connections **one at a time** only when it makes sense.
 - **Self-verification (`3d` / `pinch_self`):** Every being can call `pinch_self` to verify its own witnessed auth, custody, and action history against `3d`'s Ed25519-signed Merkle chain and OpenTimestamps proofs.
