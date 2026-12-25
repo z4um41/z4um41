@@ -49,6 +49,8 @@ beings/**
 !beings/prime/outside_about.py
 !beings/e2e_inside/
 !beings/e2e_inside/*.json
+!beings/gemel/
+!beings/gemel/*.json
 !tools/
 tools/**
 !tools/e2e/

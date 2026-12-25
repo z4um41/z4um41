@@ -7,8 +7,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import pytest
 
-from outsides.gemel.service import GemelOutsideService, TRIAGE_MARKER
+from outsides.gemel.service import GemelOutsideService, TRIAGE_MARKER, _draft_triage, load_gemel_config
 
 
 def _make_transport(
@@ -38,6 +39,39 @@ def _make_transport(
     return httpx.MockTransport(handler)
 
 
+def test_gemel_config_loads_and_validates_explicitly():
+    cfg = load_gemel_config()
+    assert cfg["max_output_tokens"]["triage"] >= 2048
+    assert cfg["models"]["anthropic"]
+    assert cfg["models"]["openai"]
+    assert cfg["witness_receipt_retries"] >= 1
+
+
+def test_gemel_draft_triage_uses_config_limits_not_hardcoded_constants():
+    cfg = load_gemel_config()
+    seen_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "Triage body"}]})
+
+    out = asyncio.run(
+        _draft_triage(
+            repo="example/repo",
+            issue={"number": 86, "title": "README", "body": "Simplify."},
+            repo_context={},
+            can_write_code=False,
+            config=cfg,
+            env={"ANTHROPIC_API_KEY": "test-key"},
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert out == "Triage body"
+    assert len(seen_payloads) == 1
+    assert seen_payloads[0]["max_tokens"] == cfg["max_output_tokens"]["triage"]
+    assert seen_payloads[0]["model"] == cfg["models"]["anthropic"]
+
+
 def test_gemel_waits_gracefully_without_credentials(tmp_path: Path):
     svc = GemelOutsideService(
         None,
@@ -53,6 +87,7 @@ def test_gemel_waits_gracefully_without_credentials(tmp_path: Path):
     assert pulse["being"] == "gemel"
     assert pulse["side"] == "outside"
     assert pulse["status"] == "waiting_for_credential"
+    assert pulse["config_source"] == "beings/gemel/runtime.json"
     assert pulse["last_error"] is None
 
 
@@ -111,6 +146,27 @@ def test_gemel_triages_issue_idempotently_and_posts_once(tmp_path: Path):
     assert len(posted_comments) == 1
 
 
+def test_gemel_retries_transient_auth_receipt_failure(tmp_path: Path):
+    cfg = {**load_gemel_config(), "witness_receipt_retries": 3, "witness_receipt_retry_delay_s": 0}
+    client = AsyncMock()
+    client.record_witness_receipt = AsyncMock(side_effect=[httpx.ConnectError("booting"), {"ok": True}])
+
+    svc = GemelOutsideService(
+        client,
+        repo="example/repo",
+        app_id="12345",
+        installation_id="67890",
+        private_key_pem="fake-pem",
+        state_path=tmp_path / "gemel_outside.json",
+        cursor_path=tmp_path / "state.json",
+        config=cfg,
+        env={},
+    )
+    asyncio.run(svc._record_auth_receipt("2026-12-25T04:00:00Z"))
+    assert client.record_witness_receipt.await_count == 2
+    assert svc._last_receipt_at == "2026-12-25T04:00:00Z"
+
+
 def test_gemel_skips_comment_when_marker_already_present(tmp_path: Path):
     posted_comments: list[dict] = []
     issues = [
@@ -145,3 +201,9 @@ def test_gemel_skips_comment_when_marker_already_present(tmp_path: Path):
     assert pulse["status"] == "awake"
     assert pulse["comments_posted"] == 0
     assert posted_comments == []
+
+
+def test_gemel_fails_loud_on_missing_config_keys(tmp_path: Path):
+    with pytest.raises(ValueError, match="missing required keys"):
+        with patch("outsides.gemel.service.runtime_config.being", return_value={"tick_s": 60}):
+            load_gemel_config()
