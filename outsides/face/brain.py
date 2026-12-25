@@ -751,6 +751,7 @@ class PersonalFaceBrain:
             "- update_owner_dossier(field_key, value, status): update what you know about the owner (trust but verify).",
             "- create_github_issue(title, body, labels): file an issue when configured.",
             "- pinch_self(kind, record_id, limit): verify your own witnessed auth, custody, and action records in 3d (Ed25519 signature, salted SHA-256 leaf, Merkle path, Bitcoin OpenTimestamps).",
+            "- recent_reports(from_being, limit): read recent compact reports forwarded by sibling beings (e.g. 'google' Gmail & Calendar events).",
         ]
         if self._voice_controller is not None:
             vc = self._voice_controller.voice_config() if hasattr(self._voice_controller, "voice_config") else {}
@@ -1048,6 +1049,17 @@ class PersonalFaceBrain:
                     },
                 },
             },
+            {
+                "name": "recent_reports",
+                "description": "Read recent compact events/reports forwarded by sibling beings (such as 'google' for Gmail and Calendar).",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "from_being": {"type": "string", "description": "Optional being name filter (e.g. 'google')."},
+                        "limit": {"type": "integer", "description": "Maximum number of report batches to return (default 10)."},
+                    },
+                },
+            },
         ]
         if self._voice_controller is not None:
             schemas.extend([
@@ -1165,6 +1177,12 @@ class PersonalFaceBrain:
                     }
                 from witness.pinch import pinch_self
                 return pinch_self(witness_dir, kind=kind, record_id=record_id, limit=limit)
+            if name == "recent_reports":
+                from outsides.common.pulse import load_recent_reports
+                from_being = str(tool_input["from_being"]).strip() if tool_input.get("from_being") else None
+                limit = max(1, min(int(tool_input.get("limit") or 10), 30))
+                reports = load_recent_reports(from_being=from_being, limit=limit)
+                return {"count": len(reports), "reports": reports}
             if self._voice_controller is not None:
                 if name == "list_voices":
                     res = await self._voice_controller.list_voices(
@@ -1283,6 +1301,8 @@ class PersonalFaceBrain:
                 return f"{name}->{status or 'ok'} ({vname or vid})"
             if name == "pinch_self":
                 return f"pinch_self->real={result.get('real')} verified={result.get('verified_count', 0)} ots={result.get('ots_confirmed_count', 0)}"
+            if name == "recent_reports":
+                return f"recent_reports->count={result.get('count', 0)}"
             if status:
                 return f"{name}->{status}"
         return f"{name}->ok"
