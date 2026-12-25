@@ -79,7 +79,7 @@ def test_twilio_media_stream_buffers_mulaw_into_wav_and_replies():
 
         async def start_session(self, output_format: str = ""):
             assert output_format == "ulaw_8000"
-            return {"greeting": "Hi!", "audio_b64": base64.b64encode(b"\xff" * 160).decode("ascii")}
+            return {"greeting": "Hi!", "audio_b64": base64.b64encode(b"\xff" * 8000).decode("ascii")}
 
         async def handle_audio(self, raw: bytes, *, mime_type: str = "", output_format: str = ""):
             captured.append((raw, mime_type))
@@ -101,10 +101,13 @@ def test_twilio_media_stream_buffers_mulaw_into_wav_and_replies():
             assert greeting["streamSid"] == "MZ123"
             assert greeting["media"]["payload"]
 
-            # 5 speech frames + 36 silence frames -> triggers exactly 1 WAV utterance
+            # 5 speech frames while greeting is playing -> instant barge-in `clear`, then 46 silence frames -> 1 WAV utterance
             for _ in range(5):
                 ws.send_json({"event": "media", "media": {"payload": loud_b64}})
-            for _ in range(36):
+            barge = ws.receive_json()
+            assert barge["event"] == "clear"
+            assert barge["streamSid"] == "MZ123"
+            for _ in range(46):
                 ws.send_json({"event": "media", "media": {"payload": quiet_b64}})
 
             reply = ws.receive_json()

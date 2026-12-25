@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import io
 import logging
+import time
 import wave
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -72,7 +73,11 @@ async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
     speech_started = False
     silence_chunks = 0
     speech_rms_threshold = 400
-    silence_chunks_to_flush = 35  # ~700ms of silence at 20ms Twilio frames
+    barge_in_rms_threshold = 900
+    barge_in_chunks_needed = 3  # ~60ms sustained speech triggers instant cut-off
+    barge_in_streak = 0
+    playing_until = 0.0
+    silence_chunks_to_flush = 45  # ~900ms of silence at 20ms Twilio frames
     max_utterance_bytes = 8000 * 15  # 15s max utterance safety cap
     session_info = (
         await pipeline.start_session(output_format="ulaw_8000")
@@ -88,11 +93,13 @@ async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
             elif ev == "start":
                 stream_sid = (msg.get("start") or {}).get("streamSid")
                 if session_info.get("audio_b64"):
+                    payload_b64 = session_info["audio_b64"]
                     await websocket.send_json({
                         "event": "media",
                         "streamSid": stream_sid,
-                        "media": {"payload": session_info["audio_b64"]},
+                        "media": {"payload": payload_b64},
                     })
+                    playing_until = time.monotonic() + (len(base64.b64decode(payload_b64)) / 8000.0)
             elif ev == "media":
                 payload = (msg.get("media") or {}).get("payload", "")
                 raw = base64.b64decode(payload) if payload else b""
@@ -100,6 +107,14 @@ async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
                     continue
                 pcm_chunk = audioop.ulaw2lin(raw, 2)
                 rms = audioop.rms(pcm_chunk, 2)
+                if rms >= barge_in_rms_threshold and time.monotonic() < playing_until:
+                    barge_in_streak += 1
+                    if barge_in_streak >= barge_in_chunks_needed:
+                        await websocket.send_json({"event": "clear", "streamSid": stream_sid})
+                        playing_until = 0.0
+                        barge_in_streak = 0
+                else:
+                    barge_in_streak = 0
                 if rms >= speech_rms_threshold:
                     speech_started = True
                     silence_chunks = 0
@@ -119,11 +134,14 @@ async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
                             else await pipeline.handle_audio(wav_bytes, mime_type="audio/wav")
                         )
                         if turn.audio_b64:
+                            if time.monotonic() < playing_until:
+                                await websocket.send_json({"event": "clear", "streamSid": stream_sid})
                             await websocket.send_json({
                                 "event": "media",
                                 "streamSid": stream_sid,
                                 "media": {"payload": turn.audio_b64},
                             })
+                            playing_until = time.monotonic() + (len(base64.b64decode(turn.audio_b64)) / 8000.0)
                     except Exception as exc:
                         log.warning("twilio utterance failed (%s): %s", type(exc).__name__, exc)
             elif ev == "barge_in":
