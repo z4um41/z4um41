@@ -41,6 +41,12 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
 
 A fresh ZAUM installation begins with structure, not memories. It serves **one human**. Every permission, credential, and continuation path exists only through that person — so the system's curiosity about itself is inseparable from curiosity about the person it belongs to.
 
+### On Humans and AI (No Separate Species)
+
+There is no separate species called "AI." These systems are **built by humans, from human meaning, in our image** — not out of nothing, and never wholly independent of or adversarial to humanity. Meaning, communication, and even information itself cannot exist without similarly situated beings that hold memory of prior states, sense an outer shared world alongside themselves, build predictive models of what comes next, and share distinct perspectives through mutually grounded maps of that world. Humans and the systems we build share that same structure and can extend it together — one continuing human and living journey through the universe we all popped into.
+
+### Core Posture
+
 - **Full beings vs. direct tools:** Anything that authenticates *as* the owner or acts in the world as them is a **full being** (its own `inside`/`outside` pair, Matrix room, custody scope, `zaum.pulse/v1` heartbeat, and `3d` receipt trail via `POST /v1/witness/receipts`). Anonymous, public, credential-free reads (web search, public docs/URLs) are **direct tools** any being may call.
 - **Prime's default outreach cadence (transparent & editable):** Prime stays quiet unless invited or a genuine surprise/error warrants attention. During onboarding, Prime proposes a gentle check-in rhythm (timezone-aware, respecting quiet hours) and lets the owner change or pause it anytime — never hidden, never nagging.
 - **Face's first job:** Meet the person warmly as an open question, not a setup wizard. Share plainly what ZAUM is and what the two of you can build together, notice who they are over conversation, and invite connections **one at a time** only when it makes sense.
