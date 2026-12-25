@@ -1,0 +1,86 @@
+{
+  "protocol": "zaum.witness/v1",
+  "description": "Synthetic public golden conformance vector for offline verifiers in any language.",
+  "expected_entry_canonical_json": "{\"artifact_type\":\"selfie_with_document\",\"captured_at\":\"2026-12-25T00:00:00+00:00\",\"credential_digest\":\"4b92099a76387c63aa4b065d6a82d2f0979a489746aa840a9f3c6ce1543e63c1\",\"id\":\"vec-artifact-001\",\"kind\":\"identity_artifact\",\"linked_artifact_ids\":[\"vec-passport-001\"],\"media_sha256\":\"a0f2a8c6f5c8ca27ee2d98826d6fd5f350dd204841037fe698c0b3550578c938\",\"note\":\"Golden conformance vector (synthetic public fixture; contains no private data)\"}",
+  "expected_entry_sha256": "091a10b1960ceeb0e21b7e1eee34ae3bb4fdf3fdf8165fbf8540b40538df16aa",
+  "expected_leaf_hash": "fa7f72f6b8863792465ed948b29b0c865420e52bafc5e04e044cd04008cf27be",
+  "expected_commit_hash": "089c9915de9079c5b35ac5a2c0653deeda5ce0546040288d4a3c41e886370b3d",
+  "disclosure_bundle": {
+    "version": 1,
+    "entry": {
+      "artifact_type": "selfie_with_document",
+      "captured_at": "2026-12-25T00:00:00+00:00",
+      "credential_digest": "4b92099a76387c63aa4b065d6a82d2f0979a489746aa840a9f3c6ce1543e63c1",
+      "id": "vec-artifact-001",
+      "kind": "identity_artifact",
+      "linked_artifact_ids": [
+        "vec-passport-001"
+      ],
+      "media_sha256": "a0f2a8c6f5c8ca27ee2d98826d6fd5f350dd204841037fe698c0b3550578c938",
+      "note": "Golden conformance vector (synthetic public fixture; contains no private data)"
+    },
+    "salt": "af2ee0ff8156ca8ea0e6a834d2407189d182b8c472031935894d17c5cdbac2ba",
+    "slot_index": 0,
+    "tree_path": [
+      {
+        "hash": "9529696db0d394de818da7fad1a1c59386bcd0c2582c75c16481ad2dfaec7590",
+        "side": "right"
+      },
+      {
+        "hash": "a4620fdef97f357465c9e7066719eaddc89fecd41ae1ad18fa65214de48b3790",
+        "side": "right"
+      },
+      {
+        "hash": "ae40708799cb873751d0f62515c58de0759366a6ff6c7c9194805dab4c0f37c0",
+        "side": "right"
+      },
+      {
+        "hash": "4fa663c743aa2669d2b8f37072ac0e5eec9303f9fad591f1fa9beb8243d85744",
+        "side": "right"
+      }
+    ],
+    "commit_hash": "089c9915de9079c5b35ac5a2c0653deeda5ce0546040288d4a3c41e886370b3d",
+    "commit_body": {
+      "merkle_root": "bd749b23c0fc3b7dfc1ecbe96e684ec586e78a7db6a5acafb34634f12a9465f7",
+      "mmr_peaks": [
+        {
+          "hash": "bd749b23c0fc3b7dfc1ecbe96e684ec586e78a7db6a5acafb34634f12a9465f7",
+          "height": 0
+        }
+      ],
+      "prev_btc_hash": null,
+      "prev_commit": null,
+      "seq": 1,
+      "slot_count": 16,
+      "slots": [
+        "fa7f72f6b8863792465ed948b29b0c865420e52bafc5e04e044cd04008cf27be",
+        "9529696db0d394de818da7fad1a1c59386bcd0c2582c75c16481ad2dfaec7590",
+        "7cb09c8bdc6ca7ca46796c50b17effb0fb77e295093c249ee92b91dab08ec504",
+        "0385014285f1f42c48c65572582256f9e5437d6f3f9c7b014784ec22bb51c0ea",
+        "f392ce565e70e10f55bbeb0154a678be15fde677f6c022f5b90aa4fac5611303",
+        "4dfb9fd0309d2ef0cc4269aeffafaf1d847a49f9becbe41df9f01c8c8c68de5b",
+        "64933ade1b1b0eda8fdc113a59d90008787d10db2993f2170b6ad535e4fbb043",
+        "4f3d7c2aace0875aff30c09afbd08bc908930bb10ca765f2573b5f5ed8267486",
+        "0e386d28a4d22c7a358a817633b9bafc4abca945b43fa7a4428183ccbb1d64c3",
+        "caee7e207b40631b5cf1b1c5d0f2b309c008c33ff4a7c192d8123940e41835da",
+        "39493428f12d0dddb787ced123bf5df60081548cd5e21158b0a1b30059fe8636",
+        "0ad51ca619073dfdd1835d8927c992ad648866cc6e727e02089383abfe2a1285",
+        "83cdfe0ce0632cc0da85a20be4e121ea3df36c2a165db4cd0aeda95506e88d5f",
+        "7c336c2cefa8873f383e75b8a842d8948a67e2acd7acd4ccfda347c1f5fb6d22",
+        "980cf27c0e8a75e554353d3731a27c594ab8f88fb2ff05ac9e0758db739e6c6a",
+        "837c71d2fb0b4a029bd3a20a956df10f8076fc646041445ba0d1c05984733252"
+      ],
+      "timestamp_utc": "2026-12-25T07:33:07.052075+00:00",
+      "version": 1
+    },
+    "signature_b64": "Z9eW8e8Z1LJGQOUKzoDczoOQQlLoCVKuBXZo9pCTHO/XqxSfX+av2AD1ak2R2NLuWeLHLfXP1tAemJpMt7e1DA==",
+    "witness_pubkey_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA086wfS11d9Z5dbRjkcnm/1sios+ZGd2ztdG4GMWIsMw=\n-----END PUBLIC KEY-----\n",
+    "ots_proofs": [],
+    "attestation": {
+      "tier": "self_reported",
+      "attester": null
+    },
+    "unobserved_intervals": [],
+    "disclosure_signature_b64": "xalgklfeXLWZ5bQiBE7zed7389ZNG/d4pfV0r58SMPP4pKZqMxNaHGp35QtuAHXjblcvwS5/0S2848abCWh+AQ=="
+  }
+}
