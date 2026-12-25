@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>ZAUM Digital Notary Envelope — Offline Verifier</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f7f7f5; --card:#fff; --ink:#141413; --muted:#5e5d59; --line:#e3e2dd; --ok:#1a7f37; --bad:#cf222e; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111214; --card:#1a1c20; --ink:#ececef; --muted:#9ea3ae; --line:#2b2f36; --ok:#3fb950; --bad:#f85149; --accent:#60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 780px; margin: 40px auto; padding: 0 20px 64px; }
+  h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; margin-bottom: 16px; }
+  label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 8px; }
+  input[type=file] { display: block; width: 100%; margin-bottom: 8px; }
+  textarea { width: 100%; min-height: 110px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; font-weight: 600; cursor: pointer; font-size: 14px; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .checks { list-style: none; padding: 0; margin: 0; }
+  .checks li { padding: 8px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; }
+  .checks li:last-child { border-bottom: 0; }
+  .ok { color: var(--ok); font-weight: 700; }
+  .bad { color: var(--bad); font-weight: 700; }
+  .muted { color: var(--muted); }
+  code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .meta { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; font-size: 13px; }
+  .meta dt { color: var(--muted); }
+  .meta dd { margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Digital Notary Envelope</h1>
+  <p class="sub">Offline <code>zaum.witness/v1</code> verifier. Everything runs locally in your browser—neither the proof bundle nor your private file is uploaded anywhere.</p>
+
+  <section class="card">
+    <label for="bundle-file">1. Load a single-leaf disclosure bundle (JSON)</label>
+    <input id="bundle-file" type="file" accept=".json,application/json" />
+    <textarea id="bundle-text" placeholder='Or paste a zaum.witness/v1 disclosure bundle JSON here...'></textarea>
+  </section>
+
+  <section class="card">
+    <label for="artifact-file">2. Optional: drop the private file to match against <code>media_sha256</code></label>
+    <input id="artifact-file" type="file" />
+    <div id="artifact-status" class="muted" style="font-size:13px">No file selected (file bytes never leave your browser).</div>
+  </section>
+
+  <button id="verify-btn">Verify offline</button>
+
+  <section class="card" id="results-card" hidden>
+    <h2 style="margin:0 0 12px;font-size:17px">Verification results</h2>
+    <ul class="checks" id="checks"></ul>
+  </section>
+
+  <section class="card" id="entry-card" hidden>
+    <h2 style="margin:0 0 12px;font-size:17px">Disclosed leaf summary</h2>
+    <dl class="meta" id="entry-meta"></dl>
+  </section>
+</main>
+
+<script>
+const enc = new TextEncoder();
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  const keys = Object.keys(value).sort();
+  return "{" + keys.map(k => JSON.stringify(k) + ":" + canonicalJson(value[k])).join(",") + "}";
+}
+
+function toHex(buf) {
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(strOrBytes) {
+  const bytes = typeof strOrBytes === "string" ? enc.encode(strOrBytes) : strOrBytes;
+  return toHex(await crypto.subtle.digest("SHA-256", bytes));
+}
+
+function pemToDer(pem) {
+  const b64 = pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const bin = atob(b64);
+  return Uint8Array.from(bin, c => c.charCodeAt(0)).buffer;
+}
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  return Uint8Array.from(bin, c => c.charCodeAt(0)).buffer;
+}
+
+function addCheck(list, label, state, detail) {
+  const li = document.createElement("li");
+  const left = document.createElement("span");
+  left.innerHTML = `<strong>${label}</strong>` + (detail ? `<div class="muted" style="font-size:12px">${detail}</div>` : "");
+  const right = document.createElement("span");
+  right.className = state === true ? "ok" : (state === false ? "bad" : "muted");
+  right.textContent = state === true ? "PASS" : (state === false ? "FAIL" : "SKIP");
+  li.append(left, right);
+  list.appendChild(li);
+}
+
+let loadedArtifactHash = null;
+
+document.getElementById("bundle-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById("bundle-text").value = await file.text();
+});
+
+document.getElementById("artifact-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  const st = document.getElementById("artifact-status");
+  if (!file) { loadedArtifactHash = null; st.textContent = "No file selected (file bytes never leave your browser)."; return; }
+  const buf = await file.arrayBuffer();
+  loadedArtifactHash = await sha256Hex(buf);
+  st.innerHTML = `Computed local SHA-256: <code>${loadedArtifactHash}</code>`;
+});
+
+document.getElementById("verify-btn").addEventListener("click", async () => {
+  const checks = document.getElementById("checks");
+  checks.innerHTML = "";
+  const resultsCard = document.getElementById("results-card");
+  const entryCard = document.getElementById("entry-card");
+  resultsCard.hidden = false;
+  entryCard.hidden = true;
+
+  let wrapper;
+  try {
+    wrapper = JSON.parse(document.getElementById("bundle-text").value.trim());
+  } catch (err) {
+    addCheck(checks, "Parse JSON", false, err.message);
+    return;
+  }
+  const bundle = wrapper.disclosure_bundle || wrapper;
+  const required = ["entry", "salt", "slot_index", "tree_path", "commit_hash", "commit_body", "signature_b64", "witness_pubkey_pem"];
+  const missing = required.filter(k => !(k in bundle));
+  if (missing.length) {
+    addCheck(checks, "Bundle schema", false, "Missing: " + missing.join(", "));
+    return;
+  }
+  addCheck(checks, "Bundle schema", true, "All required zaum.witness/v1 fields present");
+
+  const canonCommit = canonicalJson(bundle.commit_body);
+  const computedCommitHash = await sha256Hex(canonCommit);
+  addCheck(checks, "Commit hash", computedCommitHash === bundle.commit_hash, `<code>${computedCommitHash}</code>`);
+
+  try {
+    const pubKey = await crypto.subtle.importKey("spki", pemToDer(bundle.witness_pubkey_pem), { name: "Ed25519" }, false, ["verify"]);
+    const okSig = await crypto.subtle.verify({ name: "Ed25519" }, pubKey, b64ToBytes(bundle.signature_b64), enc.encode(canonCommit));
+    addCheck(checks, "Ed25519 witness signature", okSig, okSig ? "Valid signature over canonical commit_body" : "Invalid signature");
+  } catch (err) {
+    addCheck(checks, "Ed25519 witness signature", null, "Browser WebCrypto Ed25519 unavailable: " + err.message);
+  }
+
+  const leaf = await sha256Hex(`${bundle.salt}:${canonicalJson(bundle.entry)}`);
+  const slotMatch = bundle.commit_body.slots && bundle.commit_body.slots[bundle.slot_index] === leaf;
+  addCheck(checks, "Salted leaf hash", !!slotMatch, `slot_index=${bundle.slot_index}`);
+
+  let cur = leaf;
+  let pathValid = true;
+  for (const step of bundle.tree_path || []) {
+    if (step.side === "right") cur = await sha256Hex(`node:${cur}:${step.hash}`);
+    else if (step.side === "left") cur = await sha256Hex(`node:${step.hash}:${cur}`);
+    else { pathValid = false; break; }
+  }
+  addCheck(checks, "Merkle inclusion proof", pathValid && cur === bundle.commit_body.merkle_root, `root=<code>${cur}</code>`);
+
+  if (loadedArtifactHash && bundle.entry && bundle.entry.media_sha256) {
+    addCheck(checks, "Private file match (media_sha256)", loadedArtifactHash === bundle.entry.media_sha256,
+      loadedArtifactHash === bundle.entry.media_sha256 ? "Exact byte-for-byte digest match" : "File hash does NOT match disclosed leaf");
+  } else if (loadedArtifactHash) {
+    addCheck(checks, "Private file match (media_sha256)", null, "Disclosed entry has no media_sha256 field");
+  }
+
+  const ots = bundle.ots_proofs || [];
+  const confirmed = ots.some(p => p && p.status === "confirmed");
+  addCheck(checks, "Bitcoin public clock (.ots)", ots.length ? (confirmed ? true : null) : null,
+    ots.length ? (confirmed ? "Confirmed .ots proof present" : "Pending .ots proof present") : "No .ots proof attached");
+
+  const meta = document.getElementById("entry-meta");
+  meta.innerHTML = "";
+  const e = bundle.entry || {};
+  const fields = [
+    ["kind", e.kind],
+    ["id", e.id],
+    ["artifact_type", e.artifact_type],
+    ["timestamp", e.captured_at || e.occurred_at || e.recorded_at || bundle.commit_body.timestamp_utc],
+    ["media_sha256", e.media_sha256],
+    ["credential_digest", e.credential_digest],
+    ["linked_artifact_ids", Array.isArray(e.linked_artifact_ids) && e.linked_artifact_ids.length ? e.linked_artifact_ids.join(", ") : null],
+    ["linked_observation_hash", e.linked_observation_hash],
+    ["note", e.note],
+  ];
+  for (const [k, v] of fields) {
+    if (!v) continue;
+    const dt = document.createElement("dt"); dt.textContent = k;
+    const dd = document.createElement("dd"); dd.innerHTML = `<code>${String(v).replace(/</g, "&lt;")}</code>`;
+    meta.append(dt, dd);
+  }
+  entryCard.hidden = false;
+});
+</script>
+</body>
+</html>
