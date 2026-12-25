@@ -187,6 +187,37 @@ def normalize_pulse(raw: Mapping[str, Any], *, stem: str = "") -> dict[str, Any]
     }
 
 
+def load_recent_reports(
+    state_dir: Path | str | None = None,
+    *,
+    from_being: str | None = None,
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Read the newest compact `being_report` entries written to `reports_feed.jsonl`."""
+    directory = Path(state_dir or os.environ.get("ZAUM_INSIDE_STATE_DIR") or "/data/inside_state")
+    feed_path = directory / "reports_feed.jsonl"
+    if not feed_path.is_file():
+        return []
+    items: list[dict[str, Any]] = []
+    try:
+        lines = [ln for ln in feed_path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    except OSError:
+        return []
+    for raw in reversed(lines):
+        try:
+            entry = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if from_being and entry.get("from_being") != from_being:
+            continue
+        items.append(entry)
+        if len(items) >= max(1, int(limit)):
+            break
+    return items
+
+
 def load_pulses(state_dir: Path | str | None = None) -> list[dict[str, Any]]:
     directory = Path(state_dir or os.environ.get("ZAUM_INSIDE_STATE_DIR") or "/data/inside_state")
     if not directory.is_dir():
