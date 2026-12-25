@@ -37,6 +37,27 @@ Rather than trusting one cloud vendor's opaque assistant with your keys, mail, v
 
 ---
 
+## Emergence & Onboarding (Starting From Zero)
+
+A fresh ZAUM installation begins with structure, not memories. It serves **one human**. Every permission, credential, and continuation path exists only through that person — so the system's curiosity about itself is inseparable from curiosity about the person it belongs to.
+
+- **Full beings vs. direct tools:** Anything that authenticates *as* the owner or acts in the world as them is a **full being** (its own `inside`/`outside` pair, Matrix room, custody scope, `zaum.pulse/v1` heartbeat, and `3d` receipt trail via `POST /v1/witness/receipts`). Anonymous, public, credential-free reads (web search, public docs/URLs) are **direct tools** any being may call.
+- **Prime's default outreach cadence (transparent & editable):** Prime stays quiet unless invited or a genuine surprise/error warrants attention. During onboarding, Prime proposes a gentle check-in rhythm (timezone-aware, respecting quiet hours) and lets the owner change or pause it anytime — never hidden, never nagging.
+- **Face's first job:** Meet the person warmly as an open question, not a setup wizard. Share plainly what ZAUM is and what the two of you can build together, notice who they are over conversation, and invite connections **one at a time** only when it makes sense.
+- **Self-verification (`3d` / `pinch_self`):** Every being can call `pinch_self` to verify its own witnessed auth, custody, and action history against `3d`'s Ed25519-signed Merkle chain and OpenTimestamps proofs.
+
+### Ordered Steps of Emergence (Built Connectors & Surfaces)
+
+1. **Presence & Owner Console (`face` + Google OIDC SSO):** The first quiet room. Learn the owner's name, timezone, communication style, and preferred check-in cadence with Prime.
+2. **Google Workspace (`google`, full being):** Gmail and Calendar — read stream into Matrix, exact-action-gated sends/events, live `zaum.pulse/v1` freshness, and `auth_validation` receipts to `3d`.
+3. **GitHub (`prime`, repo stewardship):** Read code and issues freely; keep repo and issue writes gated through `prime`.
+4. **Slack (`slack`, full being):** Workspace DMs, mentions, and approval prompts once OAuth credentials are configured and connected.
+5. **Email IMAP/SMTP (`imap`, full being):** Standard mailbox credentials stored in encrypted custody for non-Gmail accounts.
+6. **Knowledge & Notes (`notion`, `granola`, custom `mcp`):** Optional workspace pages, meeting transcripts, and MCP servers connected through custody as needed.
+7. **Anonymous Public Tools:** Web search, public page fetch, and public reference lookups — available to any being without user auth.
+
+---
+
 ## Quickstart (`docker compose up`)
 
 Start the complete local stack (PostgreSQL + pgvector, idempotent bootstrap, Synapse Matrix homeserver, Zaum API, Witness daemon, Prime, and Voice/Web Face):
