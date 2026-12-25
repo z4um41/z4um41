@@ -134,6 +134,8 @@ async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
                             else await pipeline.handle_audio(wav_bytes, mime_type="audio/wav")
                         )
                         if turn.audio_b64:
+                            if time.monotonic() < playing_until:
+                                await websocket.send_json({"event": "clear", "streamSid": stream_sid})
                             await websocket.send_json({
                                 "event": "media",
                                 "streamSid": stream_sid,
