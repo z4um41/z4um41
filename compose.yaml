@@ -250,6 +250,44 @@ services:
     volumes:
       - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
 
+  gemel-inside:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      synapse:
+        condition: service_healthy
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-m", "inside.loop", "--being", "gemel", "--tick-s", "${ZAUM_GEMEL_INSIDE_TICK_S:-15}"]
+    environment:
+      ZAUM_API_URL: http://zaum-api:8000
+      ZAUM_BEING: gemel
+      ZAUM_FACE_MEMORY_DIR: /data/face_memory
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
+
+  gemel-outside:
+    build: .
+    depends_on:
+      zaum-api:
+        condition: service_started
+    entrypoint: ["python", "-m", "outsides.gemel"]
+    environment:
+      ZAUM_API_URL: http://zaum-api:8000
+      ZAUM_GEMEL_TICK_S: ${ZAUM_GEMEL_TICK_S:-120}
+      ZAUM_GEMEL_COMMENT_ISSUES: ${ZAUM_GEMEL_COMMENT_ISSUES:-1}
+      APP_GITHUB_REPO: ${APP_GITHUB_REPO:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
+
   imap-outside:
     build: .
     profiles: ["imap"]

@@ -1301,6 +1301,10 @@ class PersonalFaceBrain:
                 return f"{name}->{status or 'ok'} ({vname or vid})"
             if name == "pinch_self":
                 return f"pinch_self->real={result.get('real')} verified={result.get('verified_count', 0)} ots={result.get('ots_confirmed_count', 0)}"
+            if name == "create_github_issue":
+                num = result.get("number")
+                url = result.get("html_url") or ""
+                return f"create_github_issue->ok (#{num} {url})".strip()
             if name == "recent_reports":
                 return f"recent_reports->count={result.get('count', 0)}"
             if status:
