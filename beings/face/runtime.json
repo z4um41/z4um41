@@ -1,0 +1,18 @@
+{
+  "comment": "Explicit configuration for face's living answering machine, doorman isolation, spam screening, and POTS owner MFA; nothing here is hardcoded in outsides/face/doorman.py. Times in seconds unless named otherwise.",
+  "doorman": {
+    "greeting": "Hi, you've reached my answering machine. I can take a message, pass along a note, or help with scheduling. If you're the owner calling from another phone, press star to verify.",
+    "max_output_tokens": 256,
+    "pin_max_attempts": 5,
+    "pin_gather_timeout_s": 10,
+    "owner_gather_timeout_s": 5,
+    "spam_keywords": [
+      "extended car warranty",
+      "press 1 to speak with",
+      "social security number",
+      "final notice",
+      "irs warrant",
+      "student loan forgiveness"
+    ]
+  }
+}
