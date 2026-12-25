@@ -22,6 +22,7 @@ COPY apis/memory/*.py apis/memory/
 COPY identity/ identity/
 COPY beings/prime/*.json beings/prime/outside_about.py beings/prime/
 COPY beings/e2e_inside/*.json beings/e2e_inside/
+COPY beings/gemel/*.json beings/gemel/
 COPY tools/e2e/__init__.py tools/e2e/about.py tools/e2e/
 COPY witness/*.py witness/
 COPY outsides/ outsides/

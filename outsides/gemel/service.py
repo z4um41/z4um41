@@ -7,8 +7,11 @@ change using repo context, posts a durable report into the `gemel` Matrix pair r
 optionally posts one idempotent triage comment on the issue, and writes a live
 `zaum.pulse/v1` heartbeat to `/data/inside_state/gemel_outside.json`.
 
+All tunables (cadence, timeouts, pagination, output token limits, models, retries)
+are loaded explicitly from `beings/gemel/runtime.json` via `runtime_config.being("gemel")`.
+
 Usage:
-  python -m outsides.gemel --tick-s 120
+  python -m outsides.gemel
 """
 from __future__ import annotations
 
@@ -23,6 +26,7 @@ from typing import Any, Mapping
 
 import httpx
 
+import runtime_config
 from outsides.common import ZaumAPIError, ZaumOutsideClient
 from outsides.common.pulse import make_pulse, save_pulse_atomic
 from outsides.face.dossier import mint_github_app_token
@@ -34,6 +38,34 @@ GITHUB_API = "https://api.github.com"
 TRIAGE_MARKER = "<!-- zaum-gemel-triage:v1 -->"
 ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+
+_REQUIRED_KEYS = (
+    "tick_s",
+    "min_tick_s",
+    "llm_timeout_s",
+    "github_timeout_s",
+    "github_issues_per_page",
+    "github_comments_per_page",
+    "max_output_tokens",
+    "models",
+    "witness_receipt_retries",
+    "witness_receipt_retry_delay_s",
+)
+
+
+def load_gemel_config() -> dict[str, Any]:
+    """Load and fail-loud validate `beings/gemel/runtime.json`."""
+    cfg = runtime_config.being("gemel")
+    missing = [k for k in _REQUIRED_KEYS if k not in cfg]
+    if missing:
+        raise ValueError(f"beings/gemel/runtime.json missing required keys: {missing}")
+    tokens = cfg["max_output_tokens"]
+    if not isinstance(tokens, dict) or type(tokens.get("triage")) is not int or tokens["triage"] <= 0:
+        raise ValueError("beings/gemel/runtime.json max_output_tokens.triage must be a positive int")
+    models = cfg["models"]
+    if not isinstance(models, dict) or not models.get("anthropic") or not models.get("openai"):
+        raise ValueError("beings/gemel/runtime.json models must configure anthropic and openai")
+    return cfg
 
 
 def _utc_now() -> str:
@@ -82,6 +114,7 @@ async def _draft_triage(
     issue: dict[str, Any],
     repo_context: dict[str, str],
     can_write_code: bool,
+    config: Mapping[str, Any],
     env: Mapping[str, str],
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> str:
@@ -115,10 +148,16 @@ async def _draft_triage(
 
     anthropic_key = (env.get("ANTHROPIC_API_KEY") or "").strip()
     openai_key = (env.get("OPENAI_API_KEY") or "").strip()
+    llm_timeout_s = float(config["llm_timeout_s"])
+    max_tokens_env = (env.get("ZAUM_GEMEL_MAX_OUTPUT_TOKENS") or "").strip()
+    max_tokens = int(max_tokens_env) if max_tokens_env else int(config["max_output_tokens"]["triage"])
+    if max_tokens <= 0:
+        raise ValueError("max_output_tokens.triage must be a positive integer")
+    models = config["models"]
 
-    async with httpx.AsyncClient(transport=transport, timeout=45.0) as client:
+    async with httpx.AsyncClient(transport=transport, timeout=llm_timeout_s) as client:
         if anthropic_key:
-            model = (env.get("ZAUM_GEMEL_MODEL") or "claude-haiku-4-5-20251001").strip()
+            model = (env.get("ZAUM_GEMEL_MODEL") or str(models["anthropic"])).strip()
             resp = await client.post(
                 ANTHROPIC_MESSAGES_URL,
                 headers={
@@ -128,7 +167,7 @@ async def _draft_triage(
                 },
                 json={
                     "model": model,
-                    "max_tokens": 900,
+                    "max_tokens": max_tokens,
                     "system": system,
                     "messages": [{"role": "user", "content": prompt}],
                 },
@@ -139,13 +178,13 @@ async def _draft_triage(
             if text:
                 return text
         if openai_key:
-            model = (env.get("ZAUM_GEMEL_MODEL") or "gpt-4o-mini").strip()
+            model = (env.get("ZAUM_GEMEL_MODEL") or str(models["openai"])).strip()
             resp = await client.post(
                 OPENAI_CHAT_URL,
                 headers={"Authorization": f"Bearer {openai_key}", "content-type": "application/json"},
                 json={
                     "model": model,
-                    "max_tokens": 900,
+                    "max_tokens": max_tokens,
                     "messages": [
                         {"role": "system", "content": system},
                         {"role": "user", "content": prompt},
@@ -182,19 +221,28 @@ class GemelOutsideService:
         private_key_pem: str,
         state_path: Path,
         cursor_path: Path,
-        tick_s: float = 120.0,
+        config: Mapping[str, Any] | None = None,
+        tick_s: float | None = None,
         comment_issues: bool = False,
         env: Mapping[str, str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.client = client
+        self.config: dict[str, Any] = dict(config) if config is not None else load_gemel_config()
         self.repo = repo.strip()
         self.app_id = app_id.strip()
         self.installation_id = installation_id.strip()
         self.private_key_pem = private_key_pem.strip()
         self.state_path = state_path
         self.cursor_path = cursor_path
-        self.tick_s = max(15.0, float(tick_s))
+        min_tick = float(self.config["min_tick_s"])
+        configured_tick = float(self.config["tick_s"]) if tick_s is None else float(tick_s)
+        self.tick_s = max(min_tick, configured_tick)
+        self.github_timeout_s = float(self.config["github_timeout_s"])
+        self.issues_per_page = int(self.config["github_issues_per_page"])
+        self.comments_per_page = int(self.config["github_comments_per_page"])
+        self.receipt_retries = int(self.config["witness_receipt_retries"])
+        self.receipt_retry_delay_s = float(self.config["witness_receipt_retry_delay_s"])
         self.comment_issues = comment_issues
         self.env = env if env is not None else os.environ
         self.transport = transport
@@ -218,6 +266,7 @@ class GemelOutsideService:
             "comments_posted": 0,
             "open_issues": 0,
             "mode": "triage_and_draft",
+            "config_source": "beings/gemel/runtime.json",
             "last_error": None,
             "consecutive_errors": 0,
         }
@@ -245,6 +294,31 @@ class GemelOutsideService:
         save_pulse_atomic(self.state_path, merged)
         return merged
 
+    async def _record_auth_receipt(self, now_iso: str) -> None:
+        if self.client is None or not hasattr(self.client, "record_witness_receipt") or self._last_receipt_at is not None:
+            return
+        attempts = max(1, self.receipt_retries)
+        for attempt in range(1, attempts + 1):
+            try:
+                await self.client.record_witness_receipt(
+                    kind="auth_validation",
+                    outcome="ok",
+                    provider="github",
+                    detail=f"GitHub App installation token minted for {self.repo}",
+                    occurred_at=now_iso,
+                )
+                self._last_receipt_at = now_iso
+                return
+            except Exception as exc:
+                if attempt < attempts:
+                    await asyncio.sleep(self.receipt_retry_delay_s)
+                else:
+                    log.warning(
+                        "failed recording github auth receipt after %d attempts: %s",
+                        attempts,
+                        type(exc).__name__,
+                    )
+
     async def _mint_token(self, now_iso: str) -> tuple[str, dict[str, str]]:
         # Mint read/write issue token; request contents/PR write only if the installation grants them.
         token = await mint_github_app_token(
@@ -256,27 +330,21 @@ class GemelOutsideService:
         )
         perms: dict[str, str] = {"issues": "write", "contents": "read", "metadata": "read"}
         self._last_token_at = now_iso
-        if self.client is not None and hasattr(self.client, "record_witness_receipt") and self._last_receipt_at is None:
-            try:
-                await self.client.record_witness_receipt(
-                    kind="auth_validation",
-                    outcome="ok",
-                    provider="github",
-                    detail=f"GitHub App installation token minted for {self.repo}",
-                    occurred_at=now_iso,
-                )
-                self._last_receipt_at = now_iso
-            except Exception as exc:
-                log.warning("failed recording github auth receipt: %s", type(exc).__name__)
+        await self._record_auth_receipt(now_iso)
         return token, perms
 
     async def _fetch_open_issues(self, token: str) -> list[dict[str, Any]]:
         url = f"{GITHUB_API}/repos/{self.repo}/issues"
-        async with httpx.AsyncClient(transport=self.transport, timeout=15.0) as http:
+        async with httpx.AsyncClient(transport=self.transport, timeout=self.github_timeout_s) as http:
             resp = await http.get(
                 url,
                 headers=_github_headers(token),
-                params={"state": "open", "per_page": "30", "sort": "updated", "direction": "desc"},
+                params={
+                    "state": "open",
+                    "per_page": str(self.issues_per_page),
+                    "sort": "updated",
+                    "direction": "desc",
+                },
             )
             resp.raise_for_status()
             items = resp.json() or []
@@ -284,7 +352,7 @@ class GemelOutsideService:
 
     async def _fetch_repo_file(self, token: str, path: str) -> str | None:
         url = f"{GITHUB_API}/repos/{self.repo}/contents/{path}"
-        async with httpx.AsyncClient(transport=self.transport, timeout=15.0) as http:
+        async with httpx.AsyncClient(transport=self.transport, timeout=self.github_timeout_s) as http:
             resp = await http.get(
                 url,
                 headers={**_github_headers(token), "Accept": "application/vnd.github.raw+json"},
@@ -295,8 +363,12 @@ class GemelOutsideService:
 
     async def _has_existing_triage_comment(self, token: str, issue_number: int) -> bool:
         url = f"{GITHUB_API}/repos/{self.repo}/issues/{issue_number}/comments"
-        async with httpx.AsyncClient(transport=self.transport, timeout=15.0) as http:
-            resp = await http.get(url, headers=_github_headers(token), params={"per_page": "50"})
+        async with httpx.AsyncClient(transport=self.transport, timeout=self.github_timeout_s) as http:
+            resp = await http.get(
+                url,
+                headers=_github_headers(token),
+                params={"per_page": str(self.comments_per_page)},
+            )
             if resp.status_code != 200:
                 return False
             for c in resp.json() or []:
@@ -307,7 +379,7 @@ class GemelOutsideService:
     async def _post_issue_comment(self, token: str, issue_number: int, body: str) -> str:
         url = f"{GITHUB_API}/repos/{self.repo}/issues/{issue_number}/comments"
         full_body = f"{TRIAGE_MARKER}\n{body}"
-        async with httpx.AsyncClient(transport=self.transport, timeout=15.0) as http:
+        async with httpx.AsyncClient(transport=self.transport, timeout=self.github_timeout_s) as http:
             resp = await http.post(url, headers=_github_headers(token), json={"body": full_body})
             resp.raise_for_status()
             return str((resp.json() or {}).get("html_url") or "")
@@ -350,6 +422,7 @@ class GemelOutsideService:
                     issue=issue,
                     repo_context=repo_ctx,
                     can_write_code=can_write_code,
+                    config=self.config,
                     env=self.env,
                     transport=self.transport,
                 )
@@ -417,6 +490,7 @@ class GemelOutsideService:
 
 
 async def _amain(args: argparse.Namespace) -> None:
+    cfg = load_gemel_config()
     data_dir = Path(os.environ.get("ZAUM_GEMEL_STATE_DIR", "/data/gemel_outside"))
     data_dir.mkdir(parents=True, exist_ok=True)
     client = build_outside_client(being="gemel")
@@ -435,6 +509,7 @@ async def _amain(args: argparse.Namespace) -> None:
         private_key_pem=pem,
         state_path=state_path,
         cursor_path=data_dir / "state.json",
+        config=cfg,
         tick_s=args.tick_s,
         comment_issues=os.environ.get("ZAUM_GEMEL_COMMENT_ISSUES", "1").strip().lower() in ("1", "true", "yes"),
     )
@@ -450,9 +525,10 @@ async def _amain(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    cfg = load_gemel_config()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Run the dedicated Gemel outside daemon.")
-    parser.add_argument("--tick-s", type=float, default=float(os.environ.get("ZAUM_GEMEL_TICK_S", "120")))
+    parser.add_argument("--tick-s", type=float, default=float(os.environ.get("ZAUM_GEMEL_TICK_S", str(cfg["tick_s"]))))
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     asyncio.run(_amain(args))

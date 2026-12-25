@@ -1,0 +1,18 @@
+{
+  "comment": "How gemel's outside paces itself and sizes model calls; nothing here is hardcoded in outsides/gemel/service.py. Times in seconds unless named otherwise.",
+  "tick_s": 120,
+  "min_tick_s": 15,
+  "llm_timeout_s": 45,
+  "github_timeout_s": 15,
+  "github_issues_per_page": 30,
+  "github_comments_per_page": 50,
+  "max_output_tokens": {
+    "triage": 2048
+  },
+  "models": {
+    "anthropic": "claude-haiku-4-5-20251001",
+    "openai": "gpt-4o-mini"
+  },
+  "witness_receipt_retries": 3,
+  "witness_receipt_retry_delay_s": 2
+}
