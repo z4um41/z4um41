@@ -158,6 +158,7 @@ def test_openapi_documents_routes_models_and_problem_types():
         '/v1/model-calls/quote', '/v1/model-calls/pointers', '/v1/funding/spend', '/v1/funding', '/v1/funding/envelopes', '/v1/funding/envelopes/{envelope_id}/notice', '/v1/funding/stop', '/v1/context', '/v1/memory/search', '/v1/tools/{tool}/calls', '/v1/status', '/status', '/v1/identity', '/v1/dialogue', '/v1/dialogue/events', '/v1/beings', '/v1/beings/{being}/birth',
         '/v1/credentials/{name}', '/v1/credentials', '/v1/credentials/{name}/releases', '/v1/outside/action-requests', '/v1/outside/action-requests/{request_id}/decision', '/v1/outside/actions', '/v1/beings/{being}/outside-state',
         '/v1/owner/factory-reset', '/v1/owner/memory/{kind}', '/v1/owner/memory/{kind}/{item_id}', '/v1/owner/export', '/v1/owner/import', '/v1/owner/pairing-qr',
+        '/v1/owner/checkpoints', '/v1/owner/checkpoints/{label}/restore',
         '/v1/connectors', '/v1/connectors/{connector_id}/connect', '/v1/connectors/{connector_id}/disconnect', '/me/{connector_id}/callback',
         '/v1/soma/observations', '/v1/soma/state',
         '/v1/witness/records', '/v1/witness/disclose', '/v1/witness/pinch', '/v1/witness/receipts'} | {

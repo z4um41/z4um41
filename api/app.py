@@ -733,6 +733,60 @@ def create_app(*, startup=lifespan):
             person.subject, body.kit, require_confirmed=body.require_confirmed, reason=body.reason
         )
 
+    @app.get('/v1/owner/checkpoints', response_model=list[dict], dependencies=[Depends(principal)])
+    async def owner_list_checkpoints(request: Request):
+        require(request, 'owner')
+        from .checkpoints import list_checkpoints
+        data_dir = Path(os.environ.get('ZAUM_DATA_DIR_CONTAINER', '/data'))
+        return await asyncio.to_thread(list_checkpoints, data_dir)
+
+    @app.post('/v1/owner/checkpoints', response_model=dict, status_code=201, dependencies=[Depends(principal)])
+    async def owner_save_checkpoint(request: Request):
+        person = require(request, 'owner')
+        body = await request.json()
+        label = str(body.get('label') or '').strip()
+        note = str(body.get('note') or '').strip()
+        include_kit = bool(body.get('include_sovereignty_kit', True))
+        kit = None
+        if include_kit:
+            kit = await require_owner_ops().export_sovereignty_kit(person.subject, f'checkpoint:{label}')
+        from .checkpoints import save_checkpoint
+        data_dir = Path(os.environ.get('ZAUM_DATA_DIR_CONTAINER', '/data'))
+        try:
+            return await asyncio.to_thread(
+                save_checkpoint,
+                data_dir,
+                label,
+                note=note,
+                actor=f'{person.kind}:{person.subject}',
+                witness_store=getattr(app.state, 'witness', None),
+                sovereignty_kit=kit,
+                overwrite=bool(body.get('overwrite', False)),
+            )
+        except ValueError as exc:
+            raise Failure(422, 'checkpoint-label', str(exc)) from None
+        except FileExistsError as exc:
+            raise Failure(409, 'checkpoint-exists', str(exc)) from None
+
+    @app.post('/v1/owner/checkpoints/{label}/restore', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_restore_checkpoint(label: str, request: Request):
+        person = require(request, 'owner')
+        from .checkpoints import restore_checkpoint
+        data_dir = Path(os.environ.get('ZAUM_DATA_DIR_CONTAINER', '/data'))
+        try:
+            return await asyncio.to_thread(
+                restore_checkpoint,
+                data_dir,
+                label,
+                actor=f'{person.kind}:{person.subject}',
+                stash_current=True,
+                witness_store=getattr(app.state, 'witness', None),
+            )
+        except ValueError as exc:
+            raise Failure(422, 'checkpoint-label', str(exc)) from None
+        except FileNotFoundError as exc:
+            raise Failure(404, 'checkpoint-not-found', str(exc)) from None
+
     def require_soma():
         store = getattr(app.state, 'soma', None)
         if store is None:
