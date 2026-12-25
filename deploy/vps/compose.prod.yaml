@@ -62,6 +62,12 @@ services:
   google-outside:
     restart: unless-stopped
 
+  gemel-inside:
+    restart: unless-stopped
+
+  gemel-outside:
+    restart: unless-stopped
+
   face-inside:
     restart: unless-stopped
 
