@@ -1,9 +1,13 @@
 """Twilio Voice TwiML, Media Streams WebSocket protocol, and custody-gated SMS bridge."""
 from __future__ import annotations
 
+import audioop
 import base64
 import hashlib
 import hmac
+import io
+import logging
+import wave
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
@@ -12,6 +16,20 @@ from xml.sax.saxutils import escape
 from fastapi import WebSocket, WebSocketDisconnect
 
 from outsides.common import ZaumOutsideClient
+
+log = logging.getLogger("zaum.face.twilio")
+
+
+def mulaw_to_wav(mulaw_bytes: bytes, *, sample_rate: int = 8000) -> bytes:
+    """Wrap raw 8kHz G.711 mu-law bytes in a standard 16-bit mono PCM WAV container."""
+    pcm = audioop.ulaw2lin(mulaw_bytes, 2)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm)
+    return buf.getvalue()
 
 
 def compute_twilio_signature(url: str, params: Mapping[str, Any] | None, auth_token: str) -> str:
@@ -50,6 +68,12 @@ async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
     await websocket.accept()
     stream_sid: str | None = None
     is_elevenlabs = getattr(pipeline, "mode", None) == "elevenlabs"
+    utterance = bytearray()
+    speech_started = False
+    silence_chunks = 0
+    speech_rms_threshold = 400
+    silence_chunks_to_flush = 35  # ~700ms of silence at 20ms Twilio frames
+    max_utterance_bytes = 8000 * 15  # 15s max utterance safety cap
     session_info = (
         await pipeline.start_session(output_format="ulaw_8000")
         if is_elevenlabs
@@ -63,33 +87,45 @@ async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
                 await websocket.send_json({"event": "session", **session_info})
             elif ev == "start":
                 stream_sid = (msg.get("start") or {}).get("streamSid")
-                greeting_msg: dict[str, Any] = {
-                    "event": "greeting",
-                    "streamSid": stream_sid,
-                    "text": session_info["greeting"],
-                }
                 if session_info.get("audio_b64"):
-                    greeting_msg["audio_b64"] = session_info["audio_b64"]
-                    greeting_msg["audio_mime"] = session_info.get("audio_mime")
-                await websocket.send_json(greeting_msg)
+                    await websocket.send_json({
+                        "event": "media",
+                        "streamSid": stream_sid,
+                        "media": {"payload": session_info["audio_b64"]},
+                    })
             elif ev == "media":
                 payload = (msg.get("media") or {}).get("payload", "")
                 raw = base64.b64decode(payload) if payload else b""
-                turn = (
-                    await pipeline.handle_audio(raw, mime_type="audio/mulaw", output_format="ulaw_8000")
-                    if is_elevenlabs
-                    else await pipeline.handle_audio(raw, mime_type="audio/mulaw")
-                )
-                if turn.audio_b64:
-                    media_msg: dict[str, Any] = {
-                        "event": "media",
-                        "streamSid": stream_sid,
-                        "media": {"payload": turn.audio_b64},
-                        "reply_text": turn.reply_text,
-                    }
-                    if turn.audio_mime:
-                        media_msg["audio_mime"] = turn.audio_mime
-                    await websocket.send_json(media_msg)
+                if not raw:
+                    continue
+                pcm_chunk = audioop.ulaw2lin(raw, 2)
+                rms = audioop.rms(pcm_chunk, 2)
+                if rms >= speech_rms_threshold:
+                    speech_started = True
+                    silence_chunks = 0
+                    utterance.extend(raw)
+                elif speech_started:
+                    silence_chunks += 1
+                    utterance.extend(raw)
+                if speech_started and (silence_chunks >= silence_chunks_to_flush or len(utterance) >= max_utterance_bytes):
+                    wav_bytes = mulaw_to_wav(bytes(utterance))
+                    utterance.clear()
+                    speech_started = False
+                    silence_chunks = 0
+                    try:
+                        turn = (
+                            await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
+                            if is_elevenlabs
+                            else await pipeline.handle_audio(wav_bytes, mime_type="audio/wav")
+                        )
+                        if turn.audio_b64:
+                            await websocket.send_json({
+                                "event": "media",
+                                "streamSid": stream_sid,
+                                "media": {"payload": turn.audio_b64},
+                            })
+                    except Exception as exc:
+                        log.warning("twilio utterance failed (%s): %s", type(exc).__name__, exc)
             elif ev == "barge_in":
                 await websocket.send_json({"event": "clear", "streamSid": stream_sid})
             elif ev == "stop":

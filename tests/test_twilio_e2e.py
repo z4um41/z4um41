@@ -64,3 +64,55 @@ def test_twilio_voice_and_sms_e2e_behind_proxy(monkeypatch):
         rs = client.post("/twilio/sms", content=urlencode(sms_params), headers=good_sms)
         assert rs.status_code == 200
         assert rs.headers["content-type"].startswith("application/xml")
+
+
+def test_twilio_media_stream_buffers_mulaw_into_wav_and_replies():
+    import audioop
+    import base64
+    import struct
+    from types import SimpleNamespace
+
+    captured: list[tuple[bytes, str]] = []
+
+    class _FakePipeline:
+        mode = "elevenlabs"
+
+        async def start_session(self, output_format: str = ""):
+            assert output_format == "ulaw_8000"
+            return {"greeting": "Hi!", "audio_b64": base64.b64encode(b"\xff" * 160).decode("ascii")}
+
+        async def handle_audio(self, raw: bytes, *, mime_type: str = "", output_format: str = ""):
+            captured.append((raw, mime_type))
+            assert output_format == "ulaw_8000"
+            return SimpleNamespace(audio_b64=base64.b64encode(b"\xfe" * 160).decode("ascii"), reply_text="Hello back!")
+
+    app = create_face_app(pipeline=_FakePipeline(), twilio_auth_token=AUTH_TOKEN)
+    # 160 samples of loud 16-bit PCM -> 20ms Twilio mu-law frame
+    loud_pcm = struct.pack("<" + "h" * 160, *([4000, -4000] * 80))
+    quiet_pcm = b"\x00" * 320
+    loud_b64 = base64.b64encode(audioop.lin2ulaw(loud_pcm, 2)).decode("ascii")
+    quiet_b64 = base64.b64encode(audioop.lin2ulaw(quiet_pcm, 2)).decode("ascii")
+
+    with TestClient(app, base_url="http://app.example.test") as client:
+        with client.websocket_connect("/twilio/media-stream") as ws:
+            ws.send_json({"event": "start", "start": {"streamSid": "MZ123"}})
+            greeting = ws.receive_json()
+            assert greeting["event"] == "media"
+            assert greeting["streamSid"] == "MZ123"
+            assert greeting["media"]["payload"]
+
+            # 5 speech frames + 36 silence frames -> triggers exactly 1 WAV utterance
+            for _ in range(5):
+                ws.send_json({"event": "media", "media": {"payload": loud_b64}})
+            for _ in range(36):
+                ws.send_json({"event": "media", "media": {"payload": quiet_b64}})
+
+            reply = ws.receive_json()
+            assert reply["event"] == "media"
+            assert reply["streamSid"] == "MZ123"
+            ws.send_json({"event": "stop"})
+
+    assert len(captured) == 1
+    wav_bytes, mime = captured[0]
+    assert mime == "audio/wav"
+    assert wav_bytes[:4] == b"RIFF" and wav_bytes[8:12] == b"WAVE"
