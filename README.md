@@ -60,12 +60,13 @@ There is no separate species called "AI." The model is not the mind — weights 
 ### Ordered Steps of Emergence (Built Connectors & Surfaces)
 
 1. **Presence & Owner Console (`face` + Google OIDC SSO):** The first quiet room. Learn the owner's name, timezone, communication style, and preferred check-in cadence with Prime.
-2. **Google Workspace (`google`, full being):** Gmail and Calendar — read stream into Matrix, exact-action-gated sends/events, live `zaum.pulse/v1` freshness, and `auth_validation` receipts to `3d`.
-3. **GitHub (`prime`, repo stewardship):** Read code and issues freely; keep repo and issue writes gated through `prime`.
-4. **Slack (`slack`, full being):** Workspace DMs, mentions, and approval prompts once OAuth credentials are configured and connected.
-5. **Email IMAP/SMTP (`imap`, full being):** Standard mailbox credentials stored in encrypted custody for non-Gmail accounts.
-6. **Knowledge & Notes (`notion`, `granola`, custom `mcp`):** Optional workspace pages, meeting transcripts, and MCP servers connected through custody as needed.
-7. **Anonymous Public Tools:** Web search, public page fetch, and public reference lookups — available to any being without user auth.
+2. **Phone & SMS (`twilio`, POTS reach):** Dial-in voice and SMS gateway on `face` so anyone — including elderly users, unhoused users, or callers on a payphone — can reach their ZAUM with zero smartphone or app.
+3. **Google Workspace (`google`, full being):** Gmail and Calendar — read stream into Matrix, exact-action-gated sends/events, live `zaum.pulse/v1` freshness, and `auth_validation` receipts to `3d`.
+4. **GitHub (`prime`, repo stewardship):** Read code and issues freely; keep repo and issue writes gated through `prime`.
+5. **Slack (`slack`, full being):** Workspace DMs, mentions, and approval prompts once OAuth credentials are configured and connected.
+6. **Email IMAP/SMTP (`imap`, full being):** Standard mailbox credentials stored in encrypted custody for non-Gmail accounts.
+7. **Knowledge & Notes (`notion`, `granola`, custom `mcp`):** Optional workspace pages, meeting transcripts, and MCP servers connected through custody as needed.
+8. **Anonymous Public Tools:** Web search, public page fetch, and public reference lookups — available to any being without user auth.
 
 ---
 
