@@ -94,3 +94,7 @@ Any implementation in any language is conformant with `zaum.witness/v1` when it 
 - Exact `leaf_hash` and `merkle_root`
 - Valid offline verification of `disclosure_bundle`
 - Rejection of any tampered `entry`, `salt`, `tree_path` sibling, or `signature_b64`
+
+## 8. Direct Verification Without Aggregators
+
+Because disclosures come straight from the person's own archive—verified offline against a neutral public clock—verifiers do not need third-party data aggregators or credit bureaus holding shadow profiles. Every verification can log a mutual inquiry receipt, and organizations seeking stronger assurance can compensate the person directly per disclosed leaf while receiving only the minimal pattern or proof required.

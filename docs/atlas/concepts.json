@@ -1855,7 +1855,8 @@
     "witness-protocol",
     "identity-artifacts",
     "pulse",
-    "checkpoints"
+    "checkpoints",
+    "direct-verification"
    ]
   },
   {
@@ -1878,7 +1879,8 @@
    "related": [
     "three-d",
     "identity-artifacts",
-    "principle"
+    "principle",
+    "direct-verification"
    ]
   },
   {
@@ -1901,7 +1903,8 @@
    "related": [
     "three-d",
     "witness-protocol",
-    "checkpoints"
+    "checkpoints",
+    "direct-verification"
    ]
   },
   {
@@ -2007,6 +2010,30 @@
     "three-d",
     "onboarding",
     "memory"
+   ]
+  },
+  {
+   "id": "direct-verification",
+   "act": "proof",
+   "status": "proposed",
+   "mode": "Economics",
+   "title": "Direct verification over data brokers",
+   "thesis": "When a person holds verifiable proof of their own history, organizations can pay the person directly for scoped disclosures instead of buying breached shadow profiles from third-party aggregators.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Credit bureaus and data aggregators scrape personal history, resell it to verify identity or eligibility, leak it in breaches, and compensate the subject zero. Every lookup relies on a stale third-party copy rather than cryptographic proof from the person who lived it."
+    },
+    {
+     "t": "p",
+     "text": "With [[witness-protocol|zaum.witness/v1]] and [[identity-artifacts|typed identity artifacts]], a verifier requests only the minimal claim it needs—file match, document-to-selfie link, unbroken auth continuity, or timespace plausibility—directly from the person. Any organization that wants higher certainty can compensate the person per disclosed leaf, while logging its own inquiry receipt in [[three-d|3d]] so audits cut both ways."
+    }
+   ],
+   "related": [
+    "three-d",
+    "witness-protocol",
+    "identity-artifacts",
+    "cost"
    ]
   }
  ]
