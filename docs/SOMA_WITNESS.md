@@ -1,5 +1,7 @@
 # `soma` & Dual-Anchor 3d (the witness) Contract
 
+> **Why Bitcoin?** `3d` does not use Bitcoin as a currency or store private data on-chain. It uses the chain strictly as a neutral, distributed **public clock**—anchoring compact aggregated Merkle roots (`.ots`) so no single vendor, lab, or state can silently backdate or rewrite history.
+
 `soma` models three distinct quantities over time — **Phone**, **Phone↔Person Coupling**, and **Person + World** — so ZAUM never mistakes a phone sitting on a desk for a motionless person.
 
 ## Observation Window Schema (`api/soma.py`)
