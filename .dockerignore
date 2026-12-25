@@ -51,6 +51,8 @@ beings/**
 !beings/e2e_inside/*.json
 !beings/gemel/
 !beings/gemel/*.json
+!beings/face/
+!beings/face/*.json
 !tools/
 tools/**
 !tools/e2e/
