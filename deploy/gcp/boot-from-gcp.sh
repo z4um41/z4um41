@@ -61,6 +61,9 @@ declare -A SECRET_MAP=(
   ["github-app-private-key"]="GITHUB_APP_PRIVATE_KEY"
   ["github-issues-token"]="GITHUB_ISSUES_TOKEN"
   ["app-github-repo"]="APP_GITHUB_REPO"
+  ["twilio-account-sid"]="TWILIO_ACCOUNT_SID"
+  ["twilio-auth-token"]="TWILIO_AUTH_TOKEN"
+  ["twilio-phone-number"]="TWILIO_PHONE_NUMBER"
 )
 
 for secret_slug in "${!SECRET_MAP[@]}"; do
