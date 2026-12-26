@@ -170,3 +170,55 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
             tws.send_json({"event": "stop"})
 
     assert requested_formats == ["mp3_22050_32", "mp3_22050_32", "ulaw_8000", "ulaw_8000"]
+
+
+def test_elevenlabs_stream_synthesize_yields_chunks_immediately():
+    import asyncio
+    seen_urls: list[str] = []
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(200, content=b"A" * 160 + b"B" * 160)
+
+    pipe = ElevenLabsVoicePipeline(
+        api_key="el-key",
+        voice_id="voice123",
+        transport=httpx.MockTransport(stream_handler),
+    )
+
+    async def collect():
+        chunks = []
+        async for chunk, mime in pipe.stream_synthesize("Hello!", output_format="ulaw_8000", chunk_size=160):
+            chunks.append((chunk, mime))
+        return chunks
+
+    chunks = asyncio.run(collect())
+    assert len(chunks) == 2
+    assert chunks[0] == (b"A" * 160, "audio/mulaw")
+    assert chunks[1] == (b"B" * 160, "audio/mulaw")
+    assert "/stream?" in seen_urls[0]
+    assert "optimize_streaming_latency=4" in seen_urls[0]
+
+
+def test_face_brain_routes_to_openrouter_models():
+    import asyncio
+    from outsides.face.brain import PersonalFaceBrain
+
+    seen: list[dict] = []
+
+    def or_handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://openrouter.ai/api/v1/chat/completions"
+        seen.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hi from OpenRouter."}}]})
+
+    brain = PersonalFaceBrain(
+        provider="openrouter",
+        model="google/gemini-2.5-flash",
+        openrouter_api_key="or-test-key",
+        transport=httpx.MockTransport(or_handler),
+    )
+    reply = asyncio.run(brain.respond("Testing openrouter."))
+    assert reply.provider == "openrouter"
+    assert reply.model == "google/gemini-2.5-flash"
+    assert reply.text == "Hi from OpenRouter."
+    assert seen[0]["model"] == "google/gemini-2.5-flash"
