@@ -390,6 +390,14 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             "Accept": mime,
             "Content-Type": "application/json",
         }
+        payload = self._build_tts_payload(text)
+        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
+            resp = await http.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            audio_b64 = base64.b64encode(resp.content).decode("ascii")
+        return audio_b64, mime
+
+    def _build_tts_payload(self, text: str) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "text": text,
             "model_id": self.model_id,
@@ -405,11 +413,31 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             voice_settings["speed"] = self.speed
         if voice_settings:
             payload["voice_settings"] = voice_settings
+        return payload
+
+    async def stream_synthesize(
+        self,
+        text: str,
+        *,
+        output_format: str | None = None,
+        chunk_size: int = 3200,
+    ):
+        """Yield raw audio chunks from ElevenLabs `/stream` as soon as the first syllable arrives."""
+        fmt = output_format or self.output_format
+        mime = _mime_for_output_format(fmt)
+        url = f"{ELEVENLABS_API_BASE}/text-to-speech/{self.voice_id}/stream?output_format={fmt}&optimize_streaming_latency=4"
+        headers = {
+            "xi-api-key": self.api_key,
+            "Accept": mime,
+            "Content-Type": "application/json",
+        }
+        payload = self._build_tts_payload(text)
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
-            resp = await http.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            audio_b64 = base64.b64encode(resp.content).decode("ascii")
-        return audio_b64, mime
+            async with http.stream("POST", url, headers=headers, json=payload) as resp:
+                resp.raise_for_status()
+                async for chunk in resp.aiter_bytes(chunk_size=chunk_size):
+                    if chunk:
+                        yield chunk, mime
 
     async def start_session(self, *, output_format: str | None = None) -> dict[str, Any]:
         audio_b64, audio_mime = await self.synthesize(self.greeting, output_format=output_format)

@@ -70,7 +70,9 @@ def test_persistent_memory_and_passive_graph_recall_across_restarts(monkeypatch,
 
     def anthropic_handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
-        captured_systems.append(body.get("system", ""))
+        raw_sys = body.get("system", "")
+        sys_text = raw_sys if isinstance(raw_sys, str) else "\n".join(b.get("text", "") for b in raw_sys if isinstance(b, dict))
+        captured_systems.append(sys_text)
         return httpx.Response(
             200,
             json={"content": [{"type": "text", "text": "Got it, I will keep that in mind."}]},
