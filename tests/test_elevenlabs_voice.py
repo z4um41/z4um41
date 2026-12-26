@@ -109,11 +109,13 @@ def test_elevenlabs_pipeline_posts_dialogue_when_client_configured():
 def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
     requested_formats: list[str] = []
 
+    fake_ulaw = b"\xff" * 8000  # 1.0s of 8kHz mu-law so barge-in fires deterministically
+
     def el_handler(request: httpx.Request) -> httpx.Response:
         fmt = request.url.params.get("output_format", "")
         requested_formats.append(fmt)
         if fmt == "ulaw_8000":
-            return httpx.Response(200, content=b"ULAW8K")
+            return httpx.Response(200, content=fake_ulaw)
         return httpx.Response(200, content=b"MP3AUDIO")
 
     pipe = ElevenLabsVoicePipeline(
@@ -153,7 +155,7 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
             greet = tws.receive_json()
             assert greet["event"] == "media"
             assert greet["streamSid"] == "MZ-EL-1"
-            assert base64.b64decode(greet["media"]["payload"]) == b"ULAW8K"
+            assert base64.b64decode(greet["media"]["payload"]) == fake_ulaw
 
             for _ in range(5):
                 tws.send_json({"event": "media", "media": {"payload": loud_b64}})
@@ -164,7 +166,7 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
             out = tws.receive_json()
             assert out["event"] == "media"
             assert out["streamSid"] == "MZ-EL-1"
-            assert base64.b64decode(out["media"]["payload"]) == b"ULAW8K"
+            assert base64.b64decode(out["media"]["payload"]) == fake_ulaw
             tws.send_json({"event": "stop"})
 
     assert requested_formats == ["mp3_22050_32", "mp3_22050_32", "ulaw_8000", "ulaw_8000"]
