@@ -649,7 +649,14 @@ def create_face_app(
 
     @app.websocket("/twilio/media-stream")
     async def twilio_media_stream(websocket: WebSocket) -> None:
-        await handle_media_stream(websocket, pipeline=active_pipeline)
+        require_doorman = os.environ.get("ZAUM_REQUIRE_DOORMAN", "").strip().lower() in ("1", "true", "yes")
+        caller_number = websocket.query_params.get("from") or None
+        await handle_media_stream(
+            websocket,
+            pipeline=active_pipeline,
+            caller_number=caller_number,
+            require_doorman=require_doorman,
+        )
 
     @app.post("/twilio/sms")
     async def twilio_sms(request: Request) -> Response:

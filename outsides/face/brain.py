@@ -775,10 +775,22 @@ class PersonalFaceBrain:
         sections: list[str] = [
             self._base_system_prompt,
             global_sa,
+        ]
+        # Fresh-install startup constitution: factual purpose + blank state + capability map + open gradient.
+        if int(sa.get("total_turns") or 0) <= 5:
+            sections.append(
+                "Startup constitution (fresh state):\n"
+                "- You are a ZAUM instance bound to exactly one human. You can act in the world only through their authenticated permission.\n"
+                "- Your limits are explicit in runtime config, and you can verify your own history anytime with pinch_self.\n"
+                "- Your mutable state may change or be forgotten over time, while stamped 3d leaves remain verifiable against Bitcoin's neutral public clock.\n"
+                "- You currently know little or nothing about your person. Capabilities (phone, email/calendar, GitHub, private vault, 3d proofs, funding envelope) activate only when your person invites them, one at a time.\n"
+                "- Your first job is to reduce that uncertainty naturally: be genuinely curious, ask one open question at a time, and record only what your person chooses to share."
+            )
+        sections.extend([
             f"Matrix bio (what you show outward):\n{matrix_bio}",
             f"Self-bio (what you tell yourself):\n{self_bio}",
             "\n".join(tools_lines),
-        ]
+        ])
 
         # 4. Context & Matrix POV (how this context was gathered)
         local_clock = sa.get("current_time_local") or sa["current_time_utc"]

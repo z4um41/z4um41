@@ -64,9 +64,32 @@ def build_voice_twiml(stream_url: str, *, greeting: str | None = None) -> str:
     )
 
 
-async def handle_media_stream(websocket: WebSocket, *, pipeline: Any) -> None:
+async def handle_media_stream(
+    websocket: WebSocket,
+    *,
+    pipeline: Any,
+    caller_number: str | None = None,
+    require_doorman: bool = False,
+) -> None:
     """Handle Twilio Media Streams WebSocket lifecycle: connected, start, media, mark, stop."""
     await websocket.accept()
+    if require_doorman:
+        from outsides.face.doorman import (
+            DoormanDirectory,
+            build_doorman_context,
+            classify_caller,
+            load_face_doorman_config,
+        )
+        doorman_cfg = load_face_doorman_config()
+        ident = classify_caller(caller_number, DoormanDirectory())
+        ctx = build_doorman_context(ident, doorman_cfg)
+        await websocket.send_json({
+            "event": "session",
+            "auth_tier": ctx["auth_tier"],
+            "greeting": ctx["greeting"],
+        })
+        await websocket.close(code=1000)
+        return
     stream_sid: str | None = None
     is_elevenlabs = getattr(pipeline, "mode", None) == "elevenlabs"
     utterance = bytearray()
