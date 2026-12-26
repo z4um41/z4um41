@@ -1840,7 +1840,7 @@
    "status": "built",
    "mode": "Definition",
    "title": "3d, the witness",
-   "thesis": "3d traces one body and its witnessed actions over time; read aloud it is ed, Hebrew for witness.",
+   "thesis": "3d (עֵד, ed — Hebrew for witness) traces one body and its witnessed actions over time.",
    "blocks": [
     {
      "t": "p",
@@ -1856,7 +1856,9 @@
     "identity-artifacts",
     "pulse",
     "checkpoints",
-    "direct-verification"
+    "direct-verification",
+    "above-below-among",
+    "witness-outlives-ai"
    ]
   },
   {
@@ -2034,6 +2036,125 @@
     "witness-protocol",
     "identity-artifacts",
     "cost"
+   ]
+  },
+  {
+   "id": "above-below-among",
+   "act": "proof",
+   "status": "built",
+   "mode": "Positions",
+   "title": "Above, below, and among",
+   "thesis": "3d stands above, below, and among existing identity providers—turning ID.me, Login.gov, Google, and banks into objects of observation rather than ultimate custodians.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Above: accumulates evidence across otherwise independent authorities without requiring them to cooperate or trust each other. Below: grounds digital identity in physical presence, device signatures, environmental readings, and Bitcoin's neutral public clock. Among: participates in existing authentication flows while retaining timestamped receipts of both parties' interactions."
+    },
+    {
+     "t": "p",
+     "text": "Conventional identity systems ask who can vouch for a person. [[three-d|3d]] introduces another question: what independently verifiable evidence has accumulated around this person's existence through time?"
+    }
+   ],
+   "related": [
+    "three-d",
+    "witness-protocol",
+    "identity-artifacts",
+    "direct-verification"
+   ]
+  },
+  {
+   "id": "witness-outlives-ai",
+   "act": "proof",
+   "status": "decided",
+   "mode": "Inversion",
+   "title": "The witness outlives the intelligence",
+   "thesis": "3d witnesses, ZAUM interprets, and the person decides—so the witness must remain capable of testifying against the intelligence it enables.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "ZAUM makes [[three-d|3d]] humanly accessible; 3d makes ZAUM accountable to the human. Even if a model, provider, or entire ZAUM installation disappears or is replaced, the person's independently verifiable history survives."
+    },
+    {
+     "t": "p",
+     "text": "Its most consequential property is temporal: it allows the future to ask questions of the past that nobody knew to ask when the past was happening."
+    }
+   ],
+   "related": [
+    "three-d",
+    "witness-protocol",
+    "checkpoints"
+   ]
+  },
+  {
+   "id": "continuous-call-auth",
+   "act": "person",
+   "status": "built",
+   "mode": "Evaluation",
+   "title": "Continuous call authentication",
+   "thesis": "Recognition begins before the first word is spoken and continuously revises four questions: Identity, Continuity, Privacy, and Authority.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Before pickup, the telephone handoff forwards carrier attestation (StirVerstat), origin/destination numbers, forwarding context, and number-associated geography into the media stream. Combined with authorized device observations and accumulated [[three-d|3d]] history, confidence evolves throughout the conversation rather than resting on a single brittle gate."
+    },
+    {
+     "t": "p",
+     "text": "High recognition confidence still preserves explicit step-up confirmation inside [[doorman|Doorman]] before granting access to private memories or consequential external actions."
+    }
+   ],
+   "related": [
+    "doorman",
+    "emergency",
+    "three-d",
+    "pulse"
+   ]
+  },
+  {
+   "id": "attention-returned",
+   "act": "person",
+   "status": "decided",
+   "mode": "Metric",
+   "title": "Attention given back",
+   "thesis": "ZAUM's success is measured in how much human attention it returns—not how much it captures.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "A constitutional test governs every architectural decision: would this intelligence still spend tomorrow thinking about how to help this person if that person could never give it, its operators, or its sponsors anything in return?"
+    },
+    {
+     "t": "p",
+     "text": "Attention and interruption remain separate resources. A person can fall silent without falling out of consideration, and [[three-d|3d]] can witness when an assistant initiated discovery or outreach before the person even called."
+    }
+   ],
+   "related": [
+    "speak-first",
+    "principle",
+    "three-d",
+    "computer-outside"
+   ]
+  },
+  {
+   "id": "computer-outside",
+   "act": "build",
+   "status": "proposed",
+   "mode": "Progression",
+   "title": "The computer outside",
+   "thesis": "A dedicated virtual computer lets ZAUM operate conventional software through four complementary methods—and progressively snap learned workflows into deterministic code.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Direct APIs come first, followed by Playwright browser automation, OS accessibility interfaces, and visual computer use. Every consequential operation runs under exact-action gates that re-verify the live screen state immediately before submission."
+    },
+    {
+     "t": "p",
+     "text": "First encounters use frontier reasoning; familiar interfaces use smaller models; validated recurring workflows snap into deterministic programs that invoke broader intelligence only when something unexpected changes."
+    }
+   ],
+   "related": [
+    "connections",
+    "gemel",
+    "attention-returned",
+    "explicit-config"
    ]
   }
  ]
