@@ -46,7 +46,7 @@ _BIO_FACT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # Rung 0 fast-path intent patterns
 _STATUS_RE = re.compile(
-    r"^(?:status|health|healthz|ping|are you there|system status|face status|how are you running)[?!.\s]*$",
+    r"^(?:status|health|healthz|ping|system status|face status)[?!.\s]*$",
     re.IGNORECASE,
 )
 _TIME_RE = re.compile(
