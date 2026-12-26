@@ -19,8 +19,10 @@ def test_simulated_voice_e2e_conversation_and_latency(tmp_path: Path):
         nonlocal llm_calls
         llm_calls += 1
         body = json.loads(request.content.decode("utf-8"))
-        assert "Matrix bio" in body["system"]
-        assert "Memory primitives:" in body["system"]
+        raw_sys = body["system"]
+        sys_text = raw_sys if isinstance(raw_sys, str) else "\n".join(b.get("text", "") for b in raw_sys if isinstance(b, dict))
+        assert "Matrix bio" in sys_text
+        assert "Memory primitives:" in sys_text
         return httpx.Response(
             200,
             json={

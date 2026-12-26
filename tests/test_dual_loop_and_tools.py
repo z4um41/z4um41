@@ -469,7 +469,8 @@ def test_personal_face_brain_end_to_end_dual_loop_and_tools(monkeypatch, tmp_pat
     asyncio.run(phase1())
     assert len(llm_calls) == 1
     # System prompt sent to Rung 1 includes live bio.json + pending schedule + contacts
-    sys_prompt = llm_calls[0]["system"]
+    raw_sys = llm_calls[0]["system"]
+    sys_prompt = raw_sys if isinstance(raw_sys, str) else "\n".join(b.get("text", "") for b in raw_sys if isinstance(b, dict))
     assert "Noor" in sys_prompt
     assert "solar glider" in sys_prompt
     assert "acoustic telemetry" in sys_prompt
