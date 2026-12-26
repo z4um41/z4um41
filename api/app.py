@@ -870,6 +870,57 @@ def create_app(*, startup=lifespan):
         except FileNotFoundError as exc:
             raise Failure(404, 'checkpoint-not-found', str(exc)) from None
 
+    @app.get('/v1/owner/inference', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_list_inference(request: Request, result: Response):
+        """List BYO inference providers and active model without ever returning raw API keys."""
+        require(request, 'owner')
+        from .inference_config import list_inference_providers
+        data = await list_inference_providers(getattr(app.state, 'custody', None))
+        result.headers['Cache-Control'] = 'no-store'
+        return data
+
+    @app.put('/v1/owner/inference/active', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_set_active_inference(request: Request):
+        """Save the active Face provider & model ID for live hot-reload with zero restart."""
+        require(request, 'owner')
+        from .inference_config import save_model_config
+        body = await request.json()
+        try:
+            saved = await asyncio.to_thread(
+                save_model_config,
+                os.environ.get('ZAUM_FACE_MEMORY_DIR', '/data/face_memory'),
+                provider=str(body.get('provider') or ''),
+                model=str(body.get('model') or ''),
+            )
+            event('owner-inference-selected', status=200, provider=saved['provider'], model=saved['model'])
+            return saved
+        except ValueError as exc:
+            raise Failure(422, 'inference-config', str(exc)) from None
+
+    @app.put('/v1/owner/inference/{provider}/key', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_set_inference_key(provider: str, request: Request):
+        """Store a BYO inference API key encrypted in CustodyStore (never written plaintext)."""
+        person = require(request, 'owner')
+        from .inference_config import INFERENCE_PROVIDERS
+        spec = INFERENCE_PROVIDERS.get(provider.strip().lower())
+        if spec is None or not spec.custody_name:
+            raise Failure(422, 'inference-provider', f'Provider {provider!r} does not accept an API key')
+        custody_store = getattr(app.state, 'custody', None)
+        if custody_store is None:
+            raise Failure(503, 'custody-unavailable', 'Credential custody is not configured')
+        body = await request.json()
+        api_key = str(body.get('api_key') or '').strip()
+        if not api_key:
+            raise Failure(422, 'inference-key', 'api_key must be non-empty')
+        rec = await custody_store.put_credential(
+            being=None,
+            name=spec.custody_name,
+            value={'api_key': api_key, 'provider': spec.id},
+            actor=f'{person.kind}:{person.subject}',
+        )
+        event('owner-inference-key-stored', status=200, provider=spec.id)
+        return {'provider': spec.id, 'credential_name': spec.custody_name, 'version': rec.get('version'), 'stored': True}
+
     def require_soma():
         store = getattr(app.state, 'soma', None)
         if store is None:

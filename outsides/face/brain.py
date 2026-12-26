@@ -288,6 +288,7 @@ class PersonalFaceBrain:
         self._session_state_path: Path | None = self.memory_dir / "session_state.json" if self.memory_dir else None
         self._web_transport = web_transport
         self._passphrase_record = passphrase_record
+        self._model_cfg_mtime: float = 0.0
 
         detected_provider, api_key = detect_configured_provider(
             anthropic_api_key=anthropic_api_key,
@@ -1449,8 +1450,40 @@ class PersonalFaceBrain:
             return await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
         return f"I heard you: {user_text}"
 
+    def _maybe_reload_model_config(self) -> None:
+        """Hot-reload `/data/face_memory/model_config.json` when changed from the Owner Console."""
+        if not self.memory_dir:
+            return
+        cfg_path = self.memory_dir / "model_config.json"
+        if not cfg_path.is_file():
+            return
+        try:
+            mtime = cfg_path.stat().st_mtime
+            if mtime <= self._model_cfg_mtime:
+                return
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        self._model_cfg_mtime = mtime
+        pid = str(data.get("provider") or "").strip().lower()
+        mid = str(data.get("model") or "").strip()
+        if not pid or not mid:
+            return
+        detected, key = detect_configured_provider(
+            anthropic_api_key=self._anthropic_api_key,
+            openai_api_key=self._openai_api_key,
+            openrouter_api_key=self._openrouter_api_key,
+            huggingface_api_key=self._huggingface_api_key,
+            preferred=pid,
+        )
+        if detected == pid and key:
+            self.provider = detected
+            self._api_key = key
+            self.model = mid
+
     async def respond(self, user_text: str) -> BrainReply:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
+        self._maybe_reload_model_config()
         now = datetime.now(timezone.utc).isoformat()
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
         extracted = extract_user_facts(user_text)
