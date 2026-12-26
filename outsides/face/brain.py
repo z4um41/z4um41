@@ -32,10 +32,12 @@ ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
 HUGGINGFACE_CHAT_URL = "https://router.huggingface.co/v1/chat/completions"
+OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_HUGGINGFACE_MODEL = "Qwen/Qwen2.5-72B-Instruct"
+DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-chat"
 DEFAULT_WHISPER_MODEL = "whisper-1"
 
 _EMBEDDING_DIMS = 64
@@ -223,6 +225,7 @@ def detect_configured_provider(
     *,
     anthropic_api_key: str | None = None,
     openai_api_key: str | None = None,
+    openrouter_api_key: str | None = None,
     huggingface_api_key: str | None = None,
     preferred: str | None = None,
 ) -> tuple[str | None, str]:
@@ -234,6 +237,9 @@ def detect_configured_provider(
         "openai": (
             openai_api_key if openai_api_key is not None else os.environ.get("OPENAI_API_KEY", "")
         ).strip(),
+        "openrouter": (
+            openrouter_api_key if openrouter_api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
+        ).strip(),
         "huggingface": (
             huggingface_api_key if huggingface_api_key is not None else os.environ.get("HUGGINGFACE_API_KEY", "")
         ).strip(),
@@ -242,7 +248,7 @@ def detect_configured_provider(
         pref = preferred.strip().lower()
         if pref in keys and keys[pref]:
             return pref, keys[pref]
-    for name in ("anthropic", "openai", "huggingface"):
+    for name in ("anthropic", "openai", "openrouter", "huggingface"):
         if keys[name]:
             return name, keys[name]
     return None, ""
@@ -262,6 +268,7 @@ class PersonalFaceBrain:
         model: str | None = None,
         anthropic_api_key: str | None = None,
         openai_api_key: str | None = None,
+        openrouter_api_key: str | None = None,
         huggingface_api_key: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         web_transport: httpx.AsyncBaseTransport | None = None,
@@ -285,6 +292,7 @@ class PersonalFaceBrain:
         detected_provider, api_key = detect_configured_provider(
             anthropic_api_key=anthropic_api_key,
             openai_api_key=openai_api_key,
+            openrouter_api_key=openrouter_api_key,
             huggingface_api_key=huggingface_api_key,
             preferred=provider,
         )
@@ -292,6 +300,7 @@ class PersonalFaceBrain:
         self._api_key: str = api_key
         self._anthropic_api_key = anthropic_api_key
         self._openai_api_key = openai_api_key
+        self._openrouter_api_key = openrouter_api_key
         self._huggingface_api_key = huggingface_api_key
         resolved_model = (
             model if model is not None else os.environ.get("ZAUM_FACE_MODEL", "")
@@ -301,6 +310,8 @@ class PersonalFaceBrain:
                 resolved_model = DEFAULT_ANTHROPIC_MODEL
             elif self.provider == "openai":
                 resolved_model = DEFAULT_OPENAI_MODEL
+            elif self.provider == "openrouter":
+                resolved_model = DEFAULT_OPENROUTER_MODEL
             elif self.provider == "huggingface":
                 resolved_model = DEFAULT_HUGGINGFACE_MODEL
             else:
@@ -1430,6 +1441,9 @@ class PersonalFaceBrain:
         if self.provider == "openai":
             system = self._build_system_prompt(recalled)
             return await self._call_openai_compat(OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id))
+        if self.provider == "openrouter":
+            system = self._build_system_prompt(recalled)
+            return await self._call_openai_compat(OPENROUTER_CHAT_URL, system, self._recent_messages(user_turn_id))
         if self.provider == "huggingface":
             system = self._build_system_prompt(recalled)
             return await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
