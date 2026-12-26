@@ -1343,7 +1343,13 @@ class PersonalFaceBrain:
                 payload: dict[str, Any] = {
                     "model": self.model,
                     "max_tokens": 1024,
-                    "system": system,
+                    "system": [
+                        {
+                            "type": "text",
+                            "text": system,
+                            "cache_control": {"type": "ephemeral"},
+                        }
+                    ],
                     "messages": conv,
                     "tools": tools,
                 }
@@ -1354,7 +1360,11 @@ class PersonalFaceBrain:
                 resp.raise_for_status()
                 data = resp.json()
                 usage = data.get("usage") or {}
-                in_tokens += int(usage.get("input_tokens") or 0)
+                in_tokens += (
+                    int(usage.get("input_tokens") or 0)
+                    + int(usage.get("cache_read_input_tokens") or 0)
+                    + int(usage.get("cache_creation_input_tokens") or 0)
+                )
                 out_tokens += int(usage.get("output_tokens") or 0)
                 blocks = data.get("content") or []
                 tool_uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
