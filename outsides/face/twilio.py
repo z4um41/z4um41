@@ -56,11 +56,52 @@ def verify_twilio_signature(
     return hmac.compare_digest(expected, signature.strip())
 
 
-def build_voice_twiml(stream_url: str, *, greeting: str | None = None) -> str:
+_CALL_METADATA_KEYS = (
+    "From",
+    "To",
+    "CallSid",
+    "FromCity",
+    "FromState",
+    "FromCountry",
+    "ForwardedFrom",
+    "CallerName",
+    "StirVerstat",
+)
+
+
+def extract_call_metadata(params: Mapping[str, Any] | None) -> dict[str, str]:
+    """Extract non-empty pre-pickup Twilio call metadata for stream handoff."""
+    if not params:
+        return {}
+    out: dict[str, str] = {}
+    for key in _CALL_METADATA_KEYS:
+        raw = params.get(key)
+        val = str(raw).strip() if raw is not None else ""
+        if val:
+            out[key] = val
+    return out
+
+
+def build_voice_twiml(
+    stream_url: str,
+    *,
+    greeting: str | None = None,
+    stream_params: Mapping[str, str] | None = None,
+) -> str:
     say_block = f"<Say>{escape(greeting)}</Say>" if greeting else ""
+    params_xml = "".join(
+        f'<Parameter name="{escape(str(k))}" value="{escape(str(v))}"/>'
+        for k, v in (stream_params or {}).items()
+        if str(k).strip() and str(v).strip()
+    )
+    stream_block = (
+        f'<Stream url="{escape(stream_url)}">{params_xml}</Stream>'
+        if params_xml
+        else f'<Stream url="{escape(stream_url)}"/>'
+    )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
-        f"<Response>{say_block}<Connect><Stream url=\"{escape(stream_url)}\"/></Connect></Response>"
+        f"<Response>{say_block}<Connect>{stream_block}</Connect></Response>"
     )
 
 
@@ -73,23 +114,7 @@ async def handle_media_stream(
 ) -> None:
     """Handle Twilio Media Streams WebSocket lifecycle: connected, start, media, mark, stop."""
     await websocket.accept()
-    if require_doorman:
-        from outsides.face.doorman import (
-            DoormanDirectory,
-            build_doorman_context,
-            classify_caller,
-            load_face_doorman_config,
-        )
-        doorman_cfg = load_face_doorman_config()
-        ident = classify_caller(caller_number, DoormanDirectory())
-        ctx = build_doorman_context(ident, doorman_cfg)
-        await websocket.send_json({
-            "event": "session",
-            "auth_tier": ctx["auth_tier"],
-            "greeting": ctx["greeting"],
-        })
-        await websocket.close(code=1000)
-        return
+    call_metadata: dict[str, str] = {}
     stream_sid: str | None = None
     is_elevenlabs = getattr(pipeline, "mode", None) == "elevenlabs"
     utterance = bytearray()
@@ -114,7 +139,30 @@ async def handle_media_stream(
             if ev == "connected":
                 await websocket.send_json({"event": "session", **session_info})
             elif ev == "start":
-                stream_sid = (msg.get("start") or {}).get("streamSid")
+                start_obj = msg.get("start") or {}
+                stream_sid = start_obj.get("streamSid")
+                custom = start_obj.get("customParameters")
+                if isinstance(custom, Mapping):
+                    call_metadata = extract_call_metadata(custom)
+                if require_doorman:
+                    from outsides.face.doorman import (
+                        DoormanDirectory,
+                        build_doorman_context,
+                        classify_caller,
+                        load_face_doorman_config,
+                    )
+                    doorman_cfg = load_face_doorman_config()
+                    effective_from = call_metadata.get("From") or caller_number
+                    ident = classify_caller(effective_from, DoormanDirectory())
+                    ctx = build_doorman_context(ident, doorman_cfg)
+                    await websocket.send_json({
+                        "event": "session",
+                        "auth_tier": ctx["auth_tier"],
+                        "greeting": ctx["greeting"],
+                        "call_metadata": call_metadata,
+                    })
+                    await websocket.close(code=1000)
+                    return
                 if session_info.get("audio_b64"):
                     payload_b64 = session_info["audio_b64"]
                     await websocket.send_json({
