@@ -27,7 +27,7 @@ from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, create_pipeline
 from .pots import ChallengeCard, PotsAuthError, PotsAuthPolicy, build_pots_incoming_twiml, build_pots_pin_twiml
 from .site_ingest import PublicSiteKnowledgeStore
 from .turn_taking import evaluate_turn_end
-from .twilio import build_voice_twiml, handle_media_stream, verify_twilio_signature
+from .twilio import build_voice_twiml, extract_call_metadata, handle_media_stream, verify_twilio_signature
 from .voice_auth import (
     OIDCJWKSVerifier,
     OwnerVerifier,
@@ -639,12 +639,15 @@ def create_face_app(
 
     @app.post("/twilio/voice")
     async def twilio_voice(request: Request) -> Response:
-        await _read_and_verify_twilio(request)
+        raw_bytes = await _read_and_verify_twilio(request)
+        parsed = parse_qs(raw_bytes.decode("utf-8", errors="ignore"), keep_blank_values=True)
+        params = {k: vals[0] for k, vals in parsed.items() if vals}
+        call_meta = extract_call_metadata(params)
         host = request.headers.get("host", "localhost")
         fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
         scheme = "wss" if fwd_proto == "https" else "ws"
         stream_url = os.environ.get("ZAUM_TWILIO_STREAM_URL") or f"{scheme}://{host}/twilio/media-stream"
-        xml = build_voice_twiml(stream_url, greeting=None)
+        xml = build_voice_twiml(stream_url, greeting=None, stream_params=call_meta)
         return Response(content=xml, media_type="application/xml")
 
     @app.websocket("/twilio/media-stream")

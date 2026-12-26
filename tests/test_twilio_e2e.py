@@ -57,7 +57,9 @@ def test_twilio_voice_and_sms_e2e_behind_proxy(monkeypatch):
         good_voice = _signed_headers(public_voice, voice_params)
         rv = client.post("/twilio/voice", content=urlencode(voice_params), headers=good_voice)
         assert rv.status_code == 200
-        assert "<Connect><Stream url=\"wss://app.example.test/twilio/media-stream\"/></Connect>" in rv.text
+        assert '<Connect><Stream url="wss://app.example.test/twilio/media-stream">' in rv.text
+        assert '<Parameter name="From" value="+15555550100"/>' in rv.text
+        assert '<Parameter name="CallSid" value="CA00000000000000000000000000000001"/>' in rv.text
 
         # 4. Valid Twilio HMAC signature on SMS webhook must return 200 XML.
         good_sms = _signed_headers(public_sms, sms_params)
@@ -119,3 +121,40 @@ def test_twilio_media_stream_buffers_mulaw_into_wav_and_replies():
     wav_bytes, mime = captured[0]
     assert mime == "audio/wav"
     assert wav_bytes[:4] == b"RIFF" and wav_bytes[8:12] == b"WAVE"
+
+
+def test_twilio_voice_forwards_pre_pickup_call_metadata_parameters():
+    from outsides.face.twilio import extract_call_metadata
+    auth_token = "test-twilio-token"
+    app = create_face_app(twilio_auth_token=auth_token)
+    url = "https://app.example/twilio/voice"
+    params = {
+        "CallSid": "CA-META-1",
+        "From": "+13235550199",
+        "To": "+13233130132",
+        "FromCity": "LOS ANGELES",
+        "FromState": "CA",
+        "FromCountry": "US",
+        "StirVerstat": "TN-Validation-Passed-A",
+        "IgnoredSecret": "should-not-forward",
+    }
+    meta = extract_call_metadata(params)
+    assert "IgnoredSecret" not in meta
+    assert meta["StirVerstat"] == "TN-Validation-Passed-A"
+    assert meta["FromCity"] == "LOS ANGELES"
+
+    sig = compute_twilio_signature(url, params, auth_token)
+    with TestClient(app) as tc:
+        resp = tc.post(
+            "/twilio/voice",
+            data=params,
+            headers={
+                "Host": "app.example",
+                "X-Forwarded-Proto": "https",
+                "X-Twilio-Signature": sig,
+            },
+        )
+    assert resp.status_code == 200
+    assert '<Parameter name="StirVerstat" value="TN-Validation-Passed-A"/>' in resp.text
+    assert '<Parameter name="From" value="+13235550199"/>' in resp.text
+    assert "IgnoredSecret" not in resp.text
