@@ -105,6 +105,25 @@ def build_voice_twiml(
     )
 
 
+def _load_twilio_voice_config() -> dict[str, int]:
+    """Load explicit Twilio Media Streams audio thresholds from `beings/face/runtime.json`."""
+    import runtime_config
+    cfg = runtime_config.being("face").get("twilio_voice")
+    if not isinstance(cfg, dict):
+        raise ValueError("beings/face/runtime.json missing 'twilio_voice' object")
+    keys = (
+        "speech_rms_threshold",
+        "barge_in_rms_threshold",
+        "barge_in_chunks_needed",
+        "silence_chunks_to_flush",
+        "max_utterance_seconds",
+    )
+    missing = [k for k in keys if k not in cfg]
+    if missing:
+        raise ValueError(f"beings/face/runtime.json twilio_voice missing required keys: {missing}")
+    return {k: int(cfg[k]) for k in keys}
+
+
 async def handle_media_stream(
     websocket: WebSocket,
     *,
@@ -114,19 +133,22 @@ async def handle_media_stream(
 ) -> None:
     """Handle Twilio Media Streams WebSocket lifecycle: connected, start, media, mark, stop."""
     await websocket.accept()
+    voice_cfg = _load_twilio_voice_config()
     call_metadata: dict[str, str] = {}
     stream_sid: str | None = None
     is_elevenlabs = getattr(pipeline, "mode", None) == "elevenlabs"
     utterance = bytearray()
     speech_started = False
     silence_chunks = 0
-    speech_rms_threshold = 400
-    barge_in_rms_threshold = 900
-    barge_in_chunks_needed = 3  # ~60ms sustained speech triggers instant cut-off
+    speech_rms_threshold = voice_cfg["speech_rms_threshold"]
+    barge_in_rms_threshold = voice_cfg["barge_in_rms_threshold"]
+    barge_in_chunks_needed = voice_cfg["barge_in_chunks_needed"]
     barge_in_streak = 0
     playing_until = 0.0
-    silence_chunks_to_flush = 45  # ~900ms of silence at 20ms Twilio frames
-    max_utterance_bytes = 8000 * 15  # 15s max utterance safety cap
+    mark_seq = 0
+    pending_marks: set[str] = set()
+    silence_chunks_to_flush = voice_cfg["silence_chunks_to_flush"]
+    max_utterance_bytes = 8000 * voice_cfg["max_utterance_seconds"]
     session_info = (
         await pipeline.start_session(output_format="ulaw_8000")
         if is_elevenlabs
@@ -178,10 +200,11 @@ async def handle_media_stream(
                     continue
                 pcm_chunk = audioop.ulaw2lin(raw, 2)
                 rms = audioop.rms(pcm_chunk, 2)
-                if rms >= barge_in_rms_threshold and time.monotonic() < playing_until:
+                if rms >= barge_in_rms_threshold and (bool(pending_marks) or time.monotonic() < playing_until):
                     barge_in_streak += 1
                     if barge_in_streak >= barge_in_chunks_needed:
                         await websocket.send_json({"event": "clear", "streamSid": stream_sid})
+                        pending_marks.clear()
                         playing_until = 0.0
                         barge_in_streak = 0
                 else:
@@ -215,8 +238,15 @@ async def handle_media_stream(
                             playing_until = time.monotonic() + (len(base64.b64decode(turn.audio_b64)) / 8000.0)
                     except Exception as exc:
                         log.warning("twilio utterance failed (%s): %s", type(exc).__name__, exc)
+            elif ev == "mark":
+                mark_name = str((msg.get("mark") or {}).get("name") or "")
+                pending_marks.discard(mark_name)
+                if not pending_marks:
+                    playing_until = 0.0
             elif ev == "barge_in":
                 await websocket.send_json({"event": "clear", "streamSid": stream_sid})
+                pending_marks.clear()
+                playing_until = 0.0
             elif ev == "stop":
                 break
     except WebSocketDisconnect:
