@@ -159,6 +159,7 @@ def test_openapi_documents_routes_models_and_problem_types():
         '/v1/credentials/{name}', '/v1/credentials', '/v1/credentials/{name}/releases', '/v1/outside/action-requests', '/v1/outside/action-requests/{request_id}/decision', '/v1/outside/actions', '/v1/beings/{being}/outside-state',
         '/v1/owner/factory-reset', '/v1/owner/memory/{kind}', '/v1/owner/memory/{kind}/{item_id}', '/v1/owner/export', '/v1/owner/import', '/v1/owner/pairing-qr',
         '/v1/owner/checkpoints', '/v1/owner/checkpoints/{label}/restore',
+        '/v1/owner/inference', '/v1/owner/inference/active', '/v1/owner/inference/{provider}/key',
         '/v1/connectors', '/v1/connectors/{connector_id}/connect', '/v1/connectors/{connector_id}/disconnect', '/me/{connector_id}/callback',
         '/v1/soma/observations', '/v1/soma/state',
         '/v1/witness/records', '/v1/witness/disclose', '/v1/witness/pinch', '/v1/witness/receipts', '/v1/witness/artifacts'} | {

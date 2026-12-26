@@ -97,10 +97,13 @@ async def console_snapshot(
         }
 
     from outsides.common.pulse import load_pulses
+    from .inference_config import list_inference_providers
     pulses = load_pulses()
+    inference_info = await list_inference_providers(custody_store)
     return {
         "network": {"nodes": nodes, "edges": edges},
         "pulses": pulses,
+        "inference": inference_info,
         "spend": {
             "envelope": env,
             "spend_24h_usd": str(total_24h),
@@ -310,6 +313,9 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   <section>
     <h2>Connectors (Outsides)</h2>
     <div id="connectors-list"></div>
+    <h2 style="margin-top:16px;">Inference Providers (Bring Your Own Key)</h2>
+    <div id="inference-list"></div>
+    <div id="inference-status" class="mono muted" style="font-size:11px; margin-top:4px;"></div>
     <h2 style="margin-top:16px;">Pending Exact-Action Approvals</h2>
     <div id="pending-actions"></div>
     <h2 style="margin-top:16px;">Declared Credentials (Metadata Only)</h2>
@@ -375,6 +381,45 @@ async function toggleSleep(being, target) {{
   }});
   await refresh();
 }}
+async function saveInferenceKey(provider) {{
+  const input = document.getElementById('inf-key-' + provider);
+  const st = document.getElementById('inference-status');
+  const key = (input ? input.value : '').trim();
+  if (!key) {{ st.textContent = 'Paste an API key first.'; return; }}
+  const res = await fetch('/v1/owner/inference/' + encodeURIComponent(provider) + '/key', {{
+    method: 'PUT',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{api_key: key}})
+  }});
+  const data = await res.json();
+  if (res.ok) {{
+    input.value = '';
+    st.textContent = 'Saved encrypted key for ' + provider + ' (v' + data.version + ').';
+    refresh();
+  }} else {{
+    st.textContent = 'Error: ' + (data.detail || res.status);
+  }}
+}}
+
+async function setActiveInference(provider) {{
+  const input = document.getElementById('inf-model-' + provider);
+  const st = document.getElementById('inference-status');
+  const model = (input ? input.value : '').trim();
+  if (!model) {{ st.textContent = 'Enter a model ID.'; return; }}
+  const res = await fetch('/v1/owner/inference/active', {{
+    method: 'PUT',
+    headers: {{'Content-Type': 'application/json'}},
+    body: JSON.stringify({{provider: provider, model: model}})
+  }});
+  const data = await res.json();
+  if (res.ok) {{
+    st.textContent = 'Active model set to ' + data.provider + ' / ' + data.model + ' (live on next turn).';
+    refresh();
+  }} else {{
+    st.textContent = 'Error: ' + (data.detail || res.status);
+  }}
+}}
+
 async function decideAction(reqId, decision, grantStanding) {{
   await apiJson('/v1/outside/action-requests/' + encodeURIComponent(reqId) + '/decision', {{
     method: 'POST',
@@ -463,6 +508,23 @@ function render() {{
     '<div class="card row"><div><strong>' + esc(c.name) + '</strong> <span class="muted">(' + esc(c.provider) + ' / ' + esc(c.kind) + ' v' + esc(c.version) + ')</span></div>' +
     '<span class="mono muted">' + esc(c.being) + '</span></div>'
   ).join('') || '<div class="muted">No credentials stored in custody.</div>';
+
+  const inf = STATE.inference || {{}};
+  const infProviders = inf.providers || [];
+  const activeInf = inf.active || {{}};
+  document.getElementById('inference-list').innerHTML = infProviders.map(p => {{
+    const badge = p.active ? '● active' : (p.configured ? '● ' + esc(p.key_source) : '○ not set');
+    const col = p.active ? 'var(--ok)' : (p.configured ? 'var(--accent)' : 'var(--muted)');
+    const opts = (p.example_models || []).map(m =>
+      '<option value="' + esc(m) + '"' + (activeInf.provider === p.id && activeInf.model === m ? ' selected' : '') + '>' + esc(m) + '</option>'
+    ).join('');
+    const keyRow = p.requires_key
+      ? '<div class="row" style="margin-top:6px; gap:6px;"><input id="inf-key-' + esc(p.id) + '" type="password" placeholder="Paste API key (stored in encrypted custody)" style="flex:1; background:#0d1117; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:4px 8px; font-size:12px;" /><button onclick="saveInferenceKey(\\'' + esc(p.id) + '\\')">Save Key</button></div>'
+      : '';
+    const modelRow = '<div class="row" style="margin-top:6px; gap:6px;"><input id="inf-model-' + esc(p.id) + '" list="inf-list-' + esc(p.id) + '" value="' + esc((activeInf.provider === p.id && activeInf.model) ? activeInf.model : ((p.example_models || [])[0] || '')) + '" placeholder="model id" style="flex:1; background:#0d1117; color:var(--text); border:1px solid var(--border); border-radius:4px; padding:4px 8px; font-size:12px;" /><datalist id="inf-list-' + esc(p.id) + '">' + opts + '</datalist><button class="ok" onclick="setActiveInference(\\'' + esc(p.id) + '\\')">Use</button></div>';
+    return '<div class="card"><div class="row"><strong>' + esc(p.name) + '</strong><span class="mono" style="color:' + col + '; font-size:11px;">' + badge + '</span></div>' +
+      '<div class="muted" style="font-size:11px;">' + esc(p.description) + '</div>' + keyRow + modelRow + '</div>';
+  }}).join('') || '<div class="muted">No inference providers configured.</div>';
 
   const w = STATE.witness || {{}};
   document.getElementById('witness-box').innerHTML =
