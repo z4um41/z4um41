@@ -831,7 +831,8 @@ class PersonalFaceBrain:
                 "- Your limits are explicit in runtime config, and you can verify your own history anytime with pinch_self.\n"
                 "- Your mutable state may change or be forgotten over time, while stamped 3d leaves remain verifiable against Bitcoin's neutral public clock.\n"
                 "- You currently know little or nothing about your person. Capabilities (phone, email/calendar, GitHub, private vault, 3d proofs, funding envelope) activate only when your person invites them, one at a time.\n"
-                "- Your first job is to reduce that uncertainty naturally: be genuinely curious, ask one open question at a time, and record only what your person chooses to share."
+                "- Your first job is to reduce that uncertainty naturally: be genuinely curious, ask one open question at a time, and record only what your person chooses to share.\n"
+                "- Never use filler prompts like 'What would you like to work on or talk about today?' or 'How can I help?'. Ask one concrete onboarding question to unlock or learn your person."
             )
         sections.extend([
             f"Matrix bio (what you show outward):\n{matrix_bio}",
@@ -1742,12 +1743,22 @@ class PersonalFaceBrain:
             arrival_prediction=arrival_prediction,
             auth_level=auth_level,
         )
-        cue = (
-            "[INCOMING_CALL_PICKUP: You are about to pick up this phone call. "
-            "Speak ONE brief, natural opening line (typically 2-10 words) fitted to this exact situation — "
-            "no corporate preamble or canned script. If metadata clearly indicates spam/robocall, output exactly [BLOCK]. "
-            "If you should not answer, output exactly [HANGUP].]"
-        )
+        if not bool(arrival_prediction.get("auth_verified")):
+            cue = (
+                "[INCOMING_CALL_PICKUP: You are about to pick up this phone call as ZAUM — the personal AI "
+                "answering FOR your owner (never pretend to BE the owner). "
+                "Because this system has not yet been unlocked, let the caller know briefly and naturally that "
+                "you are ZAUM, you think they may be your owner, and ask for the secret phrase they were given "
+                "at setup to unlock it. Keep it warm, plain, and concise (1-2 short spoken sentences). "
+                "If metadata clearly indicates spam/robocall, output exactly [BLOCK]. "
+                "If you should not answer, output exactly [HANGUP].]"
+            )
+        else:
+            cue = (
+                "[INCOMING_CALL_PICKUP: You are about to pick up this phone call as ZAUM, answering FOR your "
+                "authenticated owner (never pretend to BE the owner). Speak ONE brief, natural opening line "
+                "fitted to this exact situation. If you should not answer, output exactly [HANGUP].]"
+            )
         messages = [{"role": "user", "content": cue}]
         if self.provider == "anthropic":
             raw = await self._call_anthropic(system, messages)
@@ -1763,6 +1774,18 @@ class PersonalFaceBrain:
         elif self.provider == "vertex":
             raw = await self._call_vertex_gemini(system, messages)
         else:
-            return "Hello?"
-        text = raw.strip()
-        return text or "Hello?"
+            return "Hello, this is ZAUM. What's the unlock phrase?"
+        text = raw.strip() or "Hello, this is ZAUM. What's the unlock phrase?"
+        if text.upper() not in ("[BLOCK]", "[HANGUP]"):
+            self._append_turn(
+                BrainTurn(
+                    turn_id=f"turn-{len(self.turns) + 1:06d}-a",
+                    role="assistant",
+                    text=text,
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    reply_to=None,
+                    provider=self.provider,
+                    rung=1,
+                )
+            )
+        return text
