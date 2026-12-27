@@ -53,6 +53,7 @@ beings/**
 !beings/gemel/*.json
 !beings/face/
 !beings/face/*.json
+!beings/experiments.json
 !tools/
 tools/**
 !tools/e2e/

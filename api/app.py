@@ -897,6 +897,38 @@ def create_app(*, startup=lifespan):
         except ValueError as exc:
             raise Failure(422, 'inference-config', str(exc)) from None
 
+    @app.get('/v1/owner/experiments', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_list_experiments(request: Request, result: Response):
+        """Return overlapping experiments with real per-variant and overall metrics."""
+        require(request, 'owner')
+        from .experiments import summarize_experiments
+        data = await asyncio.to_thread(
+            summarize_experiments,
+            memory_dir=os.environ.get('ZAUM_FACE_MEMORY_DIR', '/data/face_memory'),
+        )
+        result.headers['Cache-Control'] = 'no-store'
+        return data
+
+    @app.put('/v1/owner/experiments/{experiment_id}', response_model=dict, dependencies=[Depends(principal)])
+    async def owner_update_experiment(experiment_id: str, request: Request):
+        """Pause, resume, or conclude an overlapping experiment."""
+        require(request, 'owner')
+        from .experiments import set_experiment_status
+        body = await request.json()
+        try:
+            updated = await asyncio.to_thread(
+                set_experiment_status,
+                experiment_id,
+                str(body.get('status') or ''),
+                memory_dir=os.environ.get('ZAUM_FACE_MEMORY_DIR', '/data/face_memory'),
+            )
+            event('owner-experiment-updated', status=200, experiment_id=experiment_id, state=updated['status'])
+            return updated
+        except KeyError as exc:
+            raise Failure(404, 'experiment-not-found', str(exc)) from None
+        except ValueError as exc:
+            raise Failure(422, 'experiment-status', str(exc)) from None
+
     @app.put('/v1/owner/inference/{provider}/key', response_model=dict, dependencies=[Depends(principal)])
     async def owner_set_inference_key(provider: str, request: Request):
         """Store a BYO inference API key encrypted in CustodyStore (never written plaintext)."""
