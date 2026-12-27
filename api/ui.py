@@ -248,54 +248,254 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
 <title>ZAUM Owner Console</title>
 <style>
   :root {{
-    --bg: #0b0e14; --panel: #131822; --border: #232c3d; --text: #e6edf3;
-    --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+    --bg: #f3f1ea;
+    --panel: #faf9f5;
+    --ink: #111110;
+    --border: #111110;
+    --rule: #c9c5ba;
+    --text: #111110;
+    --muted: #5a5852;
+    --accent: #ff3b00;
+    --ok: #007a3d;
+    --warn: #b36b00;
+    --bad: #c41e1e;
+    --signal: #ffe600;
   }}
-  * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-          background: var(--bg); color: var(--text); line-height: 1.45; }}
-  header {{ display: flex; justify-content: space-between; align-items: center; padding: 14px 20px;
-            border-bottom: 1px solid var(--border); background: #0f141d; position: sticky; top: 0; z-index: 10; }}
-  .brand {{ font-weight: 700; letter-spacing: 0.08em; font-size: 14px; color: var(--accent); }}
-  .spend-bar {{ display: flex; gap: 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }}
-  .pill {{ padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); }}
-  main {{ display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; padding: 18px 20px; max-width: 1400px; margin: 0 auto; }}
-  @media (max-width: 960px) {{ main {{ grid-template-columns: 1fr; }} }}
-  section {{ background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }}
-  h2 {{ margin: 0 0 12px 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }}
-  .card {{ border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: #0e131b; }}
-  .row {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }}
-  button {{ cursor: pointer; border-radius: 6px; border: 1px solid var(--border); background: #1c2432;
-            color: var(--text); padding: 6px 10px; font-size: 12px; font-weight: 600; }}
-  button.ok {{ border-color: #264f36; background: #142c1d; color: var(--ok); }}
-  button.warn {{ border-color: #5c4514; background: #2d220a; color: var(--warn); }}
-  button.bad {{ border-color: #5c2222; background: #2d1111; color: var(--bad); }}
-  code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #c9d1d9; }}
-  svg#network-svg {{ width: 100%; height: 260px; background: #0a0d13; border: 1px solid var(--border); border-radius: 8px; }}
+  * {{ box-sizing: border-box; border-radius: 0; }}
+  body {{
+    margin: 0;
+    font-family: "Helvetica Neue", Helvetica, Inter, ui-sans-serif, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }}
+  header {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 24px;
+    border-bottom: 2px solid var(--border);
+    background: var(--bg);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    flex-wrap: wrap;
+  }}
+  .brand {{
+    font-weight: 900;
+    letter-spacing: -0.04em;
+    font-size: 22px;
+    line-height: 1;
+    color: var(--ink);
+  }}
+  .brand span {{ color: var(--accent); }}
+  .spend-bar {{
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }}
+  .pill {{
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+  }}
+  nav.tabs {{
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    padding: 0 24px;
+    overflow-x: auto;
+    position: sticky;
+    top: 52px;
+    z-index: 15;
+  }}
+  nav.tabs button {{
+    border: 0;
+    border-right: 1px solid var(--rule);
+    background: transparent;
+    color: var(--muted);
+    padding: 12px 18px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    white-space: nowrap;
+  }}
+  nav.tabs button:hover {{ color: var(--ink); background: #eae7de; }}
+  nav.tabs button.active {{
+    background: var(--ink);
+    color: var(--bg);
+    border-right-color: var(--ink);
+  }}
+  nav.tabs button.active .idx {{ color: var(--accent); }}
+  .idx {{ opacity: 0.6; margin-right: 6px; }}
+  main {{
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 28px 24px 64px;
+  }}
+  .view {{ display: none; }}
+  .view.active {{ display: block; }}
+  .grid-2 {{
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 24px;
+    align-items: start;
+  }}
+  @media (max-width: 900px) {{ .grid-2 {{ grid-template-columns: 1fr; }} }}
+  section {{
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 20px;
+  }}
+  h2 {{
+    margin: 0 0 14px 0;
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    color: var(--ink);
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+  }}
+  .monument {{
+    font-size: clamp(28px, 4vw, 48px);
+    font-weight: 900;
+    letter-spacing: -0.045em;
+    line-height: 0.98;
+    margin: 0 0 10px 0;
+  }}
+  .card {{
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--ink);
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    background: #fff;
+  }}
+  .row {{
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }}
+  button {{
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--ink);
+    padding: 7px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }}
+  button:hover {{ background: var(--ink); color: var(--bg); }}
+  button.ok {{ background: var(--accent); border-color: var(--accent); color: #fff; }}
+  button.ok:hover {{ background: var(--ink); border-color: var(--ink); color: #fff; }}
+  button.warn {{ background: var(--signal); border-color: var(--border); color: var(--ink); }}
+  button.bad {{ background: var(--bad); border-color: var(--bad); color: #fff; }}
+  input[type=text], input[type=password], input:not([type]) {{
+    background: #fff !important;
+    color: var(--ink) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 0 !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+  }}
+  code {{
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: var(--ink);
+  }}
+  svg#network-svg {{
+    width: 100%;
+    height: 260px;
+    background: #111110;
+    border: 1px solid var(--border);
+  }}
   .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }}
   .muted {{ color: var(--muted); font-size: 12px; }}
-  .modal-backdrop {{ display: none; position: fixed; inset: 0; background: rgba(5, 7, 11, 0.78);
-                     backdrop-filter: blur(6px); z-index: 50; align-items: center; justify-content: center; padding: 20px; }}
+  #admin-chat-log {{
+    min-height: 360px;
+    max-height: 58vh;
+    overflow-y: auto;
+    border: 0;
+    border-top: 2px solid var(--border);
+    border-bottom: 2px solid var(--border);
+    padding: 20px 4px;
+    background: transparent;
+    margin-bottom: 14px;
+    font-size: 17px;
+    line-height: 1.5;
+  }}
+  #admin-chat-input {{
+    flex: 1;
+    padding: 14px 16px;
+    font-size: 16px;
+    font-family: "Helvetica Neue", Helvetica, Inter, sans-serif;
+  }}
+  #admin-chat-send {{
+    padding: 14px 24px;
+    font-size: 12px;
+  }}
+  .talk-shell {{
+    max-width: 820px;
+    margin: 0 auto;
+  }}
+  .modal-backdrop {{
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(17, 17, 16, 0.85);
+    z-index: 50;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }}
   .modal-backdrop.open {{ display: flex; }}
-  .modal {{ background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-            max-width: 380px; width: 100%; padding: 20px; text-align: center; }}
-  .qr-frame {{ display: inline-block; background: #fff; padding: 12px; border-radius: 12px; margin: 14px 0; }}
+  .modal {{
+    background: var(--bg);
+    border: 2px solid var(--border);
+    max-width: 400px;
+    width: 100%;
+    padding: 24px;
+    text-align: center;
+  }}
+  .qr-frame {{ display: inline-block; background: #fff; border: 1px solid var(--border); padding: 12px; margin: 14px 0; }}
   .qr-frame svg {{ display: block; width: 220px; height: 220px; }}
 </style>
 </head>
 <body>
 <header>
-  <div class="brand">ZAUM // OWNER CONSOLE</div>
-  <div id="spend-bar" class="spend-bar">Loading spend...</div>
-  <div>
-    <button id="pair-qr-btn">Pair Phone (QR)</button>
-    <button id="refresh-btn">Refresh</button>
-    <button id="export-btn" class="ok">Export Sovereignty Kit</button>
+  <div class="brand">ZAUM<span>.</span></div>
+  <div id="spend-bar" class="spend-bar">LOADING&hellip;</div>
+  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+    <button id="pair-qr-btn">Pair QR</button>
+    <button id="refresh-btn">Sync</button>
+    <button id="export-btn" class="ok">Export Kit</button>
   </div>
 </header>
+<nav class="tabs" role="tablist">
+  <button class="active" data-tab="talk"><span class="idx">01</span>Talk</button>
+  <button data-tab="connect"><span class="idx">02</span>Connect</button>
+  <button data-tab="models"><span class="idx">03</span>Models</button>
+  <button data-tab="witness"><span class="idx">04</span>3d / Witness</button>
+  <button data-tab="telemetry"><span class="idx">05</span>Telemetry</button>
+</nav>
 <div id="qr-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qr-title">
   <div class="modal">
-    <h2 id="qr-title" style="margin-bottom:6px;">Pair Mobile App</h2>
+    <h2 id="qr-title">Pair Mobile App</h2>
     <div class="muted">Open ZAUM on iOS &rarr; <strong>Scan QR Code</strong></div>
     <div id="qr-frame" class="qr-frame">Loading...</div>
     <div id="qr-meta" class="mono muted" style="word-break:break-all; margin-bottom:12px;"></div>
@@ -304,60 +504,81 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   </div>
 </div>
 <main>
-  <section>
-    <h2>Being Network &amp; Sleep Boundaries</h2>
-    <svg id="network-svg" viewBox="0 0 640 260"></svg>
-    <div id="beings-list" style="margin-top:12px;"></div>
-  </section>
-
-  <section>
-    <h2>Connectors (Outsides)</h2>
-    <div id="connectors-list"></div>
-    <h2 style="margin-top:16px;">Inference Providers (Bring Your Own Key)</h2>
-    <div id="inference-list"></div>
-    <div id="inference-status" class="mono muted" style="font-size:11px; margin-top:4px;"></div>
-    <h2 style="margin-top:16px;">Pending Exact-Action Approvals</h2>
-    <div id="pending-actions"></div>
-    <h2 style="margin-top:16px;">Declared Credentials (Metadata Only)</h2>
-    <div id="credentials-list"></div>
-  </section>
-
-  <section>
-    <h2>3d, the witness</h2>
-    <div id="witness-box"></div>
-    <div style="margin-top:8px;">
-      <button id="pinch-btn" class="ok">Pinch Self (Verify 3d)</button>
+  <div id="view-talk" class="view active">
+    <div class="talk-shell">
+      <div class="row" style="align-items:baseline; margin-bottom:18px;">
+        <h1 class="monument">TALK<span style="color:var(--accent);">/</span></h1>
+        <div id="face-drawer"></div>
+      </div>
+      <div id="admin-chat-log"></div>
+      <div style="display:flex; gap:0;">
+        <input id="admin-chat-input" type="text" placeholder="Speak or write to your ZAUM&hellip;" />
+        <button id="admin-chat-send" class="ok">Send</button>
+      </div>
+      <div id="admin-readiness" style="margin-top:14px;"></div>
     </div>
-    <div id="pinch-result" style="margin-top:8px;"></div>
-    <h2 style="margin-top:16px;">Live Pulses (zaum.pulse/v1)</h2>
-    <div id="pulses-list"></div>
-    <h2 style="margin-top:16px;">Voice &amp; Web Face</h2>
-    <div id="face-drawer"></div>
-  </section>
+  </div>
 
-  <section>
-    <h2>Recent Outside Receipts</h2>
-    <div id="receipts-list"></div>
-  </section>
+  <div id="view-connect" class="view">
+    <div class="grid-2">
+      <section>
+        <h2>02 / Connectors (Outsides)</h2>
+        <div id="connectors-list"></div>
+      </section>
+      <section>
+        <h2>Declared Credentials (Metadata Only)</h2>
+        <div id="credentials-list"></div>
+        <h2 style="margin-top:20px;">Pending Exact-Action Approvals</h2>
+        <div id="pending-actions"></div>
+      </section>
+    </div>
+  </div>
 
-  <section style="grid-column: 1 / -1;">
-    <h2>On-Page Chat &amp; Live Diagnostics</h2>
-    <div style="display:grid; grid-template-columns: 1fr 1.4fr; gap:16px; align-items:start;">
-      <div>
-        <div id="admin-chat-log" class="card" style="max-height:360px; overflow-y:auto; margin-bottom:8px;"></div>
-        <div style="display:flex; gap:8px;">
-          <input id="admin-chat-input" type="text" placeholder="Message the system directly..." style="flex:1; background:#0d1117; color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px 10px; font-size:13px;" />
-          <button id="admin-chat-send" class="ok">Send</button>
+  <div id="view-models" class="view">
+    <section>
+      <h2>03 / Inference Providers (Bring Your Own Key)</h2>
+      <div id="inference-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px;"></div>
+      <div id="inference-status" class="mono muted" style="margin-top:10px;"></div>
+    </section>
+  </div>
+
+  <div id="view-witness" class="view">
+    <div class="grid-2">
+      <section>
+        <h2>04 / 3d, the witness (&#1506;&#1461;&#1491;, ed)</h2>
+        <p class="muted" style="margin-top:0;">Bitcoin is used strictly as a neutral public clock&mdash;never as currency or on-chain data storage.</p>
+        <div id="witness-box"></div>
+        <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="pinch-btn" class="ok">Pinch Self (Verify 3d)</button>
         </div>
-        <div id="admin-readiness" style="margin-top:12px;"></div>
-      </div>
-      <div>
-        <div id="trace-summary" class="spend-bar" style="margin-bottom:10px;">Loading traces...</div>
-        <div id="issues-list" style="margin-bottom:10px;"></div>
-        <div id="traces-list" style="max-height:460px; overflow-y:auto;"></div>
-      </div>
+        <div id="pinch-result" style="margin-top:12px;"></div>
+      </section>
+      <section>
+        <h2>Recent Outside Receipts</h2>
+        <div id="receipts-list"></div>
+      </section>
     </div>
-  </section>
+  </div>
+
+  <div id="view-telemetry" class="view">
+    <div class="grid-2">
+      <section>
+        <h2>Being Network &amp; Boundaries</h2>
+        <svg id="network-svg" viewBox="0 0 640 260"></svg>
+        <div id="beings-list" style="margin-top:14px;"></div>
+      </section>
+      <section>
+        <h2>Live Pulses (zaum.pulse/v1)</h2>
+        <div id="pulses-list"></div>
+      </section>
+    </div>
+    <section style="margin-top:24px;">
+      <h2>Full Untruncated Traces</h2>
+      <div id="trace-summary" class="spend-bar" style="margin-bottom:12px;">Loading traces...</div>
+      <div id="issues-list" style="margin-bottom:12px;"></div>
+      <div id="traces-list" style="max-height:480px; overflow-y:auto;"></div>
+    </section>
+  </div>
 </main>
 <script>
 let STATE = {initial_json};
@@ -670,6 +891,13 @@ document.getElementById('admin-chat-input').addEventListener('keydown', (e) => {
 document.getElementById('pair-qr-btn').addEventListener('click', showPairingQr);
 document.getElementById('qr-close-btn').addEventListener('click', () => document.getElementById('qr-modal').classList.remove('open'));
 document.getElementById('qr-modal').addEventListener('click', (e) => {{ if (e.target.id === 'qr-modal') e.target.classList.remove('open'); }});
+document.querySelectorAll('nav.tabs button[data-tab]').forEach(btn => {{
+  btn.addEventListener('click', () => {{
+    const target = btn.getAttribute('data-tab');
+    document.querySelectorAll('nav.tabs button[data-tab]').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + target));
+  }});
+}});
 document.getElementById('refresh-btn').addEventListener('click', () => {{ refresh(); loadTraces(); }});
 document.getElementById('export-btn').addEventListener('click', exportKit);
 if (STATE) {{ render(); }} else {{ refresh(); }}
