@@ -1699,3 +1699,50 @@ class PersonalFaceBrain:
                 "tool": resolution.tool_result.tool if resolution.tool_result else None,
             },
         )
+
+    async def compose_pickup_greeting(
+        self,
+        *,
+        arrival_prediction: Mapping[str, Any],
+        call_metadata: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Ask the live model for one natural, situation-aware opening line (or [HANGUP]/[BLOCK])."""
+        self._maybe_reload_model_config()
+        meta = dict(call_metadata or {})
+        tier = str(arrival_prediction.get("predicted_caller_tier") or "unknown")
+        conf = float(arrival_prediction.get("confidence") or 0.0)
+        signals = arrival_prediction.get("signals") or {}
+        topics = arrival_prediction.get("predicted_topics") or []
+        label = arrival_prediction.get("predicted_caller_label")
+        sa = self.situational_awareness(arrival_context=meta)
+        local_clock = sa.get("current_time_local") or sa["current_time_utc"]
+        system = (
+            "You are about to pick up an incoming phone call for your owner. "
+            "Speak ONE brief, completely natural opening line (typically 2-10 words) fitted to this exact situation — "
+            "no corporate preamble, no 'Hi, I am your AI assistant', no canned script. "
+            "Until the caller is authenticated, NEVER reveal private owner details, emails, location, or secrets. "
+            "If the metadata strongly indicates spam/robocall, output exactly [BLOCK]. "
+            "If you should not answer, output exactly [HANGUP].\n"
+            f"Local time: {local_clock}\n"
+            f"Caller metadata: {json.dumps(meta, ensure_ascii=False)}\n"
+            f"Prediction: tier={tier}, confidence={conf:.2f}, label={label or 'none'}, "
+            f"signals={json.dumps(signals)}, safe_topics={json.dumps(topics)}"
+        )
+        messages = [{"role": "user", "content": "[INCOMING_CALL_PICKUP]"}]
+        if self.provider == "anthropic":
+            raw = await self._call_anthropic(system, messages)
+        elif self.provider == "openai":
+            raw = await self._call_openai_compat(OPENAI_CHAT_URL, system, messages)
+        elif self.provider == "openrouter":
+            raw = await self._call_openai_compat(OPENROUTER_CHAT_URL, system, messages)
+        elif self.provider == "huggingface":
+            raw = await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, messages)
+        elif self.provider == "ollama":
+            base = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
+            raw = await self._call_openai_compat(f"{base}/v1/chat/completions", system, messages)
+        elif self.provider == "vertex":
+            raw = await self._call_vertex_gemini(system, messages)
+        else:
+            return "Hello?"
+        text = raw.strip()
+        return text or "Hello?"
