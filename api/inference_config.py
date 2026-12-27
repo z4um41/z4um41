@@ -79,10 +79,72 @@ INFERENCE_PROVIDERS: dict[str, InferenceProviderSpec] = {
         custody_name=None,
         example_models=(
             "qwen2.5:7b",
-            "llama3.2",
+            "qwen2.5:3b",
+            "llama3.2:3b",
+            "deepseek-r1:8b",
+        ),
+    ),
+    "vertex": InferenceProviderSpec(
+        id="vertex",
+        name="Google Vertex AI (Keyless)",
+        description="Gemini via GCP Workload Identity / metadata server token (zero static API key)",
+        env_key=None,
+        custody_name=None,
+        example_models=(
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
         ),
     ),
 }
+
+LOCAL_HARDWARE_TIERS: tuple[dict[str, str], ...] = (
+    {"model": "qwen2.5:3b", "min_ram": "4 GB RAM (2 GB VRAM)", "notes": "Fastest starter; runs on nearly any laptop"},
+    {"model": "llama3.2:3b", "min_ram": "4 GB RAM (2 GB VRAM)", "notes": "Lightweight conversational baseline"},
+    {"model": "qwen2.5:7b", "min_ram": "8–16 GB RAM (6 GB VRAM)", "notes": "Recommended default local model"},
+    {"model": "deepseek-r1:8b", "min_ram": "8–16 GB RAM (6 GB VRAM)", "notes": "Strong local reasoning"},
+)
+
+
+def recommend_initial_inference(
+    providers: list[dict[str, Any]],
+    *,
+    vertex_project_set: bool = False,
+    ollama_reachable: bool = False,
+) -> dict[str, Any]:
+    """Deterministically recommend initial provider/model from what is actually connected."""
+    by_id = {p["id"]: p for p in providers}
+    if vertex_project_set:
+        return {
+            "selected": {"provider": "vertex", "model": "gemini-2.5-flash", "reason": "Keyless GCP metadata identity detected"},
+            "suggestions": [],
+            "local_hardware_tiers": list(LOCAL_HARDWARE_TIERS),
+        }
+    if ollama_reachable:
+        return {
+            "selected": {"provider": "ollama", "model": "qwen2.5:7b", "reason": "Local Ollama server reachable; zero API key needed"},
+            "suggestions": [],
+            "local_hardware_tiers": list(LOCAL_HARDWARE_TIERS),
+        }
+    for pid, default_model, reason in (
+        ("openrouter", "google/gemini-2.5-flash", "Connected OpenRouter unlocks Gemini, DeepSeek, Kimi, Qwen, Claude, and GPT"),
+        ("huggingface", "Qwen/Qwen2.5-72B-Instruct", "Connected HuggingFace Router"),
+        ("anthropic", "claude-haiku-4-5-20251001", "Connected Anthropic API"),
+        ("openai", "gpt-4.1-mini", "Connected OpenAI API"),
+    ):
+        if by_id.get(pid, {}).get("configured"):
+            return {
+                "selected": {"provider": pid, "model": default_model, "reason": reason},
+                "suggestions": [],
+                "local_hardware_tiers": list(LOCAL_HARDWARE_TIERS),
+            }
+    return {
+        "selected": None,
+        "suggestions": [
+            "Start local with Ollama (zero API keys): `ollama pull qwen2.5:7b` (8–16 GB RAM) or `qwen2.5:3b` (4 GB RAM).",
+            "Or connect OpenRouter via one-click OAuth PKCE for Gemini, DeepSeek, Kimi, and Qwen with one account.",
+        ],
+        "local_hardware_tiers": list(LOCAL_HARDWARE_TIERS),
+    }
 
 
 def _utc_now() -> str:

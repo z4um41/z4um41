@@ -1,0 +1,23 @@
+# Fully local, zero-cloud-key deployment overlay for ZAUM.
+#
+# Usage:
+#   docker compose -f compose.yaml -f deploy/local/compose.local.yaml --profile local-models up -d --build
+#   docker compose -f compose.yaml -f deploy/local/compose.local.yaml --profile local-models exec ollama ollama pull qwen2.5:7b
+#
+# Runs all reasoning locally via Ollama with zero external API keys required.
+
+services:
+  face-outside:
+    environment:
+      ZAUM_FACE_BRAIN: ollama
+      ZAUM_FACE_MODEL: ${ZAUM_FACE_MODEL:-qwen2.5:7b}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      ZAUM_VOICE_PIPELINE: ${ZAUM_VOICE_PIPELINE:-mock}
+    depends_on:
+      zaum-api:
+        condition: service_started
+      ollama:
+        condition: service_started
+
+  ollama:
+    restart: unless-stopped
