@@ -83,6 +83,12 @@ def extract_call_metadata(params: Mapping[str, Any] | None) -> dict[str, str]:
     return out
 
 
+def build_reject_twiml(*, reason: str = "rejected") -> str:
+    """Return TwiML that rejects an incoming call immediately with zero stream/LLM cost."""
+    safe_reason = reason if reason in ("rejected", "busy") else "rejected"
+    return f'<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="{safe_reason}"/></Response>'
+
+
 def build_voice_twiml(
     stream_url: str,
     *,
@@ -169,16 +175,24 @@ async def handle_media_stream(
                 custom = start_obj.get("customParameters")
                 if isinstance(custom, Mapping):
                     call_metadata = extract_call_metadata(custom)
+                from outsides.face.blocked import BlockedNumbersStore
                 from outsides.face.predictor import predict_call_arrival
+                memory_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
+                blocked_store = BlockedNumbersStore(memory_dir)
+                effective_from = call_metadata.get("From") or caller_number or ""
+                if effective_from and blocked_store.is_blocked(effective_from):
+                    log.info("twilio call rejected (blocked number): %s", effective_from)
+                    await websocket.close(code=1000)
+                    return
                 owner_nums = tuple(
                     n.strip()
                     for n in (os.environ.get("ZAUM_OWNER_PHONE_NUMBERS") or "").split(",")
                     if n.strip()
                 )
                 arrival_pred = predict_call_arrival(
-                    call_metadata or {"From": caller_number or ""},
+                    call_metadata or {"From": effective_from},
                     owner_numbers=owner_nums,
-                    memory_dir=os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory"),
+                    memory_dir=memory_dir,
                 )
                 if require_doorman:
                     from outsides.face.doorman import (
@@ -188,7 +202,6 @@ async def handle_media_stream(
                         load_face_doorman_config,
                     )
                     doorman_cfg = load_face_doorman_config()
-                    effective_from = call_metadata.get("From") or caller_number
                     ident = classify_caller(effective_from, DoormanDirectory())
                     ctx = build_doorman_context(ident, doorman_cfg)
                     await websocket.send_json({
@@ -196,17 +209,38 @@ async def handle_media_stream(
                         "auth_tier": ctx["auth_tier"],
                         "greeting": ctx["greeting"],
                         "call_metadata": call_metadata,
+                        "prediction": arrival_pred.to_dict(),
                     })
                     await websocket.close(code=1000)
                     return
-                if session_info.get("audio_b64"):
-                    payload_b64 = session_info["audio_b64"]
+                # Situation-aware model-driven pickup greeting (never canned when brain is attached).
+                brain = getattr(pipeline, "brain", None)
+                pickup_audio_b64 = session_info.get("audio_b64")
+                if brain is not None and hasattr(brain, "compose_pickup_greeting"):
+                    line = (
+                        await brain.compose_pickup_greeting(
+                            arrival_prediction=arrival_pred.to_dict(),
+                            call_metadata=call_metadata,
+                        )
+                    ).strip()
+                    if line.upper() == "[BLOCK]":
+                        if effective_from:
+                            blocked_store.block(effective_from, reason="model_pickup_block")
+                        await websocket.close(code=1000)
+                        return
+                    if line.upper() == "[HANGUP]":
+                        await websocket.close(code=1000)
+                        return
+                    if is_elevenlabs and hasattr(pipeline, "synthesize"):
+                        raw_audio = await pipeline.synthesize(line, output_format="ulaw_8000")
+                        pickup_audio_b64 = base64.b64encode(raw_audio).decode("ascii")
+                if pickup_audio_b64:
                     await websocket.send_json({
                         "event": "media",
                         "streamSid": stream_sid,
-                        "media": {"payload": payload_b64},
+                        "media": {"payload": pickup_audio_b64},
                     })
-                    playing_until = time.monotonic() + (len(base64.b64decode(payload_b64)) / 8000.0)
+                    playing_until = time.monotonic() + (len(base64.b64decode(pickup_audio_b64)) / 8000.0)
             elif ev == "media":
                 payload = (msg.get("media") or {}).get("payload", "")
                 raw = base64.b64decode(payload) if payload else b""
