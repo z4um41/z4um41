@@ -573,6 +573,11 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
       </section>
     </div>
     <section style="margin-top:24px;">
+      <h2>Overlapping Experiments</h2>
+      <div id="experiments-summary" class="spend-bar" style="margin-bottom:12px;">Loading experiments...</div>
+      <div id="experiments-list"></div>
+    </section>
+    <section style="margin-top:24px;">
       <h2>Full Untruncated Traces</h2>
       <div id="trace-summary" class="spend-bar" style="margin-bottom:12px;">Loading traces...</div>
       <div id="issues-list" style="margin-bottom:12px;"></div>
@@ -792,6 +797,51 @@ async function showPairingQr() {{
     modal.classList.remove('open');
   }}
 }}
+async function loadExperiments() {{
+  const box = document.getElementById('experiments-list');
+  const bar = document.getElementById('experiments-summary');
+  if (!box || !bar) return;
+  try {{
+    const data = await apiJson('/v1/owner/experiments');
+    const ov = data.overall || {{}};
+    bar.innerHTML =
+      '<span class="pill">Active: <strong>' + esc(data.active_count || 0) + '</strong></span>' +
+      '<span class="pill">Samples: <strong>' + esc(ov.n || 0) + '</strong></span>' +
+      '<span class="pill">Avg Latency: <strong>' + esc(ov.avg_latency_ms != null ? ov.avg_latency_ms + ' ms' : '—') + '</strong></span>' +
+      '<span class="pill">Total Cost: <strong>$' + esc((ov.total_cost_usd || 0).toFixed(4)) + '</strong></span>';
+    const exps = data.experiments || [];
+    if (!exps.length) {{ box.innerHTML = '<div class="muted">No experiments configured.</div>'; return; }}
+    box.innerHTML = exps.map(e => {{
+      const nextStatus = e.status === 'active' ? 'paused' : 'active';
+      const rows = (e.variants || []).map(v => {{
+        const st = v.stats || {{}};
+        return '<tr><td>' + esc(v.name) + '</td><td>' + esc(v.weight) + '%</td><td>' + esc(st.n || 0) + '</td>' +
+          '<td>' + esc(st.avg_latency_ms != null ? st.avg_latency_ms + ' ms' : '—') + '</td>' +
+          '<td>' + esc(st.avg_cost_usd != null ? '$' + Number(st.avg_cost_usd).toFixed(5) : '—') + '</td>' +
+          '<td>' + esc(Math.round((st.barge_in_rate || 0) * 100)) + '%</td>' +
+          '<td>' + esc(Math.round((st.error_rate || 0) * 100)) + '%</td></tr>';
+      }}).join('');
+      return '<div class="card" style="margin-bottom:12px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
+        '<div><strong>' + esc(e.id) + '</strong> <span class="muted">[' + esc(e.subsystem) + ' &middot; primary: ' + esc(e.primary_metric) + ']</span></div>' +
+        '<button onclick="toggleExperiment(\'' + esc(e.id) + '\', \'' + nextStatus + '\')">' + esc(e.status) + ' &rarr; ' + nextStatus + '</button>' +
+        '</div>' +
+        '<table style="width:100%;border-collapse:collapse;font-size:12px;">' +
+        '<thead><tr class="muted" style="text-align:left;border-bottom:1px solid var(--border);">' +
+        '<th>Variant</th><th>Weight</th><th>n</th><th>Avg Latency</th><th>Avg Cost</th><th>Barge-in</th><th>Error</th></tr></thead>' +
+        '<tbody>' + rows + '</tbody></table></div>';
+    }}).join('');
+  }} catch (e) {{
+    bar.textContent = 'Experiments unavailable';
+  }}
+}}
+async function toggleExperiment(id, status) {{
+  await apiJson('/v1/owner/experiments/' + encodeURIComponent(id), {{
+    method: 'PUT',
+    body: JSON.stringify({{status}}),
+  }});
+  await loadExperiments();
+}}
 async function loadTraces() {{
   try {{
     const data = await apiJson('/v1/console/traces?limit=25');
@@ -902,6 +952,7 @@ document.getElementById('refresh-btn').addEventListener('click', () => {{ refres
 document.getElementById('export-btn').addEventListener('click', exportKit);
 if (STATE) {{ render(); }} else {{ refresh(); }}
 loadTraces();
+loadExperiments();
 </script>
 </body>
 </html>"""
