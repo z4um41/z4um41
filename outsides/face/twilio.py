@@ -148,6 +148,8 @@ async def handle_media_stream(
     playing_until = 0.0
     mark_seq = 0
     pending_marks: set[str] = set()
+    from outsides.face.speaker import CallSpeakerTracker
+    speaker_tracker = CallSpeakerTracker(memory_dir=os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory"))
     silence_chunks_to_flush = voice_cfg["silence_chunks_to_flush"]
     max_utterance_bytes = 8000 * voice_cfg["max_utterance_seconds"]
     session_info = (
@@ -239,6 +241,14 @@ async def handle_media_stream(
                     # Drop sub-0.35s noise bursts (2800 mu-law bytes @ 8kHz) before Whisper hallucinates.
                     if len(raw_utt) < 2800:
                         continue
+                    speaker_res = speaker_tracker.check_utterance(raw_utt)
+                    if speaker_res.speaker_changed:
+                        log.warning(
+                            "twilio speaker change detected: cluster=%s status=%s sim=%.3f",
+                            speaker_res.cluster_id,
+                            speaker_res.status,
+                            speaker_res.similarity,
+                        )
                     wav_bytes = mulaw_to_wav(raw_utt)
                     try:
                         turn = (
