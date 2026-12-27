@@ -383,6 +383,7 @@ class PersonalFaceBrain:
             model=self.model,
             rung1_handler=self._rung1_llm_reply,
         )
+        self._maybe_reload_model_config()
 
     def attach_voice_controller(self, controller: Any) -> None:
         """Attach a live TTS voice controller (owner brain only, never shared with visitors)."""
@@ -681,6 +682,7 @@ class PersonalFaceBrain:
             model=self.model,
             rung1_handler=self._rung1_llm_reply,
         )
+        self._maybe_reload_model_config()
         return {"status": "reset_conversation", "turns": 0, "facts": len(self.facts)}
 
     def reset_memory(self) -> dict[str, Any]:
@@ -726,6 +728,7 @@ class PersonalFaceBrain:
             model=self.model,
             rung1_handler=self._rung1_llm_reply,
         )
+        self._maybe_reload_model_config()
         return {"status": "reset", "turns": 0, "facts": 0}
 
     def _load_bios(self) -> tuple[str, str]:
@@ -811,6 +814,11 @@ class PersonalFaceBrain:
                 "- Your first job is to reduce that uncertainty naturally: be genuinely curious, ask one open question at a time, and record only what your person chooses to share."
             )
         sections.extend([
+            "Hard boundaries (be truthful):\n"
+            "- You do NOT have a live web search or internet browsing tool right now. Never say you are searching the internet or invent recent news — say plainly that web search is not connected yet.\n"
+            "- You DO have persistent memory across calls (turns, facts, and owner dossier). Never tell the user you forget everything between sessions.\n"
+            "- You cannot link caller ID or activate a spoken passphrase as authentication just by agreeing verbally; say plainly what requires console or Doorman setup.\n"
+            "- Keep live voice replies concise: 1-3 short spoken sentences unless asked for detail.",
             f"Matrix bio (what you show outward):\n{matrix_bio}",
             f"Self-bio (what you tell yourself):\n{self_bio}",
             "\n".join(tools_lines),
@@ -1541,6 +1549,9 @@ class PersonalFaceBrain:
             self.provider = detected
             self._api_key = key
             self.model = mid
+            if hasattr(self, "inside") and self.inside is not None:
+                self.inside.provider = detected
+                self.inside.model = mid
 
     def _record_turn_experiments(
         self,
