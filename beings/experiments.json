@@ -1,0 +1,94 @@
+{
+  "schema_version": "zaum.experiments/v1",
+  "experiments": [
+    {
+      "id": "face_llm_v1",
+      "subsystem": "face.llm",
+      "description": "Compare low-latency conversational models for live voice and turn-0 onboarding.",
+      "primary_metric": "latency_ms",
+      "secondary_metrics": ["cost_usd", "barge_in_rate", "self_correction_rate", "error_rate"],
+      "status": "active",
+      "started_at": "2026-12-26T00:00:00Z",
+      "variants": [
+        {
+          "name": "gpt-4.1-mini",
+          "weight": 50,
+          "config": { "provider": "openai", "model": "gpt-4.1-mini" }
+        },
+        {
+          "name": "deepseek-v3",
+          "weight": 25,
+          "config": { "provider": "huggingface", "model": "deepseek-ai/DeepSeek-V3" }
+        },
+        {
+          "name": "qwen2.5-72b",
+          "weight": 25,
+          "config": { "provider": "huggingface", "model": "Qwen/Qwen2.5-72B-Instruct" }
+        }
+      ]
+    },
+    {
+      "id": "face_tts_latency_v1",
+      "subsystem": "face.voice_tts",
+      "description": "Compare ElevenLabs optimize_streaming_latency tiers for naturalness vs first-audio speed.",
+      "primary_metric": "ttfb_ms",
+      "secondary_metrics": ["barge_in_rate", "error_rate"],
+      "status": "active",
+      "started_at": "2026-12-26T00:00:00Z",
+      "variants": [
+        {
+          "name": "stream_tier_4",
+          "weight": 50,
+          "config": { "streaming": true, "optimize_streaming_latency": 4 }
+        },
+        {
+          "name": "stream_tier_2",
+          "weight": 50,
+          "config": { "streaming": true, "optimize_streaming_latency": 2 }
+        }
+      ]
+    },
+    {
+      "id": "face_silence_flush_v1",
+      "subsystem": "face.turn_timing",
+      "description": "Measure turn-taking dead air vs premature cutoffs across silence flush thresholds.",
+      "primary_metric": "barge_in_rate",
+      "secondary_metrics": ["latency_ms"],
+      "status": "active",
+      "started_at": "2026-12-26T00:00:00Z",
+      "variants": [
+        {
+          "name": "flush_750ms",
+          "weight": 50,
+          "config": { "silence_flush_ms": 750 }
+        },
+        {
+          "name": "flush_900ms",
+          "weight": 50,
+          "config": { "silence_flush_ms": 900 }
+        }
+      ]
+    },
+    {
+      "id": "gemel_triage_tokens_v1",
+      "subsystem": "gemel.triage",
+      "description": "Track cost and quality across Gemel triage output budgets.",
+      "primary_metric": "cost_usd",
+      "secondary_metrics": ["latency_ms", "error_rate"],
+      "status": "active",
+      "started_at": "2026-12-26T00:00:00Z",
+      "variants": [
+        {
+          "name": "budget_1536",
+          "weight": 50,
+          "config": { "max_output_tokens": 1536 }
+        },
+        {
+          "name": "budget_2048",
+          "weight": 50,
+          "config": { "max_output_tokens": 2048 }
+        }
+      ]
+    }
+  ]
+}
