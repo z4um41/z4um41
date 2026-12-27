@@ -33,11 +33,15 @@ OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions"
 HUGGINGFACE_CHAT_URL = "https://router.huggingface.co/v1/chat/completions"
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
+DEFAULT_OLLAMA_BASE_URL = "http://ollama:11434"
+GCP_METADATA_TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 
 DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 DEFAULT_HUGGINGFACE_MODEL = "Qwen/Qwen2.5-72B-Instruct"
 DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-chat"
+DEFAULT_OLLAMA_MODEL = "qwen2.5:7b"
+DEFAULT_VERTEX_MODEL = "gemini-2.5-flash"
 DEFAULT_WHISPER_MODEL = "whisper-1"
 
 _EMBEDDING_DIMS = 64
@@ -246,6 +250,10 @@ def detect_configured_provider(
     }
     if preferred:
         pref = preferred.strip().lower()
+        if pref == "ollama":
+            return "ollama", ""
+        if pref == "vertex":
+            return "vertex", ""
         if pref in keys and keys[pref]:
             return pref, keys[pref]
     for name in ("anthropic", "openai", "openrouter", "huggingface"):
@@ -315,6 +323,10 @@ class PersonalFaceBrain:
                 resolved_model = DEFAULT_OPENROUTER_MODEL
             elif self.provider == "huggingface":
                 resolved_model = DEFAULT_HUGGINGFACE_MODEL
+            elif self.provider == "ollama":
+                resolved_model = DEFAULT_OLLAMA_MODEL
+            elif self.provider == "vertex":
+                resolved_model = DEFAULT_VERTEX_MODEL
             else:
                 resolved_model = "deterministic"
         self.model: str = resolved_model
@@ -1448,7 +1460,56 @@ class PersonalFaceBrain:
         if self.provider == "huggingface":
             system = self._build_system_prompt(recalled)
             return await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
+        if self.provider == "ollama":
+            base = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
+            system = self._build_system_prompt(recalled)
+            return await self._call_openai_compat(f"{base}/v1/chat/completions", system, self._recent_messages(user_turn_id))
+        if self.provider == "vertex":
+            system = self._build_system_prompt(recalled)
+            return await self._call_vertex_gemini(system, self._recent_messages(user_turn_id))
         return f"I heard you: {user_text}"
+
+    async def _call_vertex_gemini(self, system: str, messages: list[dict[str, str]]) -> str:
+        """Call Google Vertex AI Gemini using the host's keyless GCP metadata-server OAuth token."""
+        project = (os.environ.get("VERTEX_PROJECT_ID") or os.environ.get("GOOGLE_CLOUD_PROJECT") or "").strip()
+        location = (os.environ.get("VERTEX_LOCATION") or "us-central1").strip()
+        if not project:
+            raise ValueError("VERTEX_PROJECT_ID (or GOOGLE_CLOUD_PROJECT) is required for keyless Vertex AI")
+        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
+            tok_resp = await http.get(
+                GCP_METADATA_TOKEN_URL,
+                headers={"Metadata-Flavor": "Google"},
+            )
+            tok_resp.raise_for_status()
+            access_token = str((tok_resp.json() or {}).get("access_token") or "").strip()
+            if not access_token:
+                raise ValueError("GCP metadata server returned no access_token for Vertex AI")
+            url = (
+                f"https://{location}-aiplatform.googleapis.com/v1/projects/{project}"
+                f"/locations/{location}/publishers/google/models/{self.model}:generateContent"
+            )
+            contents = [
+                {
+                    "role": "model" if m.get("role") == "assistant" else "user",
+                    "parts": [{"text": str(m.get("content") or "")}],
+                }
+                for m in messages
+            ]
+            payload: dict[str, Any] = {
+                "systemInstruction": {"parts": [{"text": system}]},
+                "contents": contents,
+            }
+            resp = await http.post(
+                url,
+                headers={"Authorization": f"Bearer {access_token}", "content-type": "application/json"},
+                json=payload,
+            )
+            resp.raise_for_status()
+            candidates = (resp.json() or {}).get("candidates") or []
+            if not candidates:
+                return ""
+            parts = ((candidates[0].get("content") or {}).get("parts")) or []
+            return "\n".join(str(p.get("text") or "") for p in parts).strip()
 
     def _maybe_reload_model_config(self) -> None:
         """Hot-reload `/data/face_memory/model_config.json` when changed from the Owner Console."""
