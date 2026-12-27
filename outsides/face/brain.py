@@ -1542,9 +1542,79 @@ class PersonalFaceBrain:
             self._api_key = key
             self.model = mid
 
+    def _record_turn_experiments(
+        self,
+        *,
+        turn_id: str,
+        provider: str,
+        model: str,
+        reply_text: str,
+        latency_ms: float,
+        rung: str,
+    ) -> None:
+        """Append real per-turn metrics to `experiments.jsonl` without importing `api`."""
+        if self.memory_dir is None:
+            return
+        cfg_path = Path(os.environ.get("ZAUM_EXPERIMENTS_CONFIG") or (Path(__file__).resolve().parent.parent.parent / "beings" / "experiments.json"))
+        if not cfg_path.is_file():
+            return
+        lower = reply_text.lower()
+        self_correction = any(p in lower for p in ("correct myself", "i made a mistake", "let me correct"))
+        ts = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        try:
+            exps = json.loads(cfg_path.read_text(encoding="utf-8")).get("experiments") or []
+            out_path = self.memory_dir / "experiments.jsonl"
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            lines: list[str] = []
+            for exp in exps:
+                if exp.get("status") != "active":
+                    continue
+                subsystem = str(exp.get("subsystem") or "")
+                if not subsystem.startswith("face."):
+                    continue
+                variants = list(exp.get("variants") or [])
+                if not variants:
+                    continue
+                eid = str(exp.get("id") or "")
+                if subsystem == "face.llm":
+                    variant_name = f"{provider}:{model}" if model else (provider or str(variants[0].get("name") or ""))
+                else:
+                    total_w = sum(max(0.0, float(v.get("weight", 1))) for v in variants) or 1.0
+                    digest = hashlib.sha256(f"{eid}:{turn_id}".encode("utf-8")).digest()
+                    bucket = (int.from_bytes(digest[:8], "big") / float(1 << 64)) * total_w
+                    cursor = 0.0
+                    variant_name = str(variants[-1].get("name") or "")
+                    for v in variants:
+                        cursor += max(0.0, float(v.get("weight", 1)))
+                        if bucket < cursor:
+                            variant_name = str(v.get("name") or "")
+                            break
+                rec = {
+                    "ts": ts,
+                    "experiment_id": eid,
+                    "variant": variant_name,
+                    "subsystem": subsystem,
+                    "session_id": turn_id,
+                    "latency_ms": round(float(latency_ms), 2),
+                    "cost_usd": None,
+                    "input_tokens": None,
+                    "output_tokens": None,
+                    "barge_in": False,
+                    "self_correction": self_correction,
+                    "error": False,
+                    "metadata": {"provider": provider, "model": model, "rung": rung},
+                }
+                lines.append(json.dumps(rec, separators=(",", ":")))
+            if lines:
+                with out_path.open("a", encoding="utf-8") as fh:
+                    fh.write("\n".join(lines) + "\n")
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"zaum.experiments warning: failed to write observation: {exc}", flush=True)
+
     async def respond(self, user_text: str) -> BrainReply:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
         self._maybe_reload_model_config()
+        turn_started = time.monotonic()
         now = datetime.now(timezone.utc).isoformat()
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
         extracted = extract_user_facts(user_text)
@@ -1589,6 +1659,15 @@ class PersonalFaceBrain:
             tool_notes=tool_notes,
         )
         self._append_turn(reply_turn)
+        turn_latency_ms = (time.monotonic() - turn_started) * 1000.0
+        self._record_turn_experiments(
+            turn_id=user_turn_id,
+            provider=used_provider,
+            model=used_model,
+            reply_text=reply_text,
+            latency_ms=turn_latency_ms,
+            rung=rung,
+        )
 
         return BrainReply(
             text=reply_text,
