@@ -148,6 +148,21 @@ CONNECTORS: dict[str, ConnectorSpec] = {
         credential_name="twilio-credentials",
         provider="twilio",
     ),
+    "openrouter": ConnectorSpec(
+        id="openrouter",
+        name="OpenRouter (OAuth PKCE)",
+        description="One-click connect for Gemini, DeepSeek, Kimi, Qwen, Claude, and GPT (no manual API key)",
+        kind="oauth",
+        being="face",
+        credential_name="inference-openrouter-key",
+        provider="openrouter",
+        authorize_url="https://openrouter.ai/auth",
+        token_url="https://openrouter.ai/api/v1/auth/keys",
+        scopes=(),
+        client_id_env="OPENROUTER_OAUTH_CLIENT_ID",
+        client_secret_env="OPENROUTER_OAUTH_CLIENT_SECRET",
+        use_pkce=True,
+    ),
 }
 
 
