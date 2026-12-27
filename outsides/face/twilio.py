@@ -209,18 +209,25 @@ async def handle_media_stream(
                         barge_in_streak = 0
                 else:
                     barge_in_streak = 0
-                if rms >= speech_rms_threshold:
+                # Gate incoming STT capture while audio is actively playing so speaker tail echo
+                # is never transcribed as a phantom user turn (real barge-in clears playing_until).
+                is_playing = time.monotonic() < playing_until
+                if not is_playing and rms >= speech_rms_threshold:
                     speech_started = True
                     silence_chunks = 0
                     utterance.extend(raw)
-                elif speech_started:
+                elif not is_playing and speech_started:
                     silence_chunks += 1
                     utterance.extend(raw)
                 if speech_started and (silence_chunks >= silence_chunks_to_flush or len(utterance) >= max_utterance_bytes):
-                    wav_bytes = mulaw_to_wav(bytes(utterance))
+                    raw_utt = bytes(utterance)
                     utterance.clear()
                     speech_started = False
                     silence_chunks = 0
+                    # Drop sub-0.35s noise bursts (2800 mu-law bytes @ 8kHz) before Whisper hallucinates.
+                    if len(raw_utt) < 2800:
+                        continue
+                    wav_bytes = mulaw_to_wav(raw_utt)
                     try:
                         turn = (
                             await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
