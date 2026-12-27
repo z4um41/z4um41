@@ -159,6 +159,6 @@ def test_first_screen_console_json_and_html(console_env, tmp_path):
         assert res_html.status_code == 200
         assert res_html.headers["cache-control"] == "no-store"
         assert "frame-ancestors 'none'" in res_html.headers["content-security-policy"]
-        assert "ZAUM // OWNER CONSOLE" in res_html.text
+        assert "ZAUM Owner Console" in res_html.text
         assert "network-svg" in res_html.text
         assert "secret-value-never-leaked" not in res_html.text

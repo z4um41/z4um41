@@ -39,6 +39,6 @@ def test_qr_rejects_oversize_payload():
 def test_owner_console_html_includes_pair_phone_qr_modal():
     resp = ui.render_console_html(None)
     body = resp.body.decode("utf-8")
-    assert "Pair Phone (QR)" in body
+    assert "Pair QR" in body
     assert "/v1/owner/pairing-qr" in body
     assert 'id="qr-modal"' in body
