@@ -27,7 +27,8 @@ from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, create_pipeline
 from .pots import ChallengeCard, PotsAuthError, PotsAuthPolicy, build_pots_incoming_twiml, build_pots_pin_twiml
 from .site_ingest import PublicSiteKnowledgeStore
 from .turn_taking import evaluate_turn_end
-from .twilio import build_voice_twiml, extract_call_metadata, handle_media_stream, verify_twilio_signature
+from .blocked import BlockedNumbersStore
+from .twilio import build_reject_twiml, build_voice_twiml, extract_call_metadata, handle_media_stream, verify_twilio_signature
 from .voice_auth import (
     OIDCJWKSVerifier,
     OwnerVerifier,
@@ -643,6 +644,8 @@ def create_face_app(
         parsed = parse_qs(raw_bytes.decode("utf-8", errors="ignore"), keep_blank_values=True)
         params = {k: vals[0] for k, vals in parsed.items() if vals}
         call_meta = extract_call_metadata(params)
+        if BlockedNumbersStore().is_blocked(call_meta.get("From")):
+            return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
         host = request.headers.get("host", "localhost")
         fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
         scheme = "wss" if fwd_proto == "https" else "ws"
