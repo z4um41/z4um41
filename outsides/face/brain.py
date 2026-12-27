@@ -770,27 +770,36 @@ class PersonalFaceBrain:
         sa = awareness if awareness is not None else self.situational_awareness(arrival_context=arrival_context)
         matrix_bio, self_bio = self._load_bios()
 
-        tools_lines = [
-            "Tools wired in this loop:",
-            "- search_memory(query): active memory search over your stored chunks & turns; results appear in the next rendered context.",
-            "- update_bio(which, content): write or update your own matrix bio ('matrix') or private self-bio ('self').",
-            "- read_repo_file(path): read a non-secret file from this deployment's repo (e.g. README.md).",
-            "- update_owner_dossier(field_key, value, status): update what you know about the owner (trust but verify).",
-            "- create_github_issue(title, body, labels): file an issue when configured.",
-            "- pinch_self(kind, record_id, limit): verify your own witnessed auth, custody, and action records in 3d (Ed25519 signature, salted SHA-256 leaf, Merkle path, Bitcoin OpenTimestamps).",
-            "- recent_reports(from_being, limit): read recent compact reports forwarded by sibling beings (e.g. 'google' Gmail & Calendar events).",
-        ]
+        # Live tool checklist: [x] active, [ ] available but not active.
+        registered_tools = self.tools.list_tools() if hasattr(self, "tools") and self.tools is not None else []
+        tools_lines = ["Tools ([x] active, [ ] inactive):"]
+        for spec in registered_tools:
+            name = str(spec.get("name") or "").strip()
+            desc = str(spec.get("description") or "").strip()
+            if name:
+                tools_lines.append(f"- [x] {name}: {desc}")
+        tools_lines.extend([
+            "- [x] search_memory(query): active memory search across stored turns and chunks.",
+            "- [x] update_owner_dossier(field_key, value, status): persist facts learned about the owner.",
+            "- [x] read_repo_file(path): read a non-secret file from this deployment's repo.",
+            "- [x] create_github_issue(title, body, labels): file an issue when configured.",
+            "- [x] pinch_self(kind, record_id, limit): verify 3d receipts (Ed25519, salted Merkle path, Bitcoin timestamp).",
+            "- [x] recent_reports(from_being, limit): read reports from sibling beings (e.g. 'google').",
+        ])
         if self._voice_controller is not None:
             vc = self._voice_controller.voice_config() if hasattr(self._voice_controller, "voice_config") else {}
             tools_lines.extend([
-                "- list_voices(): inspect available voices so you or the owner can audition or switch voices.",
-                "- configure_voice(voice_id, model_id, speed, stability, similarity_boost, style): change your voice, pacing, expressiveness, or switch between fast ('eleven_flash_v2_5') and expressive ('eleven_v3' with inline cues like [whispers], [laughs], [sigh], [calm]) on the fly.",
-                "- design_voice(voice_description, voice_name): invent a brand-new voice from a natural-language description and switch to it immediately.",
-                "- clone_owner_voice(name): clone the owner's voice from captured conversation audio (only with explicit owner request).",
+                "- [x] list_voices(): inspect available voices.",
+                "- [x] configure_voice(voice_id, model_id, speed, stability, similarity_boost, style): adjust voice/pacing live.",
+                "- [x] design_voice(voice_description, voice_name): create a voice from a description.",
+                "- [x] clone_owner_voice(name): clone owner voice on explicit request.",
                 f"Active voice: id={vc.get('voice_id', 'default')} model={vc.get('model_id', 'default')}"
                 + (f" ({vc['voice_name']})" if vc.get("voice_name") else "")
                 + (" [v3 inline audio tags active]" if vc.get("v3_audio_tags_active") else ""),
             ])
+        else:
+            tools_lines.append("- [ ] voice_controls: list/configure/design/clone voices (not attached on this channel)")
+        tools_lines.append("- [ ] caller_id_linking: bind trusted owner phone numbers (configured in Console/Doorman)")
 
         # 1. System & Role + 2. Matrix Bio + 3. Self-Bio + 4. Global Situational Awareness & 3d Anchor
         from outsides.common.pulse import render_situational_awareness
@@ -814,11 +823,6 @@ class PersonalFaceBrain:
                 "- Your first job is to reduce that uncertainty naturally: be genuinely curious, ask one open question at a time, and record only what your person chooses to share."
             )
         sections.extend([
-            "Hard boundaries (be truthful):\n"
-            "- You do NOT have a live web search or internet browsing tool right now. Never say you are searching the internet or invent recent news — say plainly that web search is not connected yet.\n"
-            "- You DO have persistent memory across calls (turns, facts, and owner dossier). Never tell the user you forget everything between sessions.\n"
-            "- You cannot link caller ID or activate a spoken passphrase as authentication just by agreeing verbally; say plainly what requires console or Doorman setup.\n"
-            "- Keep live voice replies concise: 1-3 short spoken sentences unless asked for detail.",
             f"Matrix bio (what you show outward):\n{matrix_bio}",
             f"Self-bio (what you tell yourself):\n{self_bio}",
             "\n".join(tools_lines),
