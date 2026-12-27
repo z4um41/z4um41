@@ -244,8 +244,10 @@ def summarize_experiments(
         eid = str(exp.get('id') or '')
         exp_rows = [r for r in rows if str(r.get('experiment_id') or '') == eid]
         variants_out = []
+        declared_names = set()
         for var in exp.get('variants') or []:
             vname = str(var.get('name') or '')
+            declared_names.add(vname)
             v_rows = by_exp_var.get((eid, vname), [])
             variants_out.append({
                 'name': vname,
@@ -253,6 +255,15 @@ def summarize_experiments(
                 'config': var.get('config') or {},
                 'stats': _bucket_stats(v_rows),
             })
+        for (row_eid, row_vname), v_rows in sorted(by_exp_var.items()):
+            if row_eid == eid and row_vname not in declared_names:
+                variants_out.append({
+                    'name': row_vname,
+                    'weight': 0,
+                    'config': {},
+                    'observed': True,
+                    'stats': _bucket_stats(v_rows),
+                })
         enriched.append({
             **exp,
             'total_observations': len(exp_rows),

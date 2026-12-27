@@ -1542,9 +1542,48 @@ class PersonalFaceBrain:
             self._api_key = key
             self.model = mid
 
+    def _record_turn_experiments(
+        self,
+        *,
+        turn_id: str,
+        provider: str,
+        model: str,
+        reply_text: str,
+        latency_ms: float,
+        rung: str,
+    ) -> None:
+        """Record real per-turn telemetry against active overlapping face experiments."""
+        if self.memory_dir is None:
+            return
+        from api.experiments import assign_all, record_observation
+        lower = reply_text.lower()
+        self_correction = any(p in lower for p in ("correct myself", "i made a mistake", "let me correct"))
+        try:
+            assignments = assign_all(turn_id, memory_dir=self.memory_dir)
+            for exp_id, spec in assignments.items():
+                subsystem = str(spec.get("subsystem") or "")
+                if not subsystem.startswith("face."):
+                    continue
+                variant_name = str(spec.get("variant") or "")
+                if subsystem == "face.llm":
+                    variant_name = f"{provider}:{model}" if model else (provider or variant_name)
+                record_observation(
+                    exp_id,
+                    variant_name,
+                    subsystem,
+                    session_id=turn_id,
+                    latency_ms=latency_ms,
+                    self_correction=self_correction,
+                    metadata={"provider": provider, "model": model, "rung": rung},
+                    memory_dir=self.memory_dir,
+                )
+        except OSError as exc:
+            print(f"zaum.experiments warning: failed to write observation: {exc}", flush=True)
+
     async def respond(self, user_text: str) -> BrainReply:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
         self._maybe_reload_model_config()
+        turn_started = time.monotonic()
         now = datetime.now(timezone.utc).isoformat()
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
         extracted = extract_user_facts(user_text)
@@ -1589,6 +1628,15 @@ class PersonalFaceBrain:
             tool_notes=tool_notes,
         )
         self._append_turn(reply_turn)
+        turn_latency_ms = (time.monotonic() - turn_started) * 1000.0
+        self._record_turn_experiments(
+            turn_id=user_turn_id,
+            provider=used_provider,
+            model=used_model,
+            reply_text=reply_text,
+            latency_ms=turn_latency_ms,
+            rung=rung,
+        )
 
         return BrainReply(
             text=reply_text,
