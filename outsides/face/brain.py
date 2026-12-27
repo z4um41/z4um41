@@ -1552,32 +1552,63 @@ class PersonalFaceBrain:
         latency_ms: float,
         rung: str,
     ) -> None:
-        """Record real per-turn telemetry against active overlapping face experiments."""
+        """Append real per-turn metrics to `experiments.jsonl` without importing `api`."""
         if self.memory_dir is None:
             return
-        from api.experiments import assign_all, record_observation
+        cfg_path = Path(os.environ.get("ZAUM_EXPERIMENTS_CONFIG") or (Path(__file__).resolve().parent.parent.parent / "beings" / "experiments.json"))
+        if not cfg_path.is_file():
+            return
         lower = reply_text.lower()
         self_correction = any(p in lower for p in ("correct myself", "i made a mistake", "let me correct"))
+        ts = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         try:
-            assignments = assign_all(turn_id, memory_dir=self.memory_dir)
-            for exp_id, spec in assignments.items():
-                subsystem = str(spec.get("subsystem") or "")
+            exps = json.loads(cfg_path.read_text(encoding="utf-8")).get("experiments") or []
+            out_path = self.memory_dir / "experiments.jsonl"
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            lines: list[str] = []
+            for exp in exps:
+                if exp.get("status") != "active":
+                    continue
+                subsystem = str(exp.get("subsystem") or "")
                 if not subsystem.startswith("face."):
                     continue
-                variant_name = str(spec.get("variant") or "")
+                variants = list(exp.get("variants") or [])
+                if not variants:
+                    continue
+                eid = str(exp.get("id") or "")
                 if subsystem == "face.llm":
-                    variant_name = f"{provider}:{model}" if model else (provider or variant_name)
-                record_observation(
-                    exp_id,
-                    variant_name,
-                    subsystem,
-                    session_id=turn_id,
-                    latency_ms=latency_ms,
-                    self_correction=self_correction,
-                    metadata={"provider": provider, "model": model, "rung": rung},
-                    memory_dir=self.memory_dir,
-                )
-        except OSError as exc:
+                    variant_name = f"{provider}:{model}" if model else (provider or str(variants[0].get("name") or ""))
+                else:
+                    total_w = sum(max(0.0, float(v.get("weight", 1))) for v in variants) or 1.0
+                    digest = hashlib.sha256(f"{eid}:{turn_id}".encode("utf-8")).digest()
+                    bucket = (int.from_bytes(digest[:8], "big") / float(1 << 64)) * total_w
+                    cursor = 0.0
+                    variant_name = str(variants[-1].get("name") or "")
+                    for v in variants:
+                        cursor += max(0.0, float(v.get("weight", 1)))
+                        if bucket < cursor:
+                            variant_name = str(v.get("name") or "")
+                            break
+                rec = {
+                    "ts": ts,
+                    "experiment_id": eid,
+                    "variant": variant_name,
+                    "subsystem": subsystem,
+                    "session_id": turn_id,
+                    "latency_ms": round(float(latency_ms), 2),
+                    "cost_usd": None,
+                    "input_tokens": None,
+                    "output_tokens": None,
+                    "barge_in": False,
+                    "self_correction": self_correction,
+                    "error": False,
+                    "metadata": {"provider": provider, "model": model, "rung": rung},
+                }
+                lines.append(json.dumps(rec, separators=(",", ":")))
+            if lines:
+                with out_path.open("a", encoding="utf-8") as fh:
+                    fh.write("\n".join(lines) + "\n")
+        except (OSError, json.JSONDecodeError) as exc:
             print(f"zaum.experiments warning: failed to write observation: {exc}", flush=True)
 
     async def respond(self, user_text: str) -> BrainReply:
