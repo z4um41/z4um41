@@ -232,8 +232,7 @@ async def handle_media_stream(
                         await websocket.close(code=1000)
                         return
                     if is_elevenlabs and hasattr(pipeline, "synthesize"):
-                        raw_audio = await pipeline.synthesize(line, output_format="ulaw_8000")
-                        pickup_audio_b64 = base64.b64encode(raw_audio).decode("ascii")
+                        pickup_audio_b64, _ = await pipeline.synthesize(line, output_format="ulaw_8000")
                 if pickup_audio_b64:
                     await websocket.send_json({
                         "event": "media",
