@@ -8,7 +8,7 @@ from typing import Any
 from outsides.common import ZaumOutsideClient
 
 VALID_PIPELINES = ("realtime", "turn_audio", "elevenlabs", "mock")
-DEFAULT_GREETING = "Hi, I'm your Zaum. Tell me what you're working on, or what you'd like me to take care of first."
+DEFAULT_GREETING = "Hey."
 
 
 @dataclass
