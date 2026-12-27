@@ -766,18 +766,29 @@ class PersonalFaceBrain:
         *,
         awareness: Mapping[str, Any] | None = None,
         arrival_context: Mapping[str, Any] | None = None,
+        arrival_prediction: Mapping[str, Any] | None = None,
+        auth_level: str = "owner_verified",
     ) -> str:
+        """Single unified context builder for every round (pickup, first run, normal turns).
+
+        Structure is always identical; `auth_level` (`owner_verified` | `likely_owner` |
+        `known_contact` | `unknown`) controls how filled in each section is.
+        """
+        is_owner = auth_level == "owner_verified"
         sa = awareness if awareness is not None else self.situational_awareness(arrival_context=arrival_context)
         matrix_bio, self_bio = self._load_bios()
+        if not is_owner:
+            self_bio = f"(locked — auth_level={auth_level})"
 
-        # Live tool checklist: [x] active, [ ] available but not active.
+        # Live tool checklist: [x] active, [ ] available but not active / locked.
         registered_tools = self.tools.list_tools() if hasattr(self, "tools") and self.tools is not None else []
-        tools_lines = ["Tools ([x] active, [ ] inactive):"]
+        tools_lines = [f"Tools ([x] active, [ ] inactive; auth_level={auth_level}):"]
         for spec in registered_tools:
             name = str(spec.get("name") or "").strip()
             desc = str(spec.get("description") or "").strip()
             if name:
-                tools_lines.append(f"- [x] {name}: {desc}")
+                mark = "x" if is_owner else " "
+                tools_lines.append(f"- [{mark}] {name}: {desc}")
         tools_lines.extend([
             "- [x] search_memory(query): active memory search across stored turns and chunks.",
             "- [x] update_owner_dossier(field_key, value, status): persist facts learned about the owner.",
@@ -842,22 +853,32 @@ class PersonalFaceBrain:
             merged_arrival.update({k: v for k, v in arrival_context.items() if v not in (None, "")})
         if merged_arrival:
             pov_lines.append("Arrival metadata: " + ", ".join(f"{k}={v}" for k, v in list(merged_arrival.items())[:10]))
+        if arrival_prediction:
+            pov_lines.append(
+                f"Incoming call prediction: tier={arrival_prediction.get('predicted_caller_tier', 'unknown')}, "
+                f"confidence={float(arrival_prediction.get('confidence') or 0.0):.2f}, "
+                f"signals={json.dumps(arrival_prediction.get('signals') or {})}, "
+                f"safe_topics={json.dumps(arrival_prediction.get('predicted_topics') or [])}"
+            )
         sections.append("Situational awareness:\n" + "\n".join(pov_lines))
 
-        # 5. Living Owner Dossier (known fields only)
-        dossier_known: list[str] = []
-        for key, entry in self.dossier.fields.items():
-            val = entry.get("value")
-            status = entry.get("status", "unknown")
-            if val and status != "unknown":
-                if entry.get("candidate_value"):
-                    dossier_known.append(f"- {key}: {val} [{status}; unverified candidate: {entry['candidate_value']}]")
-                else:
-                    dossier_known.append(f"- {key}: {val} [{status}]")
-        if dossier_known:
-            sections.append("Living Owner Dossier:\n" + "\n".join(dossier_known))
+        # 5. Living Owner Dossier (filled in only when authenticated as owner)
+        if not is_owner:
+            sections.append(f"Living Owner Dossier: (locked — auth_level={auth_level}).")
         else:
-            sections.append("Living Owner Dossier: no fields confirmed yet.")
+            dossier_known: list[str] = []
+            for key, entry in self.dossier.fields.items():
+                val = entry.get("value")
+                status = entry.get("status", "unknown")
+                if val and status != "unknown":
+                    if entry.get("candidate_value"):
+                        dossier_known.append(f"- {key}: {val} [{status}; unverified candidate: {entry['candidate_value']}]")
+                    else:
+                        dossier_known.append(f"- {key}: {val} [{status}]")
+            if dossier_known:
+                sections.append("Living Owner Dossier:\n" + "\n".join(dossier_known))
+            else:
+                sections.append("Living Owner Dossier: no fields confirmed yet.")
 
         # 6. Memory architecture briefing + rendered passive recalls
         mem_lines = [
@@ -1710,29 +1731,24 @@ class PersonalFaceBrain:
         arrival_prediction: Mapping[str, Any],
         call_metadata: Mapping[str, Any] | None = None,
     ) -> str:
-        """Ask the live model for one natural, situation-aware opening line (or [HANGUP]/[BLOCK])."""
+        """Use the unified context builder for incoming call pickup (returns one line, [BLOCK], or [HANGUP])."""
         self._maybe_reload_model_config()
         meta = dict(call_metadata or {})
         tier = str(arrival_prediction.get("predicted_caller_tier") or "unknown")
-        conf = float(arrival_prediction.get("confidence") or 0.0)
-        signals = arrival_prediction.get("signals") or {}
-        topics = arrival_prediction.get("predicted_topics") or []
-        label = arrival_prediction.get("predicted_caller_label")
-        sa = self.situational_awareness(arrival_context=meta)
-        local_clock = sa.get("current_time_local") or sa["current_time_utc"]
-        system = (
-            "You are about to pick up an incoming phone call for your owner. "
-            "Speak ONE brief, completely natural opening line (typically 2-10 words) fitted to this exact situation — "
-            "no corporate preamble, no 'Hi, I am your AI assistant', no canned script. "
-            "Until the caller is authenticated, NEVER reveal private owner details, emails, location, or secrets. "
-            "If the metadata strongly indicates spam/robocall, output exactly [BLOCK]. "
-            "If you should not answer, output exactly [HANGUP].\n"
-            f"Local time: {local_clock}\n"
-            f"Caller metadata: {json.dumps(meta, ensure_ascii=False)}\n"
-            f"Prediction: tier={tier}, confidence={conf:.2f}, label={label or 'none'}, "
-            f"signals={json.dumps(signals)}, safe_topics={json.dumps(topics)}"
+        auth_level = "owner_verified" if bool(arrival_prediction.get("auth_verified")) else tier
+        system = self._build_system_prompt(
+            recalled=(),
+            arrival_context=meta,
+            arrival_prediction=arrival_prediction,
+            auth_level=auth_level,
         )
-        messages = [{"role": "user", "content": "[INCOMING_CALL_PICKUP]"}]
+        cue = (
+            "[INCOMING_CALL_PICKUP: You are about to pick up this phone call. "
+            "Speak ONE brief, natural opening line (typically 2-10 words) fitted to this exact situation — "
+            "no corporate preamble or canned script. If metadata clearly indicates spam/robocall, output exactly [BLOCK]. "
+            "If you should not answer, output exactly [HANGUP].]"
+        )
+        messages = [{"role": "user", "content": cue}]
         if self.provider == "anthropic":
             raw = await self._call_anthropic(system, messages)
         elif self.provider == "openai":
