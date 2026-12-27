@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import io
 import logging
+import os
 import time
 import wave
 from collections.abc import Mapping
@@ -166,6 +167,17 @@ async def handle_media_stream(
                 custom = start_obj.get("customParameters")
                 if isinstance(custom, Mapping):
                     call_metadata = extract_call_metadata(custom)
+                from outsides.face.predictor import predict_call_arrival
+                owner_nums = tuple(
+                    n.strip()
+                    for n in (os.environ.get("ZAUM_OWNER_PHONE_NUMBERS") or "").split(",")
+                    if n.strip()
+                )
+                arrival_pred = predict_call_arrival(
+                    call_metadata or {"From": caller_number or ""},
+                    owner_numbers=owner_nums,
+                    memory_dir=os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory"),
+                )
                 if require_doorman:
                     from outsides.face.doorman import (
                         DoormanDirectory,
