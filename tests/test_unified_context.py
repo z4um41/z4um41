@@ -34,3 +34,18 @@ def test_unified_context_shares_structure_and_gates_private_fields(tmp_path: Pat
     assert "Sibling pulses & private sources:** locked" in unauth_ctx
     assert "- [ ] search_memory" in unauth_ctx
     assert "- [ ] update_owner_dossier" in unauth_ctx
+
+
+def test_bootstrap_passphrase_unlocks_with_spoken_filler(tmp_path: Path):
+    import json
+    from outsides.face.tools import hash_passphrase
+
+    rec = hash_passphrase("silver cedar")
+    (tmp_path / "passphrase.json").write_text(json.dumps(rec), encoding="utf-8")
+    brain = PersonalFaceBrain(memory_dir=tmp_path, openai_api_key="test-key", provider="openai")
+    assert brain._owner_unlocked is False
+    assert brain._try_bootstrap_unlock("wrong phrase") is False
+    assert brain._owner_unlocked is False
+    assert brain._try_bootstrap_unlock("Uh, yeah, silver cedar.") is True
+    assert brain._owner_unlocked is True
+    assert (tmp_path / "unlock_state.json").is_file()
