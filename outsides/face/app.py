@@ -644,8 +644,23 @@ def create_face_app(
         parsed = parse_qs(raw_bytes.decode("utf-8", errors="ignore"), keep_blank_values=True)
         params = {k: vals[0] for k, vals in parsed.items() if vals}
         call_meta = extract_call_metadata(params)
+        from .blocked import normalize_phone
         if BlockedNumbersStore().is_blocked(call_meta.get("From")):
             return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
+        # 2-state boot gate: while unpaired and preset boot numbers are configured, reject strangers before streaming.
+        boot_nums_raw = os.environ.get("ZAUM_OWNER_PHONE_NUMBERS", "")
+        boot_norms = {normalize_phone(n) for n in boot_nums_raw.split(",") if normalize_phone(n)}
+        if boot_norms:
+            mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
+            unlock_path = os.path.join(mem_dir, "unlock_state.json")
+            owner_unlocked = False
+            if os.path.isfile(unlock_path):
+                try:
+                    owner_unlocked = bool(json.loads(open(unlock_path, encoding="utf-8").read()).get("owner_unlocked"))
+                except (OSError, ValueError):
+                    owner_unlocked = False
+            if not owner_unlocked and normalize_phone(call_meta.get("From")) not in boot_norms:
+                return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
         host = request.headers.get("host", "localhost")
         fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
         scheme = "wss" if fwd_proto == "https" else "ws"
