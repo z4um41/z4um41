@@ -370,6 +370,7 @@ class PersonalFaceBrain:
         self.dossier = OwnerDossierStore(memory_dir=self.memory_dir)
         self.site_knowledge = PublicSiteKnowledgeStore(memory_dir=self.memory_dir)
         self._voice_controller: Any = None
+        self._computer_daemon: Any = None
         self._last_turn_tool_notes: list[str] = []
         self._traces_path: Path | None = (self.memory_dir / "traces.jsonl") if self.memory_dir is not None else None
         self._otlp_endpoint: str | None = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
@@ -392,6 +393,10 @@ class PersonalFaceBrain:
             rung1_handler=self._rung1_llm_reply,
         )
         self._maybe_reload_model_config()
+
+    def attach_computer_daemon(self, daemon: Any) -> None:
+        """Attach an outbound ComputerDaemon (`outsides/computer`) for owner_verified computer control."""
+        self._computer_daemon = daemon
 
     def attach_voice_controller(self, controller: Any) -> None:
         """Attach a live TTS voice controller (owner brain only, never shared with visitors)."""
@@ -822,6 +827,12 @@ class PersonalFaceBrain:
                 )
         else:
             tools_lines.append("- [ ] voice_controls: list/configure/design/clone voices (not attached on this channel)")
+        if self._computer_daemon is not None:
+            tools_lines.append(
+                f"- [{owner_mark}] computer_action(action, args, approved): inspect/control owner's linked computer (write actions require approved=true)."
+            )
+        else:
+            tools_lines.append("- [ ] computer_action: no local computer daemon linked")
         tools_lines.append("- [ ] caller_id_linking: bind trusted owner phone numbers (configured in Console/Doorman)")
         prefs = self.tools.load_connector_prefs() if hasattr(self.tools, "load_connector_prefs") else {}
         for cname, cstatus in sorted(prefs.items()):
@@ -1636,6 +1647,22 @@ class PersonalFaceBrain:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "computer_action",
+                    "description": "Run a risk-tiered action on the owner's linked local computer (read: system_info, active_window, list_windows, screenshot, read_file; write requires approved=true: run_shell, click, type_text, press_key, write_file).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string"},
+                            "args": {"type": "object"},
+                            "approved": {"type": "boolean", "description": "Explicit owner approval required for write actions."},
+                        },
+                        "required": ["action"],
+                    },
+                },
+            },
         ])
         return schemas
 
@@ -1682,6 +1709,37 @@ class PersonalFaceBrain:
                         parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
                     except (ValueError, TypeError):
                         parsed_args = {}
+                    if tname == "computer_action":
+                        if self._computer_daemon is None:
+                            payload_dict = {"ok": False, "error": "no_computer_daemon_linked"}
+                            note = "computer_action: no local computer daemon linked"
+                        else:
+                            try:
+                                c_res = await self._computer_daemon.execute_request(
+                                    action=str(parsed_args.get("action") or ""),
+                                    args=parsed_args.get("args") if isinstance(parsed_args.get("args"), dict) else {},
+                                    auth_level="owner_verified" if owner_approved else "unknown",
+                                    approved=bool(parsed_args.get("approved", False)),
+                                )
+                                payload_dict = {
+                                    "ok": c_res.ok,
+                                    "action": c_res.action,
+                                    "tier": c_res.tier,
+                                    "summary": c_res.summary,
+                                    "alibi_leaf_hash": c_res.alibi_leaf_hash,
+                                    "data": c_res.data,
+                                }
+                                note = f"computer_action({c_res.action}): {c_res.summary}"
+                            except Exception as exc:
+                                payload_dict = {"ok": False, "error": str(exc)}
+                                note = f"computer_action: error ({exc})"
+                        self._last_turn_tool_notes.append(note)
+                        convo.append({
+                            "role": "tool",
+                            "tool_call_id": str(call.get("id") or tname),
+                            "content": json.dumps(payload_dict, ensure_ascii=False),
+                        })
+                        continue
                     result = await self.tools.execute(tname, parsed_args, owner_approved=owner_approved)
                     self._last_turn_tool_notes.append(f"{tname}: {result.summary}")
                     convo.append({
