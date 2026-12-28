@@ -297,6 +297,14 @@ class PersonalFaceBrain:
         self._web_transport = web_transport
         self._passphrase_record = passphrase_record
         self._model_cfg_mtime: float = 0.0
+        self._owner_unlocked: bool = False
+        if self.memory_dir is not None:
+            ustate = self.memory_dir / "unlock_state.json"
+            if ustate.is_file():
+                try:
+                    self._owner_unlocked = bool(json.loads(ustate.read_text(encoding="utf-8")).get("owner_unlocked"))
+                except (OSError, json.JSONDecodeError):
+                    self._owner_unlocked = False
 
         detected_provider, api_key = detect_configured_provider(
             anthropic_api_key=anthropic_api_key,
@@ -1494,28 +1502,72 @@ class PersonalFaceBrain:
         msg = choices[0].get("message") or {}
         return str(msg.get("content") or "").strip()
 
+    def _try_bootstrap_unlock(self, user_text: str) -> bool:
+        """Verify spoken/typed text against salted SHA-256 `passphrase.json` to unlock owner state."""
+        if self._owner_unlocked or self.memory_dir is None:
+            return self._owner_unlocked
+        pp_path = self.memory_dir / "passphrase.json"
+        if not pp_path.is_file():
+            return False
+        try:
+            rec = json.loads(pp_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        salt = str(rec.get("salt") or "")
+        digest = str(rec.get("digest") or "")
+        if not salt or not digest:
+            return False
+        from outsides.face.tools import verify_passphrase_hash
+        raw = user_text.strip()
+        cleaned = re.sub(r"[^a-z0-9\s]+", " ", raw.lower()).strip()
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        candidates = [raw, raw.lower(), cleaned]
+        # Also test trailing N-word windows for spoken filler ("uh yeah <phrase>").
+        words = cleaned.split()
+        for n in (1, 2, 3, 4):
+            if len(words) >= n:
+                candidates.append(" ".join(words[-n:]))
+        if any(verify_passphrase_hash(c, salt=salt, expected_digest=digest) for c in candidates if c):
+            self._owner_unlocked = True
+            ustate = self.memory_dir / "unlock_state.json"
+            ustate.parent.mkdir(parents=True, exist_ok=True)
+            ustate.write_text(
+                json.dumps({
+                    "owner_unlocked": True,
+                    "unlocked_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                }, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            return True
+        return False
+
     async def _rung1_llm_reply(self, payload: Mapping[str, Any]) -> str:
         user_turn_id = str(payload.get("user_turn_id") or "")
         recalled: Sequence[str] = payload.get("recalled") or ()
         user_text = str(payload.get("text") or "")
+        has_passphrase_file = bool(self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file())
+        if has_passphrase_file and not self._owner_unlocked:
+            auth_level = "unknown"
+        else:
+            auth_level = "owner_verified"
         if self.provider == "anthropic":
-            system = self._build_system_prompt(recalled)
+            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_anthropic(system, self._recent_messages(user_turn_id))
         if self.provider == "openai":
-            system = self._build_system_prompt(recalled)
+            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id))
         if self.provider == "openrouter":
-            system = self._build_system_prompt(recalled)
+            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(OPENROUTER_CHAT_URL, system, self._recent_messages(user_turn_id))
         if self.provider == "huggingface":
-            system = self._build_system_prompt(recalled)
+            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
         if self.provider == "ollama":
             base = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
-            system = self._build_system_prompt(recalled)
+            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(f"{base}/v1/chat/completions", system, self._recent_messages(user_turn_id))
         if self.provider == "vertex":
-            system = self._build_system_prompt(recalled)
+            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_vertex_gemini(system, self._recent_messages(user_turn_id))
         return f"I heard you: {user_text}"
 
@@ -1667,6 +1719,9 @@ class PersonalFaceBrain:
     async def respond(self, user_text: str) -> BrainReply:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
         self._maybe_reload_model_config()
+        just_unlocked = False
+        if not self._owner_unlocked and self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file():
+            just_unlocked = self._try_bootstrap_unlock(user_text)
         turn_started = time.monotonic()
         now = datetime.now(timezone.utc).isoformat()
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
