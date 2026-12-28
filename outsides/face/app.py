@@ -648,10 +648,10 @@ def create_face_app(
         if BlockedNumbersStore().is_blocked(call_meta.get("From")):
             return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
         # 2-state boot gate: while unpaired and preset boot numbers are configured, reject strangers before streaming.
-        boot_nums_raw = os.environ.get("ZAUM_OWNER_PHONE_NUMBERS", "")
-        boot_norms = {normalize_phone(n) for n in boot_nums_raw.split(",") if normalize_phone(n)}
+        from .trusted_callers import load_owner_numbers
+        mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
+        boot_norms = set(load_owner_numbers(mem_dir))
         if boot_norms:
-            mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
             unlock_path = os.path.join(mem_dir, "unlock_state.json")
             owner_unlocked = False
             if os.path.isfile(unlock_path):
