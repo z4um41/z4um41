@@ -820,6 +820,10 @@ class PersonalFaceBrain:
         else:
             tools_lines.append("- [ ] voice_controls: list/configure/design/clone voices (not attached on this channel)")
         tools_lines.append("- [ ] caller_id_linking: bind trusted owner phone numbers (configured in Console/Doorman)")
+        prefs = self.tools.load_connector_prefs() if hasattr(self.tools, "load_connector_prefs") else {}
+        for cname, cstatus in sorted(prefs.items()):
+            if cstatus == "declined":
+                tools_lines.append(f"- [–] {cname}: declined by user")
 
         # 1. System & Role + 2. Matrix Bio + 3. Self-Bio + 4. Global Situational Awareness & 3d Anchor
         if is_owner:
@@ -1583,6 +1587,37 @@ class PersonalFaceBrain:
                             "field": {"type": "string"},
                             "value": {"type": "string"},
                         },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "send_connect_link",
+                    "description": "Send a real 1-tap connector authorization link via SMS (never claim sent unless this tool returns ok=true).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "connector": {"type": "string", "description": "e.g. google, github, openrouter"},
+                            "channel": {"type": "string", "enum": ["sms", "email"]},
+                            "destination": {"type": "string", "description": "Verified phone number or email explicitly provided by the user."},
+                        },
+                        "required": ["connector", "channel", "destination"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_connector_preference",
+                    "description": "Record that the user declined ('declined') or wants ('available') a connector so ZAUM respects their choice and stops offering it.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "connector": {"type": "string"},
+                            "status": {"type": "string", "enum": ["declined", "available"]},
+                        },
+                        "required": ["connector", "status"],
                     },
                 },
             },

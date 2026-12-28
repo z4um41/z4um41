@@ -370,6 +370,18 @@ class FaceToolRegistry:
             description="Verify owner voice step-up passphrase against a salted SHA-256 digest.",
             requires_owner_approval=False,
         )
+        self.register(
+            "send_connect_link",
+            self._tool_send_connect_link,
+            description="Send a real 1-tap connector authorization link via SMS (or return explicit error if unconfigured).",
+            requires_owner_approval=False,
+        )
+        self.register(
+            "set_connector_preference",
+            self._tool_set_connector_preference,
+            description="Record that a user declined ('declined') or wants ('available') a connector so ZAUM respects their choice.",
+            requires_owner_approval=False,
+        )
 
     # ------------------------------------------------------------------
     # Bio formatting helper
@@ -928,4 +940,99 @@ class FaceToolRegistry:
             tool="verify_passphrase",
             summary="Owner passphrase verified." if verified else "Owner passphrase did not match.",
             data={"verified": verified, "algorithm": self._passphrase_record["algorithm"]},
+        )
+
+    def _connector_prefs_path(self) -> Path | None:
+        return (self.memory_dir / "connector_prefs.json") if self.memory_dir is not None else None
+
+    def load_connector_prefs(self) -> dict[str, str]:
+        path = self._connector_prefs_path()
+        if path is None or not path.is_file():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return {str(k).lower(): str(v).lower() for k, v in (raw.get("prefs") or {}).items()}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _tool_set_connector_preference(self, args: Mapping[str, Any]) -> ToolResult:
+        connector = str(args.get("connector") or "").strip().lower()
+        status = str(args.get("status") or "").strip().lower()
+        if not connector:
+            return ToolResult(ok=False, tool="set_connector_preference", summary="connector is required.", error="missing_connector")
+        if status not in ("declined", "available"):
+            return ToolResult(ok=False, tool="set_connector_preference", summary="status must be 'declined' or 'available'.", error="invalid_status")
+        prefs = self.load_connector_prefs()
+        prefs[connector] = status
+        self._write_json(self._connector_prefs_path(), {"prefs": prefs, "updated_at": _utc_now_iso()})
+        return ToolResult(
+            ok=True,
+            tool="set_connector_preference",
+            summary=f"Recorded preference for '{connector}': {status}.",
+            data={"connector": connector, "status": status},
+        )
+
+    async def _tool_send_connect_link(self, args: Mapping[str, Any]) -> ToolResult:
+        import os
+        connector = str(args.get("connector") or "google").strip().lower()
+        channel = str(args.get("channel") or "sms").strip().lower()
+        destination = str(args.get("destination") or "").strip()
+        if not destination:
+            return ToolResult(
+                ok=False,
+                tool="send_connect_link",
+                summary="Destination phone number or email is required — ask the user first.",
+                error="missing_destination",
+            )
+        base_url = (os.environ.get("ZAUM_PUBLIC_URL") or "").strip().rstrip("/")
+        if not base_url:
+            return ToolResult(
+                ok=False,
+                tool="send_connect_link",
+                summary="ZAUM_PUBLIC_URL is not configured, so no connect link can be sent.",
+                error="missing_public_url",
+            )
+        link = f"{base_url}/#connect-{connector}"
+        if channel == "email":
+            return ToolResult(
+                ok=False,
+                tool="send_connect_link",
+                summary="Outbound email sender is not configured yet. Ask if SMS works instead, or tell the user to open the link directly.",
+                data={"link": link, "channel": "email", "connector": connector},
+                error="email_not_configured",
+            )
+        if channel != "sms":
+            return ToolResult(ok=False, tool="send_connect_link", summary="channel must be 'sms' or 'email'.", error="invalid_channel")
+        sid = (os.environ.get("TWILIO_ACCOUNT_SID") or "").strip()
+        token = (os.environ.get("TWILIO_AUTH_TOKEN") or "").strip()
+        from_num = (os.environ.get("TWILIO_PHONE_NUMBER") or "").strip()
+        if not (sid and token and from_num):
+            return ToolResult(
+                ok=False,
+                tool="send_connect_link",
+                summary="Twilio SMS credentials are not configured on this instance.",
+                data={"link": link, "channel": "sms", "connector": connector},
+                error="sms_not_configured",
+            )
+        url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
+        body_text = f"Connect {connector} to your ZAUM (1 tap): {link}"
+        async with httpx.AsyncClient(transport=self._transport, timeout=15.0) as http:
+            resp = await http.post(
+                url,
+                auth=(sid, token),
+                data={"From": from_num, "To": destination, "Body": body_text},
+            )
+            if resp.status_code >= 400:
+                return ToolResult(
+                    ok=False,
+                    tool="send_connect_link",
+                    summary=f"Twilio SMS failed with HTTP {resp.status_code}.",
+                    error="sms_send_failed",
+                )
+            msg_sid = str((resp.json() or {}).get("sid") or "")
+        return ToolResult(
+            ok=True,
+            tool="send_connect_link",
+            summary=f"Sent 1-tap {connector} connect link via SMS to {destination}.",
+            data={"connector": connector, "channel": "sms", "destination": destination, "link": link, "message_sid": msg_sid},
         )
