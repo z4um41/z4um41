@@ -297,7 +297,7 @@ def test_owner_approval_custody_gate_on_all_tools(tmp_path):
 
     # Every built-in tool explicitly declares requires_owner_approval as a bool
     listed = reg.list_tools()
-    assert len(listed) == 7
+    assert len(listed) == 9
     for spec in listed:
         assert isinstance(spec["requires_owner_approval"], bool)
 
