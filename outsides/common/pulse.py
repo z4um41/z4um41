@@ -357,4 +357,44 @@ def render_situational_awareness(
         "Call `pinch_self` anytime to cryptographically verify your own stored history."
     )
     lines.append(f"- **Reality anchor (`3d`):** {witness_line}")
+    cal = render_prediction_calibration(os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory"))
+    if cal:
+        lines.append(f"- **Prediction calibration:** {cal}")
     return "\n".join(lines)
+
+
+def render_prediction_calibration(memory_dir: str | Path | None = None) -> str:
+    """Summarize rolling prediction count, hit rate, and mean Brier error from `predictions.jsonl`."""
+    if memory_dir is None:
+        return ""
+    path = Path(memory_dir) / "predictions.jsonl"
+    if not path.is_file():
+        return ""
+    total = 0
+    scored = 0
+    hits = 0
+    briers: list[float] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            total += 1
+            out = row.get("outcome")
+            if isinstance(out, dict):
+                scored += 1
+                if out.get("caller_hit"):
+                    hits += 1
+                b = out.get("brier_error")
+                if isinstance(b, (int, float)):
+                    briers.append(float(b))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if total == 0:
+        return ""
+    if scored == 0:
+        return f"n={total}, scored=0 (awaiting outcome labels)"
+    hit_pct = round((hits / scored) * 100.0, 1)
+    mean_brier = round(sum(briers) / len(briers), 4) if briers else 0.0
+    return f"n={total}, scored={scored}, hit_rate={hit_pct}%, mean_brier={mean_brier}"
