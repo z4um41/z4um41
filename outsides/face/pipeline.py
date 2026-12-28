@@ -1,4 +1,4 @@
-"""Explicit pluggable voice pipelines: realtime, turn_audio, elevenlabs, openai_tts, or mock (never silent fallback)."""
+"""Explicit pluggable voice pipelines: realtime, turn_audio, elevenlabs, openai_tts, local_tts, or mock (never silent fallback)."""
 from __future__ import annotations
 
 import base64
@@ -7,7 +7,7 @@ from typing import Any
 
 from outsides.common import ZaumOutsideClient
 
-VALID_PIPELINES = ("realtime", "turn_audio", "elevenlabs", "openai_tts", "mock")
+VALID_PIPELINES = ("realtime", "turn_audio", "elevenlabs", "openai_tts", "local_tts", "mock")
 DEFAULT_GREETING = "Hey."
 
 
@@ -167,6 +167,10 @@ def create_pipeline(
         from .openai_tts import OpenAITTSVoicePipeline
 
         return OpenAITTSVoicePipeline(client=client, greeting=greeting, brain=brain)
+    if mode == "local_tts":
+        from .local_tts import LocalTTSVoicePipeline
+
+        return LocalTTSVoicePipeline(client=client, greeting=greeting, brain=brain)
     if client is None:
         raise ValueError(f"Voice pipeline {mode!r} requires a configured ZaumOutsideClient")
     if mode == "turn_audio":
