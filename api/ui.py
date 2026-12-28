@@ -453,6 +453,25 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
     max-width: 820px;
     margin: 0 auto;
   }}
+  main, .grid-2 > *, .row > *, #admin-chat-input, #face-drawer {{ min-width: 0; }}
+  section, .card, #admin-chat-log {{ overflow-wrap: anywhere; }}
+  section, .card pre {{ overflow-x: auto; }}
+  @media (max-width: 900px) {{
+    header {{ position: static; padding: 12px 14px; gap: 10px; }}
+    nav.tabs {{ top: 0; padding: 0; }}
+    nav.tabs button {{ padding: 12px 10px; }}
+    main {{ padding: 18px 14px 44px; }}
+    section {{ padding: 12px; }}
+    .grid-2 {{ grid-template-columns: minmax(0, 1fr); gap: 14px; }}
+    .spend-bar {{ gap: 5px; }}
+    #admin-chat-log {{ min-height: 28vh; max-height: 45vh; }}
+    #admin-chat-send {{ padding: 12px 16px; }}
+    svg#network-svg {{ height: auto; }}
+    .card {{ padding: 10px; }}
+    .row input {{ min-width: 0; }}
+    .modal {{ padding: 10px; }}
+    .qr-frame svg {{ width: min(220px, 64vw); height: auto; }}
+  }}
   .modal-backdrop {{
     display: none;
     position: fixed;
@@ -537,7 +556,7 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   <div id="view-models" class="view">
     <section>
       <h2>03 / Inference Providers (Bring Your Own Key)</h2>
-      <div id="inference-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px;"></div>
+      <div id="inference-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap:12px;"></div>
       <div id="inference-status" class="mono muted" style="margin-top:10px;"></div>
     </section>
   </div>
@@ -563,12 +582,13 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   <div id="view-telemetry" class="view">
     <div class="grid-2">
       <section>
-        <h2>Being Network &amp; Boundaries</h2>
+        <h2>Outside controls</h2>
         <svg id="network-svg" viewBox="0 0 640 260"></svg>
         <div id="beings-list" style="margin-top:14px;"></div>
       </section>
       <section>
-        <h2>Live Pulses (zaum.pulse/v1)</h2>
+        <h2>Last reported activity</h2>
+        <p class="muted">A pulse records a check-in. Sleep and wake controls set permissions. <a href="/status">See turns, failures and funding</a></p>
         <div id="pulses-list"></div>
       </section>
     </div>
@@ -677,10 +697,13 @@ function esc(s) {{
 function render() {{
   if (!STATE) return;
   const sp = STATE.spend || {{}};
-  const env = sp.envelope;
+  const env = sp.envelope?.state === 'open' && !sp.envelope.ended ? sp.envelope : null;
+  const ledger = sp.per_being?.length
+    ? '<span class="pill">Ledger · 24h <strong>$' + esc(sp.spend_24h_usd) + '</strong></span>' +
+      '<span class="pill">Projected/mo $' + esc(sp.projected_monthly_usd) + '</span>'
+    : '<span class="pill">No model calls in ledger · 24h</span>';
   document.getElementById('spend-bar').innerHTML =
-    '<span class="pill">24h: <strong>$' + esc(sp.spend_24h_usd || '0') + '</strong></span>' +
-    '<span class="pill">Projected/mo: <strong>$' + esc(sp.projected_monthly_usd || '0') + '</strong></span>' +
+    ledger +
     (env ? '<span class="pill">Envelope: $' + esc(env.spend_usd) + ' / $' + esc(env.max_usd) + '</span>' : '<span class="pill">No open envelope</span>');
 
   const nodes = (STATE.network && STATE.network.nodes) || [];
@@ -690,7 +713,7 @@ function render() {{
   nodes.forEach((n, idx) => {{
     const x = Math.round(90 + (idx + 0.5) * (460 / Math.max(nodes.length, 1)));
     const y = 185;
-    const fill = n.state === 'asleep' ? '#d29922' : '#3fb950';
+    const fill = n.state === 'asleep' ? '#d29922' : '#e6e3d9';
     svgHtml += '<line x1="320" y1="66" x2="' + x + '" y2="' + (y - 24) + '" stroke="#30363d" stroke-width="2"/>';
     svgHtml += '<circle cx="' + x + '" cy="' + y + '" r="24" fill="' + fill + '" opacity="0.9"/>';
     svgHtml += '<text x="' + x + '" y="' + (y + 4) + '" text-anchor="middle" fill="#0b0e14" font-weight="bold" font-size="11">' + esc(n.being) + '</text>';
@@ -699,7 +722,7 @@ function render() {{
 
   document.getElementById('beings-list').innerHTML = nodes.map(n => {{
     const next = n.state === 'asleep' ? 'awake' : 'asleep';
-    return '<div class="card row"><div><strong>' + esc(n.being) + '</strong> <span class="muted">(' + esc(n.state) + ')</span><div class="mono muted">' + esc(n.room) + '</div></div>' +
+    return '<div class="card row"><div><strong>' + esc(n.being) + '</strong> <span class="muted">(control: ' + esc(n.state) + ')</span><div class="mono muted">' + esc(n.room) + '</div></div>' +
       '<button class="' + (n.state === 'asleep' ? 'ok' : 'warn') + '" onclick="toggleSleep(\\'' + esc(n.being) + '\\', \\'' + next + '\\')">' + (n.state === 'asleep' ? 'Wake' : 'Sleep') + '</button></div>';
   }}).join('') || '<div class="muted">No beings registered yet.</div>';
 
@@ -758,20 +781,26 @@ function render() {{
     '<div class="mono muted">HEAD: ' + esc(w.head || 'none') + '</div></div>';
 
   const pulses = STATE.pulses || [];
+  const missing = nodes.flatMap(n => ['inside', 'outside']
+    .filter(side => !pulses.some(p => p.being === n.being && p.side === side))
+    .map(side => esc(n.being) + ' ' + side));
+  const gaps = missing.length ? '<div class="card muted">No pulse recorded for ' + missing.join(', ') + '.</div>' : '';
   document.getElementById('pulses-list').innerHTML = pulses.map(p => {{
     const loop = p.loop || {{}};
     const world = p.world || {{}};
-    const attn = p.attention || {{}};
     const err = p.error || {{}};
-    const col = loop.status === 'awake' ? 'var(--ok)' : (loop.status === 'error' ? 'var(--bad)' : 'var(--warn)');
-    const lag = (typeof world.lag_s === 'number') ? (' | lag ' + Math.round(world.lag_s) + 's') : '';
-    const errHtml = err.last_error ? '<div class="mono" style="color:var(--bad); font-size:11px; margin-top:2px;">err: ' + esc(err.last_error) + '</div>' : '';
-    return '<div class="card"><div class="row"><strong>' + esc(p.being) + '-' + esc(p.side) + '</strong>' +
-      '<span class="mono" style="color:' + col + ';">● ' + esc(loop.status || 'unknown') + '</span></div>' +
-      '<div class="mono muted" style="font-size:11px;">ticks ' + esc(loop.ticks || 0) + lag +
-      ' | reports ' + esc(attn.reports_since_wake || 0) + (world.summary ? ' | ' + esc(world.summary) : '') + '</div>' +
-      errHtml + '</div>';
-  }}).join('') || '<div class="muted">No live pulses found in /data/inside_state.</div>';
+    const time = value => value && Number.isFinite(Date.parse(value))
+      ? new Date(value).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : 'unknown';
+    const badge = loop.status === 'error' ? 'var(--bad)' : 'var(--ink)';
+    return '<div class="card"><div class="row"><strong>' + esc(p.being) + ' / ' + esc(p.side) + '</strong>' +
+      '<span class="mono" style="color:' + badge + ';">' + esc(loop.status || 'unknown') + '</span></div>' +
+      '<div class="mono muted">Last tick · ' + time(loop.last_tick_at) + '</div>' +
+      (loop.next_tick_at ? '<div class="mono muted">Next due · ' + time(loop.next_tick_at) + '</div>' : '') +
+      (world.last_event_at ? '<div class="mono muted">Last event · ' + time(world.last_event_at) + '</div>' : '') +
+      (world.summary ? '<div class="muted">' + esc(world.summary) + '</div>' : '') +
+      (err.last_error ? '<div class="mono" style="color:var(--bad)">Last recorded error · ' + esc(err.last_error) + '</div>' : '') +
+      '</div>';
+  }}).join('') + gaps || '<div class="muted">No pulses recorded.</div>';
 
   document.getElementById('face-drawer').innerHTML =
     '<div class="card row"><div><strong>Unified Voice &amp; Web Face</strong><div class="muted">Speaks first with live microphone/WebRTC/Twilio onboarding</div></div>' +
@@ -808,7 +837,7 @@ async function loadExperiments() {{
       '<span class="pill">Active: <strong>' + esc(data.active_count || 0) + '</strong></span>' +
       '<span class="pill">Samples: <strong>' + esc(ov.n || 0) + '</strong></span>' +
       '<span class="pill">Avg Latency: <strong>' + esc(ov.avg_latency_ms != null ? ov.avg_latency_ms + ' ms' : '—') + '</strong></span>' +
-      '<span class="pill">Total Cost: <strong>$' + esc((ov.total_cost_usd || 0).toFixed(4)) + '</strong></span>';
+      '<span class="pill">Recorded cost <strong>' + (ov.avg_cost_usd == null ? 'unavailable' : '$' + esc(ov.total_cost_usd.toFixed(4))) + '</strong></span>';
     const exps = data.experiments || [];
     if (!exps.length) {{ box.innerHTML = '<div class="muted">No experiments configured.</div>'; return; }}
     box.innerHTML = exps.map(e => {{
@@ -824,7 +853,7 @@ async function loadExperiments() {{
       return '<div class="card" style="margin-bottom:12px;">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
         '<div><strong>' + esc(e.id) + '</strong> <span class="muted">[' + esc(e.subsystem) + ' &middot; primary: ' + esc(e.primary_metric) + ']</span></div>' +
-        '<button onclick="toggleExperiment(\'' + esc(e.id) + '\', \'' + nextStatus + '\')">' + esc(e.status) + ' &rarr; ' + nextStatus + '</button>' +
+        '<button data-experiment="' + esc(e.id) + '" data-next="' + nextStatus + '">' + esc(e.status) + ' &rarr; ' + nextStatus + '</button>' +
         '</div>' +
         '<table style="width:100%;border-collapse:collapse;font-size:12px;">' +
         '<thead><tr class="muted" style="text-align:left;border-bottom:1px solid var(--border);">' +
@@ -835,6 +864,10 @@ async function loadExperiments() {{
     bar.textContent = 'Experiments unavailable';
   }}
 }}
+document.getElementById('experiments-list').addEventListener('click', event => {{
+  const button = event.target.closest('button[data-experiment]');
+  if (button) toggleExperiment(button.dataset.experiment, button.dataset.next);
+}});
 async function toggleExperiment(id, status) {{
   await apiJson('/v1/owner/experiments/' + encodeURIComponent(id), {{
     method: 'PUT',
@@ -860,6 +893,8 @@ function renderTraces(data) {{
     '<span class="pill">Avg: <strong>' + esc(s.avg_latency_ms || 0) + ' ms</strong></span>' +
     '<span class="pill">Tokens: <strong>' + esc(s.total_prompt_tokens || 0) + ' / ' + esc(s.total_completion_tokens || 0) + '</strong></span>';
 
+  if (!s.total_spans) document.getElementById('trace-summary').textContent =
+    'No Face spans recorded. Trace latency, errors and token usage are unknown.';
   const vc = data.voice_config || {{}};
   document.getElementById('admin-readiness').innerHTML =
     '<div class="card mono muted">Active voice: ' + esc(vc.voice_name || vc.voice_id || 'default') +
@@ -869,7 +904,7 @@ function renderTraces(data) {{
   const issues = data.issues || [];
   document.getElementById('issues-list').innerHTML = issues.length
     ? issues.slice(0, 6).map(i => '<div class="card" style="border-color:var(--warn); margin-bottom:6px;"><strong style="color:var(--warn);">' + esc(i.kind) + '</strong> <span class="muted mono">' + esc(i.timestamp) + '</span><div class="mono" style="margin-top:4px; white-space:pre-wrap;">' + esc(i.detail) + '</div></div>').join('')
-    : '<div class="muted" style="margin-bottom:6px;">No recent tool errors, empty replies, or slow turns detected.</div>';
+    : (s.total_spans ? '<div class="muted">No issues flagged in recorded spans.</div>' : '');
 
   const spans = data.spans || [];
   document.getElementById('traces-list').innerHTML = spans.map(sp => {{
@@ -896,14 +931,16 @@ async function sendAdminChat() {{
   const btn = document.getElementById('admin-chat-send');
   const log = document.getElementById('admin-chat-log');
   const text = (input.value || '').trim();
-  if (!text) return;
+  if (!text || btn.disabled) return;
   input.value = '';
   btn.disabled = true;
+  log.dataset.seeded = '1';
   log.innerHTML += '<div style="margin-bottom:8px;"><strong style="color:var(--accent);">user:</strong> ' + esc(text) + '</div>';
   log.scrollTop = log.scrollHeight;
   try {{
     const res = await apiJson('/v1/console/chat', {{method: 'POST', body: JSON.stringify({{message: text}})}});
-    const reply = (res && res.reply) || '';
+    const reply = res?.reply;
+    if (typeof reply !== 'string' || !reply.trim()) throw new Error('Face returned no reply.');
     log.innerHTML += '<div style="margin-bottom:8px;"><strong style="color:var(--ok);">assistant:</strong> ' + esc(reply) + '</div>';
     log.scrollTop = log.scrollHeight;
     await loadTraces();
@@ -948,7 +985,7 @@ document.querySelectorAll('nav.tabs button[data-tab]').forEach(btn => {{
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + target));
   }});
 }});
-document.getElementById('refresh-btn').addEventListener('click', () => {{ refresh(); loadTraces(); }});
+document.getElementById('refresh-btn').addEventListener('click', () => {{ refresh(); loadTraces(); loadExperiments(); }});
 document.getElementById('export-btn').addEventListener('click', exportKit);
 if (STATE) {{ render(); }} else {{ refresh(); }}
 loadTraces();
