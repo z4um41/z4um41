@@ -54,10 +54,11 @@ def test_openai_tool_call_executes_real_tool_and_returns_grounded_reply(tmp_path
     assert any(c["name"] == "Pat" for c in brain.tools.contacts)
 
 
-def test_unauthenticated_tool_schemas_only_expose_web_research(tmp_path: Path):
+def test_unauthenticated_tool_schemas_expose_zero_tools(tmp_path: Path):
     brain = PersonalFaceBrain(memory_dir=tmp_path, openai_api_key="test-key", provider="openai")
     unauth = [t["function"]["name"] for t in brain._openai_tool_schemas(is_owner=False)]
     owner = [t["function"]["name"] for t in brain._openai_tool_schemas(is_owner=True)]
-    assert unauth == ["web_research"]
+    assert unauth == []
+    assert "web_research" in owner
     assert "manage_contacts" in owner
     assert "recall_memory" in owner
