@@ -1483,24 +1483,163 @@ class PersonalFaceBrain:
         )
         return final_text
 
-    async def _call_openai_compat(self, url: str, system: str, messages: list[dict[str, str]]) -> str:
+    def _openai_tool_schemas(self, *, is_owner: bool) -> list[dict[str, Any]]:
+        """Build OpenAI function-calling schemas for live built-in Face tools."""
+        schemas: list[dict[str, Any]] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "web_research",
+                    "description": "Read-only web search or URL text summary.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "Search query."},
+                            "url": {"type": "string", "description": "Optional URL to fetch and summarize."},
+                        },
+                    },
+                },
+            }
+        ]
+        if not is_owner:
+            return schemas
+        schemas.extend([
+            {
+                "type": "function",
+                "function": {
+                    "name": "recall_memory",
+                    "description": "Search PassiveMemoryGraph and durable turns for relevant past context.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "limit": {"type": "integer"},
+                        },
+                        "required": ["query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_transcript",
+                    "description": "Keyword search across persisted conversation turns (turns.jsonl).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string"},
+                            "limit": {"type": "integer"},
+                        },
+                        "required": ["query"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "manage_contacts",
+                    "description": "Add, list, lookup, or remove personal contacts.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["list", "add", "lookup", "remove"]},
+                            "name": {"type": "string"},
+                            "email": {"type": "string"},
+                            "phone": {"type": "string"},
+                            "relationship": {"type": "string"},
+                            "notes": {"type": "string"},
+                            "query": {"type": "string"},
+                        },
+                        "required": ["action"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "manage_schedule",
+                    "description": "Add, list, or complete reminders and scheduled items.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["list", "add", "complete"]},
+                            "title": {"type": "string"},
+                            "due": {"type": "string"},
+                            "notes": {"type": "string"},
+                        },
+                        "required": ["action"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "update_bio",
+                    "description": "Read or update the persistent bio/understanding of the user.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["read", "update"]},
+                            "field": {"type": "string"},
+                            "value": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        ])
+        return schemas
+
+    async def _call_openai_compat(
+        self,
+        url: str,
+        system: str,
+        messages: list[dict[str, Any]],
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        owner_approved: bool = False,
+        max_tool_rounds: int = 2,
+    ) -> str:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "content-type": "application/json",
         }
-        payload = {
-            "model": self.model,
-            "messages": [{"role": "system", "content": system}, *messages],
-        }
+        convo: list[dict[str, Any]] = [{"role": "system", "content": system}, *messages]
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
-            resp = await http.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-        choices = data.get("choices") or []
-        if not choices:
-            return ""
-        msg = choices[0].get("message") or {}
-        return str(msg.get("content") or "").strip()
+            for round_idx in range(max_tool_rounds + 1):
+                payload: dict[str, Any] = {
+                    "model": self.model,
+                    "messages": convo,
+                }
+                if tools and round_idx < max_tool_rounds:
+                    payload["tools"] = tools
+                    payload["tool_choice"] = "auto"
+                resp = await http.post(url, headers=headers, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                choices = data.get("choices") or []
+                if not choices:
+                    return ""
+                msg = choices[0].get("message") or {}
+                tool_calls = msg.get("tool_calls") or []
+                if not tool_calls or not tools or round_idx >= max_tool_rounds:
+                    return str(msg.get("content") or "").strip()
+                convo.append(msg)
+                for call in tool_calls:
+                    fn = call.get("function") or {}
+                    tname = str(fn.get("name") or "").strip()
+                    raw_args = fn.get("arguments") or "{}"
+                    try:
+                        parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+                    except (ValueError, TypeError):
+                        parsed_args = {}
+                    result = await self.tools.execute(tname, parsed_args, owner_approved=owner_approved)
+                    self._last_turn_tool_notes.append(f"{tname}: {result.summary}")
+                    convo.append({
+                        "role": "tool",
+                        "tool_call_id": str(call.get("id") or tname),
+                        "content": json.dumps(result.to_dict(), ensure_ascii=False),
+                    })
+        return ""
 
     def _try_bootstrap_unlock(self, user_text: str) -> bool:
         """Verify spoken/typed text against salted SHA-256 `passphrase.json` to unlock owner state."""
@@ -1554,17 +1693,27 @@ class PersonalFaceBrain:
         system = self._build_system_prompt(recalled, auth_level=auth_level)
         if auth_event:
             system = f"{system}\n\nAuth event (code-verified this turn): {auth_event}"
+        is_owner = auth_level == "owner_verified"
+        oai_tools = self._openai_tool_schemas(is_owner=is_owner)
         if self.provider == "anthropic":
             return await self._call_anthropic(system, self._recent_messages(user_turn_id))
         if self.provider == "openai":
-            return await self._call_openai_compat(OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id))
+            return await self._call_openai_compat(
+                OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+            )
         if self.provider == "openrouter":
-            return await self._call_openai_compat(OPENROUTER_CHAT_URL, system, self._recent_messages(user_turn_id))
+            return await self._call_openai_compat(
+                OPENROUTER_CHAT_URL, system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+            )
         if self.provider == "huggingface":
-            return await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
+            return await self._call_openai_compat(
+                HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+            )
         if self.provider == "ollama":
             base = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
-            return await self._call_openai_compat(f"{base}/v1/chat/completions", system, self._recent_messages(user_turn_id))
+            return await self._call_openai_compat(
+                f"{base}/v1/chat/completions", system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+            )
         if self.provider == "vertex":
             return await self._call_vertex_gemini(system, self._recent_messages(user_turn_id))
         return f"I heard you: {user_text}"
