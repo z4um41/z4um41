@@ -184,11 +184,8 @@ async def handle_media_stream(
                     log.info("twilio call rejected (blocked number): %s", effective_from)
                     await websocket.close(code=1000)
                     return
-                owner_nums = tuple(
-                    n.strip()
-                    for n in (os.environ.get("ZAUM_OWNER_PHONE_NUMBERS") or "").split(",")
-                    if n.strip()
-                )
+                from outsides.face.trusted_callers import load_owner_numbers
+                owner_nums = load_owner_numbers(memory_dir)
                 arrival_pred = predict_call_arrival(
                     call_metadata or {"From": effective_from},
                     owner_numbers=owner_nums,
