@@ -1898,6 +1898,74 @@ class PersonalFaceBrain:
         except (OSError, json.JSONDecodeError) as exc:
             print(f"zaum.experiments warning: failed to write observation: {exc}", flush=True)
 
+    async def _emit_alibi_receipt(
+        self,
+        *,
+        turn_id: str,
+        user_text: str,
+        reply_text: str,
+        provider: str,
+        model: str,
+        rung: int | str,
+        tool_notes: Sequence[str],
+        auth_event: str,
+    ) -> dict[str, Any] | None:
+        """Record a privacy-preserving SHA-256 alibi leaf locally and to 3d witness when connected.
+
+        Raw transcripts, passwords, and PII are never included in the receipt body — only
+        a salted SHA-256 digest of the turn plus non-sensitive metadata (provider, model,
+        executed tool names, and auth outcome).
+        """
+        salt = secrets.token_hex(16)
+        payload = json.dumps(
+            {"turn_id": turn_id, "user": user_text, "assistant": reply_text},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        turn_digest = hashlib.sha256(f"{salt}:{payload}".encode("utf-8")).hexdigest()
+        tool_names = [n.split(":", 1)[0].strip() for n in tool_notes if n.strip()]
+        outcome = "ok"
+        if "phrase_check=mismatch" in auth_event:
+            outcome = "auth_mismatch"
+        elif "phrase_check=verified" in auth_event:
+            outcome = "auth_verified"
+        kind = "auth_validation" if auth_event else "agent_alibi"
+        ts = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        entry = {
+            "ts": ts,
+            "record_id": f"face-{turn_id}",
+            "kind": kind,
+            "outcome": outcome,
+            "provider": f"{provider}:{model}" if model else str(provider),
+            "rung": rung,
+            "tools": tool_names,
+            "turn_sha256": turn_digest,
+            "salt": salt,
+        }
+        if self.memory_dir is not None:
+            try:
+                alibi_path = self.memory_dir / "alibi.jsonl"
+                alibi_path.parent.mkdir(parents=True, exist_ok=True)
+                with alibi_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
+            except OSError as exc:
+                print(f"zaum.alibi warning: failed to write local alibi leaf: {exc}", flush=True)
+        client = getattr(self, "_zaum_client", None)
+        if client is not None and hasattr(client, "record_witness_receipt"):
+            detail = json.dumps({"turn_sha256": turn_digest, "tools": tool_names, "rung": rung}, separators=(",", ":"))
+            try:
+                await client.record_witness_receipt(
+                    record_id=entry["record_id"],
+                    kind=kind,
+                    outcome=outcome,
+                    provider=entry["provider"],
+                    detail=detail,
+                    occurred_at=ts,
+                )
+            except Exception as exc:
+                print(f"zaum.alibi warning: 3d witness submit failed: {type(exc).__name__}: {exc}", flush=True)
+        return entry
+
     async def respond(self, user_text: str) -> BrainReply:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
         self._maybe_reload_model_config()
@@ -1962,6 +2030,16 @@ class PersonalFaceBrain:
             reply_text=reply_text,
             latency_ms=turn_latency_ms,
             rung=rung,
+        )
+        await self._emit_alibi_receipt(
+            turn_id=user_turn_id,
+            user_text=user_text,
+            reply_text=reply_text,
+            provider=used_provider,
+            model=used_model,
+            rung=rung,
+            tool_notes=tool_notes,
+            auth_event=auth_event,
         )
 
         return BrainReply(
