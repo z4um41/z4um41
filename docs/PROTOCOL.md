@@ -98,3 +98,11 @@ Any implementation in any language is conformant with `zaum.witness/v1` when it 
 ## 8. Direct Verification Without Aggregators
 
 Because disclosures come straight from the person's own archive—verified offline against a neutral public clock—verifiers do not need third-party data aggregators or credit bureaus holding shadow profiles. Every verification can log a mutual inquiry receipt, and organizations seeking stronger assurance can compensate the person directly per disclosed leaf while receiving only the minimal pattern or proof required.
+
+## 9. Private Ledgers, Public Disclosures, and Agent Alibi
+
+The simplest use of `zaum.witness/v1` needs no AI at all: publicly timestamping private data in real time.
+
+- **Private ledgers & bookkeeping:** Entries, invoices, logs, and rolling digests commit continuously as salted leaves under a single signed Merkle root anchored to Bitcoin's neutral public clock.
+- **Public-records disclosures:** When an audit, filing, or disclosure is required, the holder publishes only the required figures or summary alongside their Merkle paths—proving mathematically that they derive from already-committed books without exposing the rest of the ledger.
+- **Agent alibi & self-pinch:** Systems composed of swappable, private, non-rented inference models record each human authentication event, prompt, memory read/write, tool call, and external API action into the same timestamped rollup. That single log supports both **self-pinch** (validating the agent's own memories have not drifted or been altered) and **alibi** (proving what the agent did, when, and why).
