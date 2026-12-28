@@ -25,10 +25,10 @@ def test_save_and_load_model_config_validates_explicitly(tmp_path: Path):
 
 def test_list_inference_providers_never_leaks_keys(tmp_path: Path):
     save_model_config(tmp_path, provider="openrouter", model="deepseek/deepseek-chat")
-    env = {"OPENROUTER_API_KEY": "sk-or-secret-value-never-show", "HUGGINGFACE_API_KEY": "hf_secret"}
+    env = {"OPENROUTER_API_KEY": "sk-or-secret-value-never-show", "HUGGINGFACE_API_KEY": "hf_secret"}  # hygiene: allow synthetic test fixture
     res = asyncio.run(list_inference_providers(None, memory_dir=tmp_path, env=env))
     serialized = str(res)
-    assert "sk-or-secret-value-never-show" not in serialized
+    assert "sk-or-secret-value-never-show" not in serialized  # hygiene: allow synthetic test fixture
     assert "hf_secret" not in serialized
 
     by_id = {p["id"]: p for p in res["providers"]}
