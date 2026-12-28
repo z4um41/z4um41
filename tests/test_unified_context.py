@@ -30,3 +30,7 @@ def test_unified_context_shares_structure_and_gates_private_fields(tmp_path: Pat
     assert "Alice" not in unauth_ctx
     assert "Incoming call prediction:" in unauth_ctx
     assert "locked — auth_level=unknown" in unauth_ctx
+    assert "Owner lock: unlocked (no owner verified yet)" in unauth_ctx
+    assert "Sibling pulses & private sources:** locked" in unauth_ctx
+    assert "- [ ] search_memory" in unauth_ctx
+    assert "- [ ] update_owner_dossier" in unauth_ctx

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -336,7 +337,12 @@ def render_situational_awareness(
             if isinstance(lag_s, (int, float)):
                 parts.append(f"sync_lag={int(lag_s)}s")
             if world.get("summary"):
-                parts.append(f"src={world['summary']}")
+                summary_clean = re.sub(
+                    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+                    "[redacted-email]",
+                    str(world["summary"]),
+                )
+                parts.append(f"src={summary_clean}")
             if attn.get("reports_since_wake"):
                 parts.append(f"reports={attn['reports_since_wake']}")
             if err.get("last_error"):
