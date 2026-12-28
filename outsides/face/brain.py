@@ -1545,29 +1545,27 @@ class PersonalFaceBrain:
         user_turn_id = str(payload.get("user_turn_id") or "")
         recalled: Sequence[str] = payload.get("recalled") or ()
         user_text = str(payload.get("text") or "")
+        auth_event = str(payload.get("auth_event") or "").strip()
         has_passphrase_file = bool(self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file())
         if has_passphrase_file and not self._owner_unlocked:
             auth_level = "unknown"
         else:
             auth_level = "owner_verified"
+        system = self._build_system_prompt(recalled, auth_level=auth_level)
+        if auth_event:
+            system = f"{system}\n\nAuth event (code-verified this turn): {auth_event}"
         if self.provider == "anthropic":
-            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_anthropic(system, self._recent_messages(user_turn_id))
         if self.provider == "openai":
-            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id))
         if self.provider == "openrouter":
-            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(OPENROUTER_CHAT_URL, system, self._recent_messages(user_turn_id))
         if self.provider == "huggingface":
-            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id))
         if self.provider == "ollama":
             base = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
-            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_openai_compat(f"{base}/v1/chat/completions", system, self._recent_messages(user_turn_id))
         if self.provider == "vertex":
-            system = self._build_system_prompt(recalled, auth_level=auth_level)
             return await self._call_vertex_gemini(system, self._recent_messages(user_turn_id))
         return f"I heard you: {user_text}"
 
@@ -1720,8 +1718,13 @@ class PersonalFaceBrain:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
         self._maybe_reload_model_config()
         just_unlocked = False
+        auth_event = ""
         if not self._owner_unlocked and self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file():
             just_unlocked = self._try_bootstrap_unlock(user_text)
+            if just_unlocked:
+                auth_event = "phrase_check=verified. Owner passphrase matched; the system is now unlocked (owner_verified)."
+            else:
+                auth_event = "phrase_check=mismatch. The spoken text did NOT match the stored passphrase hash; the system remains locked."
         turn_started = time.monotonic()
         now = datetime.now(timezone.utc).isoformat()
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
@@ -1747,7 +1750,7 @@ class PersonalFaceBrain:
             facts_count=len(self.facts),
             facts=self.facts,
             recalled=recalled,
-            extra_context={"user_turn_id": user_turn_id},
+            extra_context={"user_turn_id": user_turn_id, "auth_event": auth_event},
         )
         reply_text = resolution.text.strip() or "I caught that, go ahead."
         used_provider = resolution.provider
