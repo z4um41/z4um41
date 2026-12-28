@@ -103,13 +103,15 @@ def test_twilio_media_stream_buffers_mulaw_into_wav_and_replies():
             assert greeting["streamSid"] == "MZ123"
             assert greeting["media"]["payload"]
 
-            # 5 speech frames while greeting is playing -> instant barge-in `clear`, then 46 silence frames -> 1 WAV utterance
+            # 5 speech frames while greeting is playing -> instant barge-in `clear`, then the configured silence window -> 1 WAV utterance
             for _ in range(5):
                 ws.send_json({"event": "media", "media": {"payload": loud_b64}})
             barge = ws.receive_json()
             assert barge["event"] == "clear"
             assert barge["streamSid"] == "MZ123"
-            for _ in range(46):
+            # Flush only after the configured silence window (20 ms per frame).
+            import runtime_config
+            for _ in range(runtime_config.being("face")["twilio_voice"]["silence_chunks_to_flush"]):
                 ws.send_json({"event": "media", "media": {"payload": quiet_b64}})
 
             reply = ws.receive_json()

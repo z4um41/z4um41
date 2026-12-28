@@ -96,13 +96,14 @@ class Dialogue:
         if state == 'asleep':
             raise Failure(403, 'outside-asleep', f'Outside {being} is asleep; dialogue refused', cause='no_grant')
 
-    async def send(self, being, body):
+    async def send(self, being, body, *, msgtype="m.text"):
         import hashlib, json
         await self._require_awake(being)
         pair = await self.registry.pair(being)
         await self.check(pair)
         path = '/rooms/' + quote(pair.room, safe='')
-        content = {'msgtype': 'm.text', 'body': body.body}
+        # Message types are selected by the API, never by an outside's Send body.
+        content = {'msgtype': msgtype, 'body': body.body}
         body_sha = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
         if self.pool is not None:
             async with self.pool.acquire() as conn:

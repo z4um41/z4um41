@@ -162,3 +162,20 @@ def test_first_screen_console_json_and_html(console_env, tmp_path):
         assert "ZAUM Owner Console" in res_html.text
         assert "network-svg" in res_html.text
         assert "secret-value-never-leaked" not in res_html.text
+
+
+def test_browser_can_parse_owner_console():
+    """A malformed inline handler disables all tabs and chat before startup."""
+    import shutil
+    import subprocess
+    from api.ui import render_console_html
+
+    node = shutil.which("node")
+    if node is None:
+        if os.environ.get("CI"):
+            pytest.fail("Node.js is required to check the rendered console in CI")
+        pytest.skip("Install Node.js to check the rendered console")
+    html = render_console_html({"pulses": [{"world": {"summary": "it's </script> time"}}]}).body.decode()
+    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
+    result = subprocess.run([node, "--check"], input=script, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

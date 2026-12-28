@@ -24,6 +24,7 @@ def test_prime_outside_directives_and_gated_sleep():
         if request.url.path == "/v1/dialogue/events":
             return httpx.Response(200, json={
                 "events": [
+                    {"event_id": "$r1", "sender": "@zaum-prime:zaum.local", "content": {"body": json.dumps({"kind": "prime_activity_answer", "text": "Read only"})}},
                     {"event_id": "$d1", "sender": "@zaum-prime:zaum.local", "content": {"body": json.dumps({"kind": "sleep_being", "being": "gmail", "reason": "night"})}},
                 ],
                 "next_event_id": "$d1",

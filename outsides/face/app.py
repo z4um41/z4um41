@@ -8,7 +8,7 @@ import os
 import uuid
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -83,7 +83,6 @@ def _resolve_auto_client(explicit_client: ZaumOutsideClient | None) -> ZaumOutsi
         audience = str(oi.get("audience") or "zaum-api").strip()
         if not issuer or not trust_domain:
             return None
-        from urllib.parse import urlsplit
         origin_host = urlsplit(str(cfg.get("origin") or "")).netloc or issuer
         http = httpx.AsyncClient(
             base_url=api_url,
@@ -227,15 +226,29 @@ def create_face_app(
             fwd_headers["Authorization"] = auth_header
         if cookie_header:
             fwd_headers["Cookie"] = cookie_header
+        # Compose uses an internal transport address. The API checks the public
+        # Host from the installation config, never the calling browser's Host.
+        cfg_path = Path(os.environ.get("ZAUM_API_CONFIG", "/data/zaum-api-config.json"))
         try:
-            async with httpx.AsyncClient(timeout=3.0) as http:
+            if cfg_path.is_file():
+                origin = json.loads(cfg_path.read_text(encoding="utf-8"))["origin"]
+                origin_host = urlsplit(origin).netloc
+                if not origin_host:
+                    raise ValueError("Missing installation origin")
+                fwd_headers["Host"] = origin_host
+                if request.headers.get("origin") not in (None, origin):
+                    raise HTTPException(403, "Foreign owner session origin")
+            async with httpx.AsyncClient(timeout=3.0, trust_env=False) as http:
                 resp = await http.get(f"{api_url}/v1/auth/me", headers=fwd_headers)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    return bool(data.get("authenticated") or data.get("is_owner") or data.get("owner"))
-        except Exception:
-            return False
-        return False
+                if resp.status_code in (401, 403):
+                    return False
+                resp.raise_for_status()
+                data = resp.json()
+                if isinstance(data, dict) and data.get("is_owner") is True:
+                    return True
+                raise HTTPException(503, "Invalid owner verification response")
+        except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError):
+            raise HTTPException(503, "Owner verification unavailable") from None
 
     @app.get("/v1/face/.well-known/jwks.json")
     async def face_jwks() -> JSONResponse:
@@ -260,7 +273,7 @@ def create_face_app(
 
         ttl_seconds = int(body.get("ttl_seconds") or 900)
         requested_visitor = PersonalFaceBrain.sanitize_visitor_id(str(body.get("visitor_id") or ""))
-        if await _is_verified_owner(request) and not requested_visitor:
+        if not requested_visitor and await _is_verified_owner(request):
             subject = "owner"
         else:
             slug = requested_visitor or f"v-{uuid.uuid4().hex[:12]}"
@@ -270,7 +283,7 @@ def create_face_app(
             subject=subject,
             ttl_seconds=ttl_seconds,
         )
-        return JSONResponse(minted)
+        return JSONResponse(minted, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/face/chat/completions")
     async def face_chat_completions(request: Request) -> Response:

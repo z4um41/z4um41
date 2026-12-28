@@ -29,6 +29,7 @@ from . import dialogue as pair_dialogue
 from .beings import Registry, Registration
 from . import birth, funding_notice, inside_store, provisioner
 from . import status as status_reads
+from . import owner_activity
 from . import tools as broker
 from . import memory as memory_reads, context as context_reads
 from .schemas import OutsideIdentity, MemoryTool, MemorySearch, MemoryResult, MemoryToolResult, ContextResult, ContextAccess
@@ -462,6 +463,13 @@ def create_app(*, startup=lifespan):
             'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
             'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'})
 
+    @app.get('/v1/auth/me', response_model=dict[str, bool], dependencies=[Depends(principal)])
+    async def owner_session_check(request: Request, result: Response):
+        """Confirm the owner session for Face without sharing personal details."""
+        require(request, 'owner')
+        result.headers['Cache-Control'] = 'no-store'
+        return {'is_owner': True}
+
     @app.get('/v1/console', response_model=dict, dependencies=[Depends(principal)])
     async def owner_console_json(request: Request):
         require(request, 'owner')
@@ -472,6 +480,18 @@ def create_app(*, startup=lifespan):
         )
         from fastapi.responses import JSONResponse
         return JSONResponse(snap, headers={'Cache-Control': 'no-store'})
+
+    @app.get('/v1/console/activity', response_model=dict, dependencies=[Depends(principal)])
+    async def console_activity(request: Request, result: Response):
+        require(request, 'owner')
+        result.headers['Cache-Control'] = 'no-store'
+        return await owner_activity.read(app.state)
+
+    @app.post('/v1/console/activity/questions', response_model=dict, status_code=202, dependencies=[Depends(principal)])
+    async def ask_prime(request: Request, result: Response, body: owner_activity.Question):
+        require(request, 'owner')
+        result.headers['Cache-Control'] = 'no-store'
+        return await owner_activity.ask(app.state, body)
 
     @app.get('/v1/console/traces', response_model=dict, dependencies=[Depends(principal)])
     async def owner_console_traces(request: Request, limit: int = 25):
@@ -491,20 +511,32 @@ def create_app(*, startup=lifespan):
         fwd_headers: dict[str, str] = {}
         if request.headers.get('authorization'):
             fwd_headers['Authorization'] = request.headers['authorization']
-        if request.headers.get('cookie'):
-            fwd_headers['Cookie'] = request.headers['cookie']
-        async with httpx.AsyncClient(timeout=60.0) as client_http:
-            sess_res = await client_http.post(f'{face_internal}/v1/face/voice-session', headers=fwd_headers, json={})
-            sess_res.raise_for_status()
-            token = (sess_res.json() or {}).get('token', '')
-            chat_res = await client_http.post(
-                f'{face_internal}/v1/face/chat/completions',
-                headers={'Authorization': f'Bearer {token}'},
-                json={'model': 'zaum-outside', 'stream': False, 'messages': [{'role': 'user', 'content': message}]},
-            )
-            chat_res.raise_for_status()
-            choices = (chat_res.json() or {}).get('choices') or []
-            reply = ((choices[0].get('message') or {}).get('content') or '') if choices else ''
+        elif request.cookies.get(sso.SESSION_COOKIE):
+            fwd_headers['Cookie'] = f'{sso.SESSION_COOKIE}={request.cookies[sso.SESSION_COOKIE]}'
+        else:
+            raise Failure(403, 'console-session', 'Chat requires an owner session cookie or bearer token')
+        async with httpx.AsyncClient(timeout=60.0, trust_env=False) as client_http:
+            try:
+                session = await client_http.post(f'{face_internal}/v1/face/voice-session', headers=fwd_headers, json={})
+                session.raise_for_status()
+                data = session.json()
+                token = data.get('token') if isinstance(data, dict) else None
+                if not isinstance(token, str) or not token.strip() or data.get('subject') != 'owner':
+                    raise Failure(502, 'console-session', 'Face did not verify the owner. Your message was not sent.')
+            except (httpx.HTTPError, ValueError):
+                raise Failure(502, 'console-session', 'Face could not start an owner session. Your message was not sent.') from None
+            try:
+                chat_res = await client_http.post(
+                    f'{face_internal}/v1/face/chat/completions',
+                    headers={'Authorization': f'Bearer {token}'},
+                    json={'model': 'zaum-outside', 'stream': False, 'messages': [{'role': 'user', 'content': message}]},
+                )
+                chat_res.raise_for_status()
+                reply = chat_res.json()['choices'][0]['message']['content']
+                if not isinstance(reply, str) or not reply.strip():
+                    raise Failure(502, 'console-reply', 'Face returned an empty reply')
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+                raise Failure(502, 'console-reply', 'Face did not return a valid reply. Check the conversation before retrying.') from None
         from fastapi.responses import JSONResponse
         return JSONResponse({'reply': reply}, headers={'Cache-Control': 'no-store'})
 
@@ -1159,7 +1191,7 @@ def create_app(*, startup=lifespan):
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
                     [{'MatrixToken': []}, {'OutsideSVID': []}, {}] if path in ('/v1/witness/pinch', '/v1/witness/receipts', '/v1/witness/artifacts') else
-                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/', '/v1/witness/', '/v1/console/')) or path in ('/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
+                    [{}] if path.startswith(('/v1/funding/', '/v1/owner/', '/v1/witness/', '/v1/console/')) or path in ('/v1/auth/me', '/status', '/v1/status', '/v1/console', '/', '/v1/outside/action-requests/{request_id}/decision') else
                     [{'OutsideSVID': []}, {}] if path in ('/v1/credentials', '/v1/soma/observations') else
                     [{'MatrixToken': []}, {}] if path in ('/v1/funding', '/v1/beings/{being}/outside-state', '/v1/soma/state') else
                     [{'MatrixToken': []}, {}, {'HomeserverToken': []}, {'OutsideSVID': []}])

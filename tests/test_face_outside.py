@@ -57,7 +57,9 @@ def test_face_web_ws_speaks_first_twilio_twiml_media_and_handoff():
             tws.send_json({"event": "start", "start": {"streamSid": "MZ123"}})
             for _ in range(5):
                 tws.send_json({"event": "media", "media": {"payload": loud_b64}})
-            for _ in range(46):
+            # Flush only after the configured silence window (20 ms per frame).
+            import runtime_config
+            for _ in range(runtime_config.being("face")["twilio_voice"]["silence_chunks_to_flush"]):
                 tws.send_json({"event": "media", "media": {"payload": quiet_b64}})
             out_media = tws.receive_json()
             assert out_media["event"] == "media"

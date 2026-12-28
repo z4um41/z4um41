@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from outsides.common import ZaumAPIError, ZaumOutsideClient
+from outsides.common import ZaumAPIError, ZaumOutsideClient, activity
 
 log = logging.getLogger("zaum.outside.prime")
 
@@ -102,6 +102,9 @@ class PrimeOutside:
             except ValueError:
                 continue
             if not isinstance(directive, dict) or "kind" not in directive:
+                continue
+            # Observations and read-only answers are never directives.
+            if directive["kind"] in (activity.ANSWER, "being_report", "inside_proposal"):
                 continue
             res = await self.execute_directive(directive, request_event_id=ev["event_id"])
             await self.client.post_dialogue(

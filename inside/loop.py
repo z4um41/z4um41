@@ -33,6 +33,8 @@ import asyncpg
 import httpx
 
 from outsides.common.pulse import make_pulse, save_pulse_atomic
+from outsides.common import activity
+from .prime_activity import answer
 
 log = logging.getLogger("zaum.inside.loop")
 
@@ -138,6 +140,44 @@ class InsideLoop:
         res.raise_for_status()
         return str((res.json() or {}).get("event_id") or "")
 
+    async def _registered_names(self):
+        conn = await asyncpg.connect(self.dsn)
+        try:
+            return {row["being"] for row in await conn.fetch("SELECT being FROM api.beings")}
+        finally:
+            await conn.close()
+
+    async def _answer_activity(self, pair, events, new_events, settings):
+        inbox = [decoded for event in events if (decoded := activity.decode(
+            event, pair["room"], pair["inside"], pair["outside"])) is not None]
+        new_ids = {event.get("event_id") for event in new_events}
+        questions = [item for item in inbox if item["kind"] == activity.QUESTION and item["id"] in new_ids]
+        if not questions:
+            return
+        # The room may have changed since the API delivered the owner's question.
+        members = await self._http.get(
+            f"{self.homeserver}/_matrix/client/v3/rooms/{pair['room']}/joined_members",
+            headers=self._headers(), params={"user_id": pair["inside"]})
+        members.raise_for_status()
+        if set(members.json()["joined"]) != {pair["inside"], pair["outside"], pair["indexer"]}:
+            raise RuntimeError("Prime pair membership changed before answering")
+        names = await self._registered_names()
+        sides = activity.components(self.state_path.parent, names, datetime.now(timezone.utc))
+        # This tick has already read the room. The previous on-disk pulse is
+        # normally overdue while we answer, before _persist_state runs.
+        for row in sides:
+            if row["being"] == "prime" and row["side"] == "inside":
+                row.update(state="current", last_tick_at=self.state["last_tick_at"],
+                           reported_error=bool(self.state.get("last_error")))
+        for question in questions:
+            reply = answer(question, inbox, sides, settings)
+            if reply is None:
+                continue
+            txn = "prime-activity-" + uuid.uuid5(uuid.NAMESPACE_URL, question["id"]).hex
+            receipt = await self._send_room_message(pair["room"], pair["inside"], json.dumps(reply), txn_id=txn)
+            if not receipt:
+                raise RuntimeError("Missing Matrix receipt for Prime's answer")
+
     def _inspect_new_face_traces(self) -> list[dict[str, Any]]:
         traces_path = self.face_memory_dir / "traces.jsonl"
         if not traces_path.is_file():
@@ -230,7 +270,11 @@ class InsideLoop:
         seen_list = list(self.state.get("seen_event_ids") or [])
         seen_set = set(seen_list)
 
-        events = await self._poll_room_messages(room_id, inside_id)
+        if self.being == "prime":
+            settings = activity.limits()
+            events = await self._poll_room_messages(room_id, inside_id, limit=settings["room_events"])
+        else:
+            events = await self._poll_room_messages(room_id, inside_id)
         new_events = []
         for ev in events:
             eid = str(ev.get("event_id") or "")
@@ -241,6 +285,9 @@ class InsideLoop:
             new_events.append(ev)
             self.state["last_event_id"] = eid
 
+        # Send before advancing the cursor. A retry uses the same Matrix transaction.
+        if self.being == "prime" and new_events:
+            await self._answer_activity(active_pair, events, new_events, settings)
         if new_events:
             self.state["events_seen"] = int(self.state.get("events_seen") or 0) + len(new_events)
             # Keep a bounded rolling window of processed event IDs for idempotency.

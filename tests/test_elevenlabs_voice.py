@@ -161,7 +161,9 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
                 tws.send_json({"event": "media", "media": {"payload": loud_b64}})
             clear = tws.receive_json()
             assert clear["event"] == "clear"
-            for _ in range(46):
+            # Flush only after the configured silence window (20 ms per frame).
+            import runtime_config
+            for _ in range(runtime_config.being("face")["twilio_voice"]["silence_chunks_to_flush"]):
                 tws.send_json({"event": "media", "media": {"payload": quiet_b64}})
             out = tws.receive_json()
             assert out["event"] == "media"
