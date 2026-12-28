@@ -801,22 +801,25 @@ class PersonalFaceBrain:
         tools_lines.extend([
             f"- [{owner_mark}] search_memory(query): active memory search across stored turns and chunks.",
             f"- [{owner_mark}] update_owner_dossier(field_key, value, status): persist facts learned about the owner.",
-            "- [x] read_repo_file(path): read a non-secret file from this deployment's repo.",
+            f"- [{owner_mark}] read_repo_file(path): read a non-secret file from this deployment's repo.",
             f"- [{owner_mark}] create_github_issue(title, body, labels): file an issue when configured.",
             f"- [{owner_mark}] pinch_self(kind, record_id, limit): verify 3d receipts (Ed25519, salted Merkle path, Bitcoin timestamp).",
             f"- [{owner_mark}] recent_reports(from_being, limit): read reports from sibling beings (e.g. 'google').",
         ])
         if self._voice_controller is not None:
-            vc = self._voice_controller.voice_config() if hasattr(self._voice_controller, "voice_config") else {}
             tools_lines.extend([
-                "- [x] list_voices(): inspect available voices.",
-                "- [x] configure_voice(voice_id, model_id, speed, stability, similarity_boost, style): adjust voice/pacing live.",
-                "- [x] design_voice(voice_description, voice_name): create a voice from a description.",
-                "- [x] clone_owner_voice(name): clone owner voice on explicit request.",
-                f"Active voice: id={vc.get('voice_id', 'default')} model={vc.get('model_id', 'default')}"
-                + (f" ({vc['voice_name']})" if vc.get("voice_name") else "")
-                + (" [v3 inline audio tags active]" if vc.get("v3_audio_tags_active") else ""),
+                f"- [{owner_mark}] list_voices(): inspect available voices.",
+                f"- [{owner_mark}] configure_voice(voice_id, model_id, speed, stability, similarity_boost, style): adjust voice/pacing live.",
+                f"- [{owner_mark}] design_voice(voice_description, voice_name): create a voice from a description.",
+                f"- [{owner_mark}] clone_owner_voice(name): clone owner voice on explicit request.",
             ])
+            if is_owner:
+                vc = self._voice_controller.voice_config() if hasattr(self._voice_controller, "voice_config") else {}
+                tools_lines.append(
+                    f"Active voice: id={vc.get('voice_id', 'default')} model={vc.get('model_id', 'default')}"
+                    + (f" ({vc['voice_name']})" if vc.get("voice_name") else "")
+                    + (" [v3 inline audio tags active]" if vc.get("v3_audio_tags_active") else "")
+                )
         else:
             tools_lines.append("- [ ] voice_controls: list/configure/design/clone voices (not attached on this channel)")
         tools_lines.append("- [ ] caller_id_linking: bind trusted owner phone numbers (configured in Console/Doorman)")
@@ -878,7 +881,7 @@ class PersonalFaceBrain:
             f"Last open: {sa['time_since_last_app_open']} | Last user speech: {sa['time_since_last_user_speech']} | "
             f"Last assistant speech: {sa['time_since_last_assistant_speech']}.",
         ]
-        if sa.get("last_turn_role") and sa.get("last_turn_preview"):
+        if is_owner and sa.get("last_turn_role") and sa.get("last_turn_preview"):
             pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         if merged_arrival:
             pov_lines.append("Arrival metadata: " + ", ".join(f"{k}={v}" for k, v in list(merged_arrival.items())[:10]))
@@ -909,22 +912,26 @@ class PersonalFaceBrain:
             else:
                 sections.append("Living Owner Dossier: no fields confirmed yet.")
 
-        # 6. Memory architecture briefing + rendered passive recalls
-        mem_lines = [
-            "Memory primitives:",
-            "- Passive memory ('Reminded of' below): chunks automatically surfaced by similarity from stored history before this turn was rendered.",
-            "- Active memory (search_memory tool): query stored chunks with keywords or phrases; matches are returned directly to you.",
-        ]
-        if self.facts:
-            mem_lines.append("Stored facts:\n" + "\n".join(f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]))
-        if recalled:
-            mem_lines.append("Reminded of (passive recall):\n" + "\n".join(f"- {r}" for r in recalled))
-        sections.append("\n".join(mem_lines))
+        # 6. Memory architecture briefing + rendered passive recalls (owner-only by construction)
+        if not is_owner:
+            sections.append(f"Memory primitives: (locked — auth_level={auth_level}).")
+        else:
+            mem_lines = [
+                "Memory primitives:",
+                "- Passive memory ('Reminded of' below): chunks automatically surfaced by similarity from stored history before this turn was rendered.",
+                "- Active memory (search_memory tool): query stored chunks with keywords or phrases; matches are returned directly to you.",
+            ]
+            if self.facts:
+                mem_lines.append("Stored facts:\n" + "\n".join(f"- {f['kind']}: {f['value']}" for f in self.facts[-12:]))
+            if recalled:
+                mem_lines.append("Reminded of (passive recall):\n" + "\n".join(f"- {r}" for r in recalled))
+            sections.append("\n".join(mem_lines))
 
         site_section = self.site_knowledge.render_prompt_section()
         if site_section:
             sections.append(site_section)
-        sections.extend(self.inside.build_context_sections())
+        if is_owner:
+            sections.extend(self.inside.build_context_sections())
         return "\n\n".join(sections)
 
     @staticmethod
@@ -1054,7 +1061,12 @@ class PersonalFaceBrain:
             meta={"opening": True, "situational_awareness": sa},
         )
 
-    def _recent_messages(self, current_turn_id: str) -> list[dict[str, str]]:
+    def _recent_messages(self, current_turn_id: str, *, is_owner: bool = True) -> list[dict[str, str]]:
+        if not is_owner:
+            if not self.turns:
+                return []
+            target = next((t for t in reversed(self.turns) if t.turn_id == current_turn_id), self.turns[-1])
+            return [{"role": "user", "content": target.text}]
         window = self.turns[-self.max_history_turns :]
         messages: list[dict[str, str]] = []
         for t in window:
@@ -1409,19 +1421,21 @@ class PersonalFaceBrain:
                 return f"{name}->{status}"
         return f"{name}->ok"
 
-    async def _call_anthropic(self, system: str, messages: list[dict[str, Any]]) -> str:
+    async def _call_anthropic(
+        self, system: str, messages: list[dict[str, Any]], *, is_owner: bool = True
+    ) -> str:
         headers = {
             "x-api-key": self._api_key,
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
         conv: list[dict[str, Any]] = list(messages)
-        tools = self._anthropic_tool_schemas()
+        tools = self._anthropic_tool_schemas() if is_owner else []
         started_ns = time.time_ns()
         final_text = ""
         in_tokens = 0
         out_tokens = 0
-        max_rounds = 5
+        max_rounds = 5 if tools else 1
         turn_tool_notes: list[str] = []
         async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
             for round_idx in range(max_rounds):
@@ -1437,11 +1451,12 @@ class PersonalFaceBrain:
                         }
                     ],
                     "messages": conv,
-                    "tools": tools,
                 }
-                if is_final_round:
-                    # Guarantee a spoken text reply rather than exiting the loop with "".
-                    payload["tool_choice"] = {"type": "none"}
+                if tools:
+                    payload["tools"] = tools
+                    if is_final_round:
+                        # Guarantee a spoken text reply rather than exiting the loop with "".
+                        payload["tool_choice"] = {"type": "none"}
                 resp = await http.post(ANTHROPIC_MESSAGES_URL, headers=headers, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
@@ -1489,6 +1504,8 @@ class PersonalFaceBrain:
 
     def _openai_tool_schemas(self, *, is_owner: bool) -> list[dict[str, Any]]:
         """Build OpenAI function-calling schemas for live built-in Face tools."""
+        if not is_owner:
+            return []
         schemas: list[dict[str, Any]] = [
             {
                 "type": "function",
@@ -1505,8 +1522,6 @@ class PersonalFaceBrain:
                 },
             }
         ]
-        if not is_owner:
-            return schemas
         schemas.extend([
             {
                 "type": "function",
@@ -1730,27 +1745,28 @@ class PersonalFaceBrain:
             system = f"{system}\n\nAuth event (code-verified this turn): {auth_event}"
         is_owner = auth_level == "owner_verified"
         oai_tools = self._openai_tool_schemas(is_owner=is_owner)
+        recent = self._recent_messages(user_turn_id, is_owner=is_owner)
         if self.provider == "anthropic":
-            return await self._call_anthropic(system, self._recent_messages(user_turn_id))
+            return await self._call_anthropic(system, recent, is_owner=is_owner)
         if self.provider == "openai":
             return await self._call_openai_compat(
-                OPENAI_CHAT_URL, system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+                OPENAI_CHAT_URL, system, recent, tools=oai_tools, owner_approved=is_owner
             )
         if self.provider == "openrouter":
             return await self._call_openai_compat(
-                OPENROUTER_CHAT_URL, system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+                OPENROUTER_CHAT_URL, system, recent, tools=oai_tools, owner_approved=is_owner
             )
         if self.provider == "huggingface":
             return await self._call_openai_compat(
-                HUGGINGFACE_CHAT_URL, system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+                HUGGINGFACE_CHAT_URL, system, recent, tools=oai_tools, owner_approved=is_owner
             )
         if self.provider == "ollama":
             base = (os.environ.get("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
             return await self._call_openai_compat(
-                f"{base}/v1/chat/completions", system, self._recent_messages(user_turn_id), tools=oai_tools, owner_approved=is_owner
+                f"{base}/v1/chat/completions", system, recent, tools=oai_tools, owner_approved=is_owner
             )
         if self.provider == "vertex":
-            return await self._call_vertex_gemini(system, self._recent_messages(user_turn_id))
+            return await self._call_vertex_gemini(system, recent)
         return f"I heard you: {user_text}"
 
     async def _call_vertex_gemini(self, system: str, messages: list[dict[str, str]]) -> str:
