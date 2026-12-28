@@ -32,7 +32,7 @@ def test_twilio_voice_and_sms_e2e_behind_proxy(monkeypatch):
 
     voice_params = {
         "CallSid": "CA00000000000000000000000000000001",
-        "AccountSid": "AC00000000000000000000000000000001",
+        "AccountSid": "AC00000000000000000000000000000001",  # hygiene: allow synthetic test fixture
         "From": "+15555550100",
         "To": "+15555550199",
         "CallStatus": "ringing",
