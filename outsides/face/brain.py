@@ -828,6 +828,7 @@ class PersonalFaceBrain:
             f"- [{owner_mark}] create_github_issue(title, body, labels): file an issue when configured.",
             f"- [{owner_mark}] pinch_self(kind, record_id, limit): verify 3d receipts (Ed25519, salted Merkle path, Bitcoin timestamp).",
             f"- [{owner_mark}] recent_reports(from_being, limit): read reports from sibling beings (e.g. 'google').",
+            f"- [{owner_mark}] place_outbound_call(to, purpose, recipient_name): dial out via Twilio on the owner's behalf (callee joins isolated as non-owner).",
         ])
         if self._voice_controller is not None:
             tools_lines.extend([
@@ -1299,6 +1300,14 @@ class PersonalFaceBrain:
                     str(tool_input.get("value") or ""),
                     status=str(tool_input.get("status") or "inferred"),
                 )
+            if name == "place_outbound_call":
+                from .twilio import place_outbound_call
+                return await place_outbound_call(
+                    to=str(tool_input.get("to") or ""),
+                    purpose=str(tool_input.get("purpose") or ""),
+                    recipient_name=str(tool_input.get("recipient_name") or ""),
+                    transport=self._web_transport if self._web_transport is not None else self._transport,
+                )
             if name == "create_github_issue":
                 raw_labels = tool_input.get("labels")
                 labels = [str(x) for x in raw_labels] if isinstance(raw_labels, list) else None
@@ -1445,6 +1454,8 @@ class PersonalFaceBrain:
                 return f"{name}->{status or 'ok'} ({vname or vid})"
             if name == "pinch_self":
                 return f"pinch_self->real={result.get('real')} verified={result.get('verified_count', 0)} ots={result.get('ots_confirmed_count', 0)}"
+            if name == "place_outbound_call":
+                return f"place_outbound_call->ok={result.get('ok')} ({result.get('call_sid') or result.get('error') or ''})"
             if name == "create_github_issue":
                 num = result.get("number")
                 url = result.get("html_url") or ""
@@ -1759,6 +1770,22 @@ class PersonalFaceBrain:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "place_outbound_call",
+                    "description": "Place a real outbound phone call via Twilio on the owner's behalf. Never claim placed unless ok=true.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "to": {"type": "string", "description": "Destination phone number (E.164 or 10-digit US)."},
+                            "purpose": {"type": "string", "description": "Short reason for the call."},
+                            "recipient_name": {"type": "string", "description": "Name of the person being called."},
+                        },
+                        "required": ["to"],
+                    },
+                },
+            },
         ])
         return schemas
 
@@ -1842,6 +1869,7 @@ class PersonalFaceBrain:
                         "read_repo_file",
                         "pinch_self",
                         "recent_reports",
+                        "place_outbound_call",
                     ):
                         b_res = await self._execute_tool(tname, parsed_args)
                         note = f"{tname}: {b_res.get('url') or b_res.get('error') or 'ok'}"

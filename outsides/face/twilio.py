@@ -349,3 +349,68 @@ async def send_sms(
         outcome=outcome,
     )
     return {"status": "executed", "request_id": gate["request_id"], "outcome": outcome, "receipt": receipt}
+
+
+async def place_outbound_call(
+    *,
+    to: str,
+    purpose: str = "",
+    recipient_name: str = "",
+    stream_url: str | None = None,
+    transport: Any = None,
+) -> dict[str, Any]:
+    """Place a real outbound Twilio call that streams to ZAUM Face as a non-owner contact."""
+    import httpx
+    from .blocked import normalize_phone
+
+    digits = normalize_phone(to)
+    if not digits:
+        return {"ok": False, "error": "invalid_phone_number"}
+    if len(digits) == 10:
+        norm_to = f"+1{digits}"
+    elif len(digits) == 11 and digits.startswith("1"):
+        norm_to = f"+{digits}"
+    else:
+        norm_to = f"+{digits}"
+    sid = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+    token = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+    from_num = os.environ.get("TWILIO_PHONE_NUMBER", "").strip()
+    if not (sid and token and from_num):
+        return {"ok": False, "error": "twilio_not_configured"}
+
+    resolved_stream = (stream_url or os.environ.get("ZAUM_TWILIO_STREAM_URL") or "").strip()
+    if not resolved_stream:
+        domain = os.environ.get("ZAUM_DOMAIN", "").strip()
+        if domain:
+            resolved_stream = f"wss://{domain}/twilio/media-stream"
+        else:
+            return {"ok": False, "error": "missing_stream_url"}
+
+    twiml = build_voice_twiml(
+        resolved_stream,
+        greeting=None,
+        stream_params={
+            "From": norm_to,
+            "Direction": "outbound-api",
+            "recipient_name": (recipient_name or "").strip(),
+            "purpose": (purpose or "").strip(),
+        },
+    )
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json"
+    data = {
+        "To": norm_to,
+        "From": from_num,
+        "Twiml": twiml,
+    }
+    async with httpx.AsyncClient(transport=transport, timeout=15.0) as http:
+        resp = await http.post(url, data=data, auth=(sid, token))
+    if resp.status_code >= 400:
+        return {"ok": False, "error": f"twilio_{resp.status_code}", "detail": resp.text}
+    payload = resp.json()
+    return {
+        "ok": True,
+        "to": norm_to,
+        "recipient_name": (recipient_name or "").strip(),
+        "call_sid": payload.get("sid"),
+        "status": payload.get("status"),
+    }
