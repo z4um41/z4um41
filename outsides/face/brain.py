@@ -831,8 +831,7 @@ class PersonalFaceBrain:
                 "- Your limits are explicit in runtime config, and you can verify your own history anytime with pinch_self.\n"
                 "- Your mutable state may change or be forgotten over time, while stamped 3d leaves remain verifiable against Bitcoin's neutral public clock.\n"
                 "- You currently know little or nothing about your person. Capabilities (phone, email/calendar, GitHub, private vault, 3d proofs, funding envelope) activate only when your person invites them, one at a time.\n"
-                "- Your first job is to reduce that uncertainty naturally: be genuinely curious, ask one open question at a time, and record only what your person chooses to share.\n"
-                "- Never use filler prompts like 'What would you like to work on or talk about today?' or 'How can I help?'. Ask one concrete onboarding question to unlock or learn your person."
+                "- Your first job is to reduce that uncertainty naturally: be genuinely curious, ask one open question at a time, and record only what your person chooses to share."
             )
         sections.extend([
             f"Matrix bio (what you show outward):\n{matrix_bio}",
@@ -840,18 +839,26 @@ class PersonalFaceBrain:
             "\n".join(tools_lines),
         ])
 
-        # 4. Context & Matrix POV (how this context was gathered)
+        # 4. Context & Matrix POV (pure facts: who, medium, state, time)
         local_clock = sa.get("current_time_local") or sa["current_time_utc"]
-        pov_lines = [
-            f"User local time: {local_clock} | Last open: {sa['time_since_last_app_open']} | "
-            f"Last user speech: {sa['time_since_last_user_speech']} | Last assistant speech: {sa['time_since_last_assistant_speech']} | "
-            f"Turns in thread: {sa['total_turns']}.",
-        ]
-        if sa.get("last_turn_role") and sa.get("last_turn_preview"):
-            pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         merged_arrival = dict(getattr(self, "last_arrival_context", {}) or {})
         if arrival_context:
             merged_arrival.update({k: v for k, v in arrival_context.items() if v not in (None, "")})
+        medium = "phone" if (arrival_prediction is not None or merged_arrival.get("From") or merged_arrival.get("CallSid")) else "conversation"
+        first_ts = self.turns[0].timestamp if self.turns else None
+        if arrival_prediction is not None:
+            call_state = f"picking up incoming call (now {local_clock})"
+        elif first_ts:
+            call_state = f"in progress — {sa['total_turns']} turns since {first_ts}, now {local_clock}"
+        else:
+            call_state = f"first contact (0 prior turns, now {local_clock})"
+        pov_lines = [
+            f"Medium: {medium} | State: {call_state} | Auth: {auth_level} (verified={str(is_owner).lower()})",
+            f"Last open: {sa['time_since_last_app_open']} | Last user speech: {sa['time_since_last_user_speech']} | "
+            f"Last assistant speech: {sa['time_since_last_assistant_speech']}.",
+        ]
+        if sa.get("last_turn_role") and sa.get("last_turn_preview"):
+            pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         if merged_arrival:
             pov_lines.append("Arrival metadata: " + ", ".join(f"{k}={v}" for k, v in list(merged_arrival.items())[:10]))
         if arrival_prediction:
