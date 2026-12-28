@@ -789,13 +789,14 @@ class PersonalFaceBrain:
             if name:
                 mark = "x" if is_owner else " "
                 tools_lines.append(f"- [{mark}] {name}: {desc}")
+        owner_mark = "x" if is_owner else " "
         tools_lines.extend([
-            "- [x] search_memory(query): active memory search across stored turns and chunks.",
-            "- [x] update_owner_dossier(field_key, value, status): persist facts learned about the owner.",
+            f"- [{owner_mark}] search_memory(query): active memory search across stored turns and chunks.",
+            f"- [{owner_mark}] update_owner_dossier(field_key, value, status): persist facts learned about the owner.",
             "- [x] read_repo_file(path): read a non-secret file from this deployment's repo.",
-            "- [x] create_github_issue(title, body, labels): file an issue when configured.",
-            "- [x] pinch_self(kind, record_id, limit): verify 3d receipts (Ed25519, salted Merkle path, Bitcoin timestamp).",
-            "- [x] recent_reports(from_being, limit): read reports from sibling beings (e.g. 'google').",
+            f"- [{owner_mark}] create_github_issue(title, body, labels): file an issue when configured.",
+            f"- [{owner_mark}] pinch_self(kind, record_id, limit): verify 3d receipts (Ed25519, salted Merkle path, Bitcoin timestamp).",
+            f"- [{owner_mark}] recent_reports(from_being, limit): read reports from sibling beings (e.g. 'google').",
         ])
         if self._voice_controller is not None:
             vc = self._voice_controller.voice_config() if hasattr(self._voice_controller, "voice_config") else {}
@@ -813,12 +814,19 @@ class PersonalFaceBrain:
         tools_lines.append("- [ ] caller_id_linking: bind trusted owner phone numbers (configured in Console/Doorman)")
 
         # 1. System & Role + 2. Matrix Bio + 3. Self-Bio + 4. Global Situational Awareness & 3d Anchor
-        from outsides.common.pulse import render_situational_awareness
-        global_sa = render_situational_awareness(
-            being=self._BEING,
-            side="outside",
-            user_timezone=str(sa.get("user_timezone") or os.environ.get("ZAUM_USER_TIMEZONE") or "America/Los_Angeles"),
-        )
+        if is_owner:
+            from outsides.common.pulse import render_situational_awareness
+            global_sa = render_situational_awareness(
+                being=self._BEING,
+                side="outside",
+                user_timezone=str(sa.get("user_timezone") or os.environ.get("ZAUM_USER_TIMEZONE") or "America/Los_Angeles"),
+            )
+        else:
+            global_sa = (
+                "### Situational Awareness (Global Pulse)\n"
+                "- **You are:** `face` (`outside` side)\n"
+                "- **Sibling pulses & private sources:** locked until owner is authenticated."
+            )
         sections: list[str] = [
             self._base_system_prompt,
             global_sa,
@@ -852,8 +860,9 @@ class PersonalFaceBrain:
             call_state = f"in progress — {sa['total_turns']} turns since {first_ts}, now {local_clock}"
         else:
             call_state = f"first contact (0 prior turns, now {local_clock})"
+        owner_lock = "unlocked (no owner verified yet)" if not is_owner else "locked to authenticated owner"
         pov_lines = [
-            f"Medium: {medium} | State: {call_state} | Auth: {auth_level} (verified={str(is_owner).lower()})",
+            f"Medium: {medium} | State: {call_state} | Owner lock: {owner_lock} | Auth: {auth_level} (verified={str(is_owner).lower()})",
             f"Last open: {sa['time_since_last_app_open']} | Last user speech: {sa['time_since_last_user_speech']} | "
             f"Last assistant speech: {sa['time_since_last_assistant_speech']}.",
         ]
