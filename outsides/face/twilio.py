@@ -67,6 +67,9 @@ _CALL_METADATA_KEYS = (
     "ForwardedFrom",
     "CallerName",
     "StirVerstat",
+    "Direction",
+    "recipient_name",
+    "purpose",
 )
 
 
@@ -191,6 +194,16 @@ async def handle_media_stream(
                     owner_numbers=owner_nums,
                     memory_dir=memory_dir,
                 )
+                if str(call_metadata.get("Direction") or "").strip().lower() == "outbound-api":
+                    pred_dict = arrival_pred.to_dict() if hasattr(arrival_pred, "to_dict") else dict(arrival_pred)
+                    pred_dict["predicted_caller_tier"] = "known_contact"
+                    pred_dict["auth_verified"] = False
+                    arrival_pred_override: dict[str, Any] | None = pred_dict
+                else:
+                    arrival_pred_override = None
+                _brain = getattr(pipeline, "brain", None)
+                if _brain is not None:
+                    _brain.last_arrival_context = dict(call_metadata or {"From": effective_from})
                 if require_doorman:
                     from outsides.face.doorman import (
                         DoormanDirectory,
@@ -216,7 +229,7 @@ async def handle_media_stream(
                 if brain is not None and hasattr(brain, "compose_pickup_greeting"):
                     line = (
                         await brain.compose_pickup_greeting(
-                            arrival_prediction=arrival_pred.to_dict(),
+                            arrival_prediction=arrival_pred_override if arrival_pred_override is not None else arrival_pred.to_dict(),
                             call_metadata=call_metadata,
                         )
                     ).strip()
@@ -280,6 +293,9 @@ async def handle_media_stream(
                             speaker_res.similarity,
                         )
                     wav_bytes = mulaw_to_wav(raw_utt)
+                    _turn_brain = getattr(pipeline, "brain", None)
+                    if _turn_brain is not None:
+                        _turn_brain.last_arrival_context = dict(call_metadata or {"From": caller_number or ""})
                     try:
                         turn = (
                             await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")

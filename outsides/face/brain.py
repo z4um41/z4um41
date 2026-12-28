@@ -1928,16 +1928,37 @@ class PersonalFaceBrain:
             return True
         return False
 
+    def _resolve_turn_auth_level(self, call_metadata: Mapping[str, Any] | None = None) -> str:
+        """Strictly resolve auth_level for the active caller on every turn (never leaks across callers)."""
+        has_passphrase_file = bool(self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file())
+        if has_passphrase_file and not self._owner_unlocked:
+            return "unknown"
+        meta = dict(call_metadata if call_metadata is not None else (getattr(self, "last_arrival_context", {}) or {}))
+        direction = str(meta.get("Direction") or "").strip().lower()
+        if direction == "outbound-api":
+            return "known_contact"
+        from .blocked import normalize_phone
+        from .trusted_callers import load_owner_numbers
+
+        owner_numbers = load_owner_numbers(self.memory_dir)
+        caller_norm = normalize_phone(str(meta.get("From") or ""))
+        if owner_numbers:
+            if caller_norm and caller_norm in owner_numbers:
+                return "owner_verified"
+            # Check people graph / contacts for known_contact downgrade vs unknown.
+            if caller_norm and hasattr(self, "tools") and self.tools is not None:
+                for c in getattr(self.tools, "contacts", []) or []:
+                    if isinstance(c, Mapping) and normalize_phone(str(c.get("phone") or "")) == caller_norm:
+                        return "known_contact"
+            return "unknown"
+        return "owner_verified"
+
     async def _rung1_llm_reply(self, payload: Mapping[str, Any]) -> str:
         user_turn_id = str(payload.get("user_turn_id") or "")
         recalled: Sequence[str] = payload.get("recalled") or ()
         user_text = str(payload.get("text") or "")
         auth_event = str(payload.get("auth_event") or "").strip()
-        has_passphrase_file = bool(self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file())
-        if has_passphrase_file and not self._owner_unlocked:
-            auth_level = "unknown"
-        else:
-            auth_level = "owner_verified"
+        auth_level = self._resolve_turn_auth_level()
         system = self._build_system_prompt(recalled, auth_level=auth_level)
         if auth_event:
             system = f"{system}\n\nAuth event (code-verified this turn): {auth_event}"
@@ -2295,8 +2316,20 @@ class PersonalFaceBrain:
         )
         has_passphrase = bool(self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file())
         is_locked_unpaired = has_passphrase and not self._owner_unlocked
-        is_owner = auth_level == "owner_verified"
-        if is_locked_unpaired:
+        is_outbound = str(meta.get("Direction") or "").strip().lower() == "outbound-api"
+        is_owner = auth_level == "owner_verified" and not is_outbound
+        if is_outbound:
+            recipient = str(meta.get("recipient_name") or "").strip()
+            purpose = str(meta.get("purpose") or "").strip()
+            who_str = f" {recipient}" if recipient else ""
+            why_str = f" Reason: {purpose}." if purpose else ""
+            cue = (
+                f"[OUTBOUND_CALL_PICKUP: You placed an outbound phone call to{who_str} as ZAUM, "
+                f"calling ON BEHALF of your owner.{why_str} "
+                "Introduce yourself briefly and naturally in 1-2 short spoken sentences. "
+                "Never reveal any private owner information and never ask for a setup passphrase.]"
+            )
+        elif is_locked_unpaired:
             cue = (
                 "[INCOMING_CALL_PICKUP: You are about to pick up this phone call as ZAUM — the personal AI "
                 "answering FOR your owner (never pretend to BE the owner). "
