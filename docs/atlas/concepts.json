@@ -2156,6 +2156,30 @@
     "attention-returned",
     "explicit-config"
    ]
+  },
+  {
+   "id": "agent-alibi",
+   "act": "proof",
+   "status": "canon",
+   "mode": "Principle",
+   "title": "Ledgers, disclosures & agent alibi",
+   "thesis": "At its simplest, 3d publicly timestamps private data—letting books back public disclosures and letting swappable private agents prove what they did, when, and why.",
+   "blocks": [
+    {
+     "t": "p",
+     "text": "Even without AI, 3d rolls private ledgers, bookkeeping entries, and logfile digests into salted Merkle roots anchored to Bitcoin's neutral public clock. When a public filing or audit is required, you prove the disclosed numbers come from already-committed books without exposing anything else."
+    },
+    {
+     "t": "p",
+     "text": "With agents, every human authentication, prompt, memory read or write, tool call, and API request commits to the same timestamped rollup. The agent can self-pinch to verify its own memories and carry a verifiable alibi across swappable, private, non-rented inference models."
+    }
+   ],
+   "related": [
+    "three-d",
+    "direct-verification",
+    "witness-outlives-ai",
+    "above-below-among"
+   ]
   }
  ]
 }
