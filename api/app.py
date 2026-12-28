@@ -29,6 +29,7 @@ from . import dialogue as pair_dialogue
 from .beings import Registry, Registration
 from . import birth, funding_notice, inside_store, provisioner
 from . import status as status_reads
+from . import owner_activity
 from . import tools as broker
 from . import memory as memory_reads, context as context_reads
 from .schemas import OutsideIdentity, MemoryTool, MemorySearch, MemoryResult, MemoryToolResult, ContextResult, ContextAccess
@@ -479,6 +480,18 @@ def create_app(*, startup=lifespan):
         )
         from fastapi.responses import JSONResponse
         return JSONResponse(snap, headers={'Cache-Control': 'no-store'})
+
+    @app.get('/v1/console/activity', response_model=dict, dependencies=[Depends(principal)])
+    async def console_activity(request: Request, result: Response):
+        require(request, 'owner')
+        result.headers['Cache-Control'] = 'no-store'
+        return await owner_activity.read(app.state)
+
+    @app.post('/v1/console/activity/questions', response_model=dict, status_code=202, dependencies=[Depends(principal)])
+    async def ask_prime(request: Request, result: Response, body: owner_activity.Question):
+        require(request, 'owner')
+        result.headers['Cache-Control'] = 'no-store'
+        return await owner_activity.ask(app.state, body)
 
     @app.get('/v1/console/traces', response_model=dict, dependencies=[Depends(principal)])
     async def owner_console_traces(request: Request, limit: int = 25):

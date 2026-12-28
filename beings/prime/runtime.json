@@ -21,5 +21,13 @@
     "outside": 64000
   },
   "verbatim_tool_results": 8,
-  "send_matrix_limit": 16
+  "send_matrix_limit": 16,
+  "owner_activity": {
+    "source": "Owner System view. Bound the Matrix read, question length, excerpts and answer references. Poll only while waiting for an answer.",
+    "room_events": 50,
+    "question_chars": 800,
+    "excerpt_chars": 180,
+    "references": 3,
+    "poll_seconds": 3
+  }
 }

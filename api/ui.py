@@ -12,7 +12,7 @@ from fastapi.encoders import jsonable_encoder
 from starlette.responses import HTMLResponse
 
 from apis.model import envelope
-from . import connectors
+from . import connectors, system_view
 from .custody import CustodyStore
 from witness.store import WitnessStore
 
@@ -493,6 +493,7 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   }}
   .qr-frame {{ display: inline-block; background: #fff; border: 1px solid var(--border); padding: 12px; margin: 14px 0; }}
   .qr-frame svg {{ display: block; width: 220px; height: 220px; }}
+{system_view.STYLES}
 </style>
 </head>
 <body>
@@ -507,10 +508,11 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
 </header>
 <nav class="tabs" role="tablist">
   <button class="active" data-tab="talk"><span class="idx">01</span>Talk</button>
-  <button data-tab="connect"><span class="idx">02</span>Connect</button>
-  <button data-tab="models"><span class="idx">03</span>Models</button>
-  <button data-tab="witness"><span class="idx">04</span>3d / Witness</button>
-  <button data-tab="telemetry"><span class="idx">05</span>Telemetry</button>
+  <button data-tab="system"><span class="idx">02</span>System</button>
+  <button data-tab="connect"><span class="idx">03</span>Connect</button>
+  <button data-tab="models"><span class="idx">04</span>Models</button>
+  <button data-tab="witness"><span class="idx">05</span>3d / Witness</button>
+  <button data-tab="telemetry"><span class="idx">06</span>Telemetry</button>
 </nav>
 <div id="qr-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qr-title">
   <div class="modal">
@@ -529,6 +531,7 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
         <h1 class="monument">TALK<span style="color:var(--accent);">/</span></h1>
         <div id="face-drawer"></div>
       </div>
+      <button id="system-entry">See activity &amp; ask Prime →</button>
       <div id="admin-chat-log"></div>
       <div style="display:flex; gap:0;">
         <input id="admin-chat-input" type="text" placeholder="Speak or write to your ZAUM&hellip;" />
@@ -538,10 +541,11 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
     </div>
   </div>
 
+  {system_view.HTML}
   <div id="view-connect" class="view">
     <div class="grid-2">
       <section>
-        <h2>02 / Connectors (Outsides)</h2>
+        <h2>03 / Connectors (Outsides)</h2>
         <div id="connectors-list"></div>
       </section>
       <section>
@@ -555,7 +559,7 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
 
   <div id="view-models" class="view">
     <section>
-      <h2>03 / Inference Providers (Bring Your Own Key)</h2>
+      <h2>04 / Inference Providers (Bring Your Own Key)</h2>
       <div id="inference-list" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap:12px;"></div>
       <div id="inference-status" class="mono muted" style="margin-top:10px;"></div>
     </section>
@@ -564,7 +568,7 @@ def render_console_html(snapshot: dict[str, Any] | None = None) -> HTMLResponse:
   <div id="view-witness" class="view">
     <div class="grid-2">
       <section>
-        <h2>04 / 3d, the witness (&#1506;&#1461;&#1491;, ed)</h2>
+        <h2>05 / 3d, the witness (&#1506;&#1461;&#1491;, ed)</h2>
         <p class="muted" style="margin-top:0;">Bitcoin is used strictly as a neutral public clock&mdash;never as currency or on-chain data storage.</p>
         <div id="witness-box"></div>
         <div style="margin-top:12px; display:flex; gap:8px; flex-wrap:wrap;">
@@ -987,6 +991,7 @@ document.querySelectorAll('nav.tabs button[data-tab]').forEach(btn => {{
 }});
 document.getElementById('refresh-btn').addEventListener('click', () => {{ refresh(); loadTraces(); loadExperiments(); }});
 document.getElementById('export-btn').addEventListener('click', exportKit);
+{system_view.SCRIPT}
 if (STATE) {{ render(); }} else {{ refresh(); }}
 loadTraces();
 loadExperiments();
