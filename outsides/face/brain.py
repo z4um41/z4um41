@@ -135,6 +135,23 @@ def extract_user_facts(text: str) -> list[dict[str, str]]:
     return found
 
 
+_WHISPER_HALLUCINATIONS = frozenset({
+    "thank you for watching",
+    "thanks for watching",
+    "thank you bye",
+    "thank you very much for watching",
+    "please subscribe",
+    "bye",
+    "you",
+    "mbc",
+})
+
+
+def _is_whisper_hallucination(text: str) -> bool:
+    norm = " ".join("".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in (text or "")).split())
+    return not norm or norm in _WHISPER_HALLUCINATIONS
+
+
 async def transcribe_audio_openai(
     audio_bytes: bytes,
     *,
@@ -166,7 +183,8 @@ async def transcribe_audio_openai(
         resp = await http.post(OPENAI_TRANSCRIPTIONS_URL, headers=headers, data=data, files=files)
         resp.raise_for_status()
         payload = resp.json()
-    return str(payload.get("text") or "").strip()
+    text = str(payload.get("text") or "").strip()
+    return "" if _is_whisper_hallucination(text) else text
 
 
 @dataclass(frozen=True)
@@ -887,11 +905,16 @@ class PersonalFaceBrain:
         else:
             call_state = f"first contact (0 prior turns, now {local_clock})"
         owner_lock = "unlocked (no owner verified yet)" if not is_owner else "locked to authenticated owner"
+        active_count = sum(1 for ln in tools_lines if ln.startswith("- [x]"))
+        inactive_count = sum(1 for ln in tools_lines if ln.startswith("- [ ]"))
         pov_lines = [
             f"Medium: {medium} | State: {call_state} | Owner lock: {owner_lock} | Auth: {auth_level} (verified={str(is_owner).lower()})",
+            f"Capabilities right now: {active_count} active [x], {inactive_count} inactive [ ]. Notice that gap naturally and reconcile it one step at a time with your owner.",
             f"Last open: {sa['time_since_last_app_open']} | Last user speech: {sa['time_since_last_user_speech']} | "
             f"Last assistant speech: {sa['time_since_last_assistant_speech']}.",
         ]
+        if medium == "phone":
+            pov_lines.append("Channel fact: this reply is converted directly to speech over a phone call; there is no screen for markdown or bullet lists, and listeners hear every word linearly.")
         if is_owner and sa.get("last_turn_role") and sa.get("last_turn_preview"):
             pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         if merged_arrival:
@@ -1663,6 +1686,79 @@ class PersonalFaceBrain:
                     },
                 },
             },
+            {
+                "type": "function",
+                "function": {
+                    "name": "create_github_issue",
+                    "description": "Create a real GitHub issue in the deployment repo (never claim filed unless this tool returns ok/url).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "body": {"type": "string"},
+                            "labels": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["title", "body"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "update_owner_dossier",
+                    "description": "Persist a confirmed or inferred fact about the owner in the Living Owner Dossier.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "field_key": {"type": "string"},
+                            "value": {"type": "string"},
+                            "status": {"type": "string", "enum": ["confirmed", "inferred"]},
+                        },
+                        "required": ["field_key", "value"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_repo_file",
+                    "description": "Read a non-secret file from this deployment's repository.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}},
+                        "required": ["path"],
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "pinch_self",
+                    "description": "Verify 3d witness receipts (Ed25519 signature, salted Merkle path, Bitcoin timestamp).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string"},
+                            "record_id": {"type": "string"},
+                            "limit": {"type": "integer"},
+                        },
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "recent_reports",
+                    "description": "Read recent reports from sibling beings (e.g. 'google').",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "from_being": {"type": "string"},
+                            "limit": {"type": "integer"},
+                        },
+                    },
+                },
+            },
         ])
         return schemas
 
@@ -1738,6 +1834,22 @@ class PersonalFaceBrain:
                             "role": "tool",
                             "tool_call_id": str(call.get("id") or tname),
                             "content": json.dumps(payload_dict, ensure_ascii=False),
+                        })
+                        continue
+                    if tname in (
+                        "create_github_issue",
+                        "update_owner_dossier",
+                        "read_repo_file",
+                        "pinch_self",
+                        "recent_reports",
+                    ):
+                        b_res = await self._execute_tool(tname, parsed_args)
+                        note = f"{tname}: {b_res.get('url') or b_res.get('error') or 'ok'}"
+                        self._last_turn_tool_notes.append(note)
+                        convo.append({
+                            "role": "tool",
+                            "tool_call_id": str(call.get("id") or tname),
+                            "content": json.dumps(b_res, ensure_ascii=False, default=str),
                         })
                         continue
                     result = await self.tools.execute(tname, parsed_args, owner_approved=owner_approved)

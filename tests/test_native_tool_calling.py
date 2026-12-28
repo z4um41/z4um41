@@ -62,3 +62,18 @@ def test_unauthenticated_tool_schemas_expose_zero_tools(tmp_path: Path):
     assert "web_research" in owner
     assert "manage_contacts" in owner
     assert "recall_memory" in owner
+    assert "create_github_issue" in owner
+    assert "update_owner_dossier" in owner
+    assert "pinch_self" in owner
+    assert "recent_reports" in owner
+    assert "read_repo_file" in owner
+
+
+def test_whisper_hallucination_filter():
+    from outsides.face.brain import _is_whisper_hallucination
+
+    assert _is_whisper_hallucination("Thank you. Bye.") is True
+    assert _is_whisper_hallucination("Thank you for watching!") is True
+    assert _is_whisper_hallucination("   ") is True
+    assert _is_whisper_hallucination("Amber compass") is False
+    assert _is_whisper_hallucination("Create a GitHub issue for me") is False
