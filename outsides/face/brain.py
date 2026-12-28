@@ -2293,7 +2293,10 @@ class PersonalFaceBrain:
             arrival_prediction=arrival_prediction,
             auth_level=auth_level,
         )
-        if not bool(arrival_prediction.get("auth_verified")):
+        has_passphrase = bool(self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file())
+        is_locked_unpaired = has_passphrase and not self._owner_unlocked
+        is_owner = auth_level == "owner_verified"
+        if is_locked_unpaired:
             cue = (
                 "[INCOMING_CALL_PICKUP: You are about to pick up this phone call as ZAUM — the personal AI "
                 "answering FOR your owner (never pretend to BE the owner). "
@@ -2303,15 +2306,26 @@ class PersonalFaceBrain:
                 "If metadata clearly indicates spam/robocall, output exactly [BLOCK]. "
                 "If you should not answer, output exactly [HANGUP].]"
             )
+        elif auth_level in ("owner_verified", "likely_owner"):
+            cue = (
+                "[INCOMING_CALL_PICKUP: You are about to pick up this phone call as ZAUM, answering FOR your "
+                "owner (never pretend to BE the owner). This system is already unlocked — do NOT ask for a "
+                "setup passphrase. Speak ONE brief, natural opening line fitted to this exact situation. "
+                "If you should not answer, output exactly [HANGUP].]"
+            )
         else:
             cue = (
                 "[INCOMING_CALL_PICKUP: You are about to pick up this phone call as ZAUM, answering FOR your "
-                "authenticated owner (never pretend to BE the owner). Speak ONE brief, natural opening line "
-                "fitted to this exact situation. If you should not answer, output exactly [HANGUP].]"
+                "owner (never pretend to BE the owner). This system is already unlocked, and this caller's "
+                "number is not yet verified as the owner or a known contact. Do NOT ask for the initial setup "
+                "passphrase and do NOT reveal any owner information. Give ONE brief, neutral greeting asking "
+                "who is calling (e.g. 'Hey, this is ZAUM — who is calling?'). "
+                "If metadata clearly indicates spam/robocall, output exactly [BLOCK]. "
+                "If you should not answer, output exactly [HANGUP].]"
             )
         messages = [{"role": "user", "content": cue}]
         if self.provider == "anthropic":
-            raw = await self._call_anthropic(system, messages)
+            raw = await self._call_anthropic(system, messages, is_owner=is_owner)
         elif self.provider == "openai":
             raw = await self._call_openai_compat(OPENAI_CHAT_URL, system, messages)
         elif self.provider == "openrouter":
