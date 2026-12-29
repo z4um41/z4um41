@@ -92,6 +92,41 @@ def build_reject_twiml(*, reason: str = "rejected") -> str:
     return f'<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="{safe_reason}"/></Response>'
 
 
+_BACKCHANNEL_PHRASES = frozenset({
+    "yeah", "yes", "yep", "yup", "yea", "ya",
+    "mm", "mhm", "mmhmm", "mm hmm", "uh huh", "uhhuh", "hmm", "hm",
+    "oh", "ah", "uh", "um", "er", "huh",
+    "ok", "okay", "k", "alright", "all right",
+    "right", "sure", "true", "totally", "exactly", "indeed",
+    "got it", "gotcha", "i see", "makes sense", "fair", "fair enough",
+    "cool", "nice", "great", "awesome", "interesting",
+    "thanks", "thank you", "wow", "whoa",
+})
+
+_INTERRUPT_CUES = frozenset({
+    "wait", "stop", "hold on", "hold up", "pause", "hang on",
+    "excuse me", "sorry", "actually", "no", "nope", "nah",
+    "question", "quick question", "can i", "let me", "one sec", "one second",
+})
+
+
+def is_backchannel(text: str) -> bool:
+    """Return True if an overlapping utterance is a filler/affirmation rather than an interruption."""
+    norm = " ".join("".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in (text or "")).split())
+    if not norm:
+        return True
+    if any(norm == cue or norm.startswith(f"{cue} ") for cue in _INTERRUPT_CUES):
+        return False
+    if norm in _BACKCHANNEL_PHRASES:
+        return True
+    words = norm.split()
+    if len(words) == 1 and len(words[0]) <= 3:
+        return True
+    if len(words) <= 2 and all(w in _BACKCHANNEL_PHRASES for w in words):
+        return True
+    return False
+
+
 def build_voice_twiml(
     stream_url: str,
     *,
@@ -154,6 +189,9 @@ async def handle_media_stream(
     barge_in_rms_threshold = voice_cfg["barge_in_rms_threshold"]
     barge_in_chunks_needed = voice_cfg["barge_in_chunks_needed"]
     barge_in_streak = 0
+    barge_in_buf = bytearray()
+    barge_in_silence = 0
+    barge_in_active = False
     playing_until = 0.0
     mark_seq = 0
     pending_marks: set[str] = set()
@@ -257,42 +295,78 @@ async def handle_media_stream(
                     continue
                 pcm_chunk = audioop.ulaw2lin(raw, 2)
                 rms = audioop.rms(pcm_chunk, 2)
-                if rms >= barge_in_rms_threshold and (bool(pending_marks) or time.monotonic() < playing_until):
-                    barge_in_streak += 1
-                    if barge_in_streak >= barge_in_chunks_needed:
-                        await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                        pending_marks.clear()
-                        playing_until = 0.0
+                is_playing = bool(pending_marks) or time.monotonic() < playing_until
+                forced_interrupt_text = ""
+                if is_playing:
+                    if rms >= barge_in_rms_threshold:
+                        barge_in_streak += 1
+                        barge_in_silence = 0
+                        if barge_in_streak >= barge_in_chunks_needed:
+                            barge_in_active = True
+                        if barge_in_active:
+                            barge_in_buf.extend(raw)
+                    elif barge_in_active:
+                        barge_in_silence += 1
+                        barge_in_buf.extend(raw)
+                    else:
                         barge_in_streak = 0
+                    # Only classify once the overlapping burst pauses (0.3s) or reaches 1.2s (9600 bytes).
+                    if barge_in_active and (barge_in_silence >= 15 or len(barge_in_buf) >= 9600):
+                        overlap_raw = bytes(barge_in_buf)
+                        barge_in_buf.clear()
+                        barge_in_active = False
+                        barge_in_streak = 0
+                        barge_in_silence = 0
+                        stt_key = getattr(pipeline, "_stt_api_key", "")
+                        if stt_key and len(overlap_raw) >= 2800:
+                            from outsides.face.brain import transcribe_audio_openai
+
+                            overlap_text = await transcribe_audio_openai(
+                                mulaw_to_wav(overlap_raw),
+                                mime_type="audio/wav",
+                                api_key=stt_key,
+                                transport=getattr(pipeline, "_stt_transport", None),
+                            )
+                            if overlap_text and not is_backchannel(overlap_text):
+                                await websocket.send_json({"event": "clear", "streamSid": stream_sid})
+                                pending_marks.clear()
+                                playing_until = 0.0
+                                is_playing = False
+                                forced_interrupt_text = overlap_text
                 else:
                     barge_in_streak = 0
+                    barge_in_active = False
+                    barge_in_silence = 0
+                    barge_in_buf.clear()
                 # Gate incoming STT capture while audio is actively playing so speaker tail echo
-                # is never transcribed as a phantom user turn (real barge-in clears playing_until).
-                is_playing = time.monotonic() < playing_until
-                if not is_playing and rms >= speech_rms_threshold:
+                # is never transcribed as a phantom user turn (real interruption clears playing_until).
+                if not is_playing and not forced_interrupt_text and rms >= speech_rms_threshold:
                     speech_started = True
                     silence_chunks = 0
                     utterance.extend(raw)
-                elif not is_playing and speech_started:
+                elif not is_playing and not forced_interrupt_text and speech_started:
                     silence_chunks += 1
                     utterance.extend(raw)
-                if speech_started and (silence_chunks >= silence_chunks_to_flush or len(utterance) >= max_utterance_bytes):
+                if forced_interrupt_text or (
+                    speech_started and (silence_chunks >= silence_chunks_to_flush or len(utterance) >= max_utterance_bytes)
+                ):
                     raw_utt = bytes(utterance)
                     utterance.clear()
                     speech_started = False
                     silence_chunks = 0
                     # Drop sub-0.35s noise bursts (2800 mu-law bytes @ 8kHz) before Whisper hallucinates.
-                    if len(raw_utt) < 2800:
+                    if not forced_interrupt_text and len(raw_utt) < 2800:
                         continue
-                    speaker_res = speaker_tracker.check_utterance(raw_utt)
-                    if speaker_res.speaker_changed:
-                        log.warning(
-                            "twilio speaker change detected: cluster=%s status=%s sim=%.3f",
-                            speaker_res.cluster_id,
-                            speaker_res.status,
-                            speaker_res.similarity,
-                        )
-                    wav_bytes = mulaw_to_wav(raw_utt)
+                    if not forced_interrupt_text:
+                        speaker_res = speaker_tracker.check_utterance(raw_utt)
+                        if speaker_res.speaker_changed:
+                            log.warning(
+                                "twilio speaker change detected: cluster=%s status=%s sim=%.3f",
+                                speaker_res.cluster_id,
+                                speaker_res.status,
+                                speaker_res.similarity,
+                            )
+                    wav_bytes = mulaw_to_wav(raw_utt) if raw_utt else b""
                     _turn_brain = getattr(pipeline, "brain", None)
                     if _turn_brain is not None:
                         _turn_brain.last_arrival_context = dict(call_metadata or {"From": caller_number or ""})
@@ -301,13 +375,13 @@ async def handle_media_stream(
                             is_elevenlabs
                             and hasattr(pipeline, "stream_synthesize")
                             and _turn_brain is not None
-                            and getattr(pipeline, "_stt_api_key", "")
+                            and (forced_interrupt_text or getattr(pipeline, "_stt_api_key", ""))
                         ):
                             from outsides.face.brain import transcribe_audio_openai
 
-                            if hasattr(pipeline, "record_owner_audio_sample"):
+                            if not forced_interrupt_text and hasattr(pipeline, "record_owner_audio_sample"):
                                 pipeline.record_owner_audio_sample(wav_bytes, mime_type="audio/wav")
-                            transcribed = await transcribe_audio_openai(
+                            transcribed = forced_interrupt_text or await transcribe_audio_openai(
                                 wav_bytes,
                                 mime_type="audio/wav",
                                 api_key=pipeline._stt_api_key,
