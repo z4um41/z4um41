@@ -69,6 +69,15 @@ def test_unauthenticated_tool_schemas_expose_zero_tools(tmp_path: Path):
     assert "read_repo_file" in owner
 
 
+def test_voice_tools_exposed_to_openai_when_controller_attached(tmp_path: Path):
+    brain = PersonalFaceBrain(memory_dir=tmp_path, openai_api_key="test-key", provider="openai")
+    brain.attach_voice_controller(object())
+    assert brain._openai_tool_schemas(is_owner=False) == []
+    owner = [t["function"]["name"] for t in brain._openai_tool_schemas(is_owner=True)]
+    for name in ("list_voices", "configure_voice", "design_voice", "clone_owner_voice"):
+        assert name in owner
+
+
 def test_whisper_hallucination_filter():
     from outsides.face.brain import _is_whisper_hallucination
 
