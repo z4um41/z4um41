@@ -78,13 +78,17 @@ def test_voice_tools_exposed_to_openai_when_controller_attached(tmp_path: Path):
         assert name in owner
 
 
-def test_whisper_hallucination_filter():
-    from outsides.face.brain import _is_whisper_hallucination
+def test_whisper_confidence_filter_keeps_real_speech_and_drops_silence():
+    from outsides.face.brain import _extract_confident_transcript
+    from outsides.face.twilio import has_enough_speech
 
-    assert _is_whisper_hallucination("Thank you. Bye.") is True
-    assert _is_whisper_hallucination("Thank you. Bye. Bye.") is True
-    assert _is_whisper_hallucination("Bye. Bye.") is True
-    assert _is_whisper_hallucination("Thank you for watching!") is True
-    assert _is_whisper_hallucination("   ") is True
-    assert _is_whisper_hallucination("Amber compass") is False
-    assert _is_whisper_hallucination("Create a GitHub issue for me") is False
+    # Real human saying "Thank you, bye!" with high confidence MUST pass through.
+    real = {"segments": [{"text": "Thank you, bye!", "no_speech_prob": 0.02, "avg_logprob": -0.18}]}
+    assert _extract_confident_transcript(real) == "Thank you, bye!"
+
+    # Low-confidence silence hallucination MUST be dropped by signal, not word list.
+    ghost = {"segments": [{"text": "Thank you. Bye. Bye.", "no_speech_prob": 0.91, "avg_logprob": -1.4}]}
+    assert _extract_confident_transcript(ghost) == ""
+
+    # Pre-STT speech ratio gate rejects silent μ-law buffer (0xFF is digital silence in μ-law).
+    assert has_enough_speech(b"\xff" * 4000, rms_threshold=400) is False
