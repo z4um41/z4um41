@@ -46,3 +46,22 @@ def test_backchannels_do_not_interrupt(text: str):
 )
 def test_real_interruptions_do_interrupt(text: str):
     assert is_backchannel(text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "stop",
+        "stop stop",
+        "no no stop stop",
+        "shush",
+        "be quiet",
+        "pause",
+        "hold on",
+        "wait a second",
+    ],
+)
+def test_shush_cues_clear_silently_without_reply(text: str):
+    from outsides.face.twilio import classify_overlap_action
+
+    assert classify_overlap_action(text) == "shush"

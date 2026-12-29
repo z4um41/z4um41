@@ -124,21 +124,40 @@ def has_enough_speech(raw_ulaw: bytes, *, rms_threshold: int = 400, min_ratio: f
     return (active / total) >= min_ratio
 
 
-def is_backchannel(text: str) -> bool:
-    """Return True if an overlapping utterance is a filler/affirmation rather than an interruption."""
+_SHUSH_CUES = frozenset({
+    "stop", "shush", "shh", "hush", "quiet", "be quiet", "shut up",
+    "pause", "hold on", "hold up", "hang on", "wait", "wait a second",
+    "wait a sec", "one sec", "one second", "give me a sec", "give me a second",
+    "give me a moment", "let me think", "let me finish", "no stop",
+})
+
+
+def classify_overlap_action(text: str) -> str:
+    """Classify overlapping speech as 'ignore' (backchannel), 'shush' (clear silently), or 'interrupt'."""
     norm = " ".join("".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in (text or "")).split())
     if not norm:
-        return True
-    if any(norm == cue or norm.startswith(f"{cue} ") for cue in _INTERRUPT_CUES):
-        return False
-    if norm in _BACKCHANNEL_PHRASES:
-        return True
+        return "ignore"
     words = norm.split()
+    # Short stop/shush phrases (including repeated "stop stop", "no no stop stop") clear playback silently.
+    unique = set(words)
+    if norm in _SHUSH_CUES or (
+        len(words) <= 5 and unique and unique.issubset({"no", "stop", "wait", "hold", "on", "pause", "shush", "shh", "hush", "quiet", "please", "hey", "ok", "okay"}) and ("stop" in unique or "shush" in unique or "shh" in unique or "hush" in unique or "pause" in unique or "wait" in unique or "quiet" in unique)
+    ):
+        return "shush"
+    if any(norm == cue or norm.startswith(f"{cue} ") for cue in _INTERRUPT_CUES):
+        return "interrupt"
+    if norm in _BACKCHANNEL_PHRASES:
+        return "ignore"
     if len(words) == 1 and len(words[0]) <= 3:
-        return True
+        return "ignore"
     if len(words) <= 2 and all(w in _BACKCHANNEL_PHRASES for w in words):
-        return True
-    return False
+        return "ignore"
+    return "interrupt"
+
+
+def is_backchannel(text: str) -> bool:
+    """Return True if an overlapping utterance is a filler/affirmation rather than an interruption."""
+    return classify_overlap_action(text) == "ignore"
 
 
 def build_voice_twiml(
@@ -332,9 +351,12 @@ async def handle_media_stream(
                 api_key=stt_key,
                 transport=getattr(pipeline, "_stt_transport", None),
             )
-            bc = is_backchannel(overlap_text)
-            _log_ev("overlap_detected", {"text": overlap_text, "is_backchannel": bc})
-            if overlap_text and not bc:
+            action = classify_overlap_action(overlap_text)
+            _log_ev("overlap_detected", {"text": overlap_text, "action": action, "is_backchannel": action == "ignore"})
+            if action == "shush":
+                await _cancel_responder(send_clear=True)
+                utterance.clear()
+            elif action == "interrupt":
                 await _cancel_responder(send_clear=True)
                 utterance.clear()
                 _spawn_responder(b"", forced_text=overlap_text)
