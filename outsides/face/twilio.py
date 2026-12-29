@@ -1,6 +1,7 @@
 """Twilio Voice TwiML, Media Streams WebSocket protocol, and custody-gated SMS bridge."""
 from __future__ import annotations
 
+import asyncio
 import audioop
 import base64
 import hashlib
@@ -193,6 +194,133 @@ async def handle_media_stream(
     barge_in_silence = 0
     barge_in_active = False
     playing_until = 0.0
+    send_lock = asyncio.Lock()
+    active_responder: asyncio.Task[None] | None = None
+    bg_tasks: set[asyncio.Task[None]] = set()
+
+    async def _ws_send(payload: dict[str, Any]) -> None:
+        async with send_lock:
+            await websocket.send_json(payload)
+
+    async def _cancel_responder(*, send_clear: bool = True) -> None:
+        nonlocal active_responder, playing_until
+        task = active_responder
+        active_responder = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # invariant: best-effort task cancel on barge-in
+                pass
+        if send_clear and stream_sid:
+            pending_marks.clear()
+            playing_until = 0.0
+            await _ws_send({"event": "clear", "streamSid": stream_sid})
+
+    async def _run_turn(raw_utt: bytes, forced_text: str = "") -> None:
+        nonlocal playing_until, speech_started, silence_chunks
+        try:
+            if not forced_text:
+                speaker_res = speaker_tracker.check_utterance(raw_utt)
+                if speaker_res.speaker_changed:
+                    log.warning(
+                        "twilio speaker change detected: cluster=%s status=%s sim=%.3f",
+                        speaker_res.cluster_id,
+                        speaker_res.status,
+                        speaker_res.similarity,
+                    )
+            wav_bytes = mulaw_to_wav(raw_utt) if raw_utt else b""
+            _turn_brain = getattr(pipeline, "brain", None)
+            if _turn_brain is not None:
+                _turn_brain.last_arrival_context = dict(call_metadata or {"From": caller_number or ""})
+            if (
+                is_elevenlabs
+                and hasattr(pipeline, "stream_synthesize")
+                and _turn_brain is not None
+                and (forced_text or getattr(pipeline, "_stt_api_key", ""))
+            ):
+                from outsides.face.brain import transcribe_audio_openai
+
+                if not forced_text and hasattr(pipeline, "record_owner_audio_sample"):
+                    pipeline.record_owner_audio_sample(wav_bytes, mime_type="audio/wav")
+                transcribed = forced_text or await transcribe_audio_openai(
+                    wav_bytes,
+                    mime_type="audio/wav",
+                    api_key=pipeline._stt_api_key,
+                    transport=getattr(pipeline, "_stt_transport", None),
+                )
+                if not transcribed:
+                    return
+                reply_obj = await _turn_brain.respond(transcribed)
+                reply_text = str(reply_obj.text or "").strip()
+                if not reply_text:
+                    return
+                if time.monotonic() < playing_until:
+                    await _ws_send({"event": "clear", "streamSid": stream_sid})
+                    playing_until = 0.0
+                play_start = time.monotonic()
+                playing_until = max(playing_until, play_start)
+                async for chunk, _ in pipeline.stream_synthesize(reply_text, output_format="ulaw_8000"):
+                    if not chunk:
+                        continue
+                    await _ws_send({
+                        "event": "media",
+                        "streamSid": stream_sid,
+                        "media": {"payload": base64.b64encode(chunk).decode("ascii")},
+                    })
+                    playing_until = max(playing_until, time.monotonic()) + (len(chunk) / 8000.0)
+                playing_until += 0.25
+            else:
+                turn = (
+                    await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
+                    if is_elevenlabs
+                    else await pipeline.handle_audio(wav_bytes, mime_type="audio/wav")
+                )
+                if turn.audio_b64:
+                    if time.monotonic() < playing_until:
+                        await _ws_send({"event": "clear", "streamSid": stream_sid})
+                    await _ws_send({
+                        "event": "media",
+                        "streamSid": stream_sid,
+                        "media": {"payload": turn.audio_b64},
+                    })
+                    playing_until = time.monotonic() + (len(base64.b64decode(turn.audio_b64)) / 8000.0) + 0.25
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("twilio utterance failed (%s): %s", type(exc).__name__, exc)
+
+    def _spawn_responder(raw_utt: bytes, forced_text: str = "") -> None:
+        nonlocal active_responder
+        if active_responder is not None and not active_responder.done():
+            active_responder.cancel()
+        task = asyncio.create_task(_run_turn(raw_utt, forced_text=forced_text))
+        active_responder = task
+        bg_tasks.add(task)
+        task.add_done_callback(bg_tasks.discard)
+
+    async def _classify_overlap(overlap_raw: bytes) -> None:
+        stt_key = getattr(pipeline, "_stt_api_key", "")
+        if not stt_key or len(overlap_raw) < 2800:
+            return
+        try:
+            from outsides.face.brain import transcribe_audio_openai
+
+            overlap_text = await transcribe_audio_openai(
+                mulaw_to_wav(overlap_raw),
+                mime_type="audio/wav",
+                api_key=stt_key,
+                transport=getattr(pipeline, "_stt_transport", None),
+            )
+            if overlap_text and not is_backchannel(overlap_text):
+                await _cancel_responder(send_clear=True)
+                utterance.clear()
+                _spawn_responder(b"", forced_text=overlap_text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("twilio overlap classify failed (%s): %s", type(exc).__name__, exc)
+
     mark_seq = 0
     pending_marks: set[str] = set()
     from outsides.face.speaker import CallSpeakerTracker
@@ -296,7 +424,6 @@ async def handle_media_stream(
                 pcm_chunk = audioop.ulaw2lin(raw, 2)
                 rms = audioop.rms(pcm_chunk, 2)
                 is_playing = bool(pending_marks) or time.monotonic() < playing_until
-                forced_interrupt_text = ""
                 if is_playing:
                     if rms >= barge_in_rms_threshold:
                         barge_in_streak += 1
@@ -310,137 +437,55 @@ async def handle_media_stream(
                         barge_in_buf.extend(raw)
                     else:
                         barge_in_streak = 0
-                    # Only classify once the overlapping burst pauses (0.3s) or reaches 1.2s (9600 bytes).
+                    # Classify overlapping burst asynchronously so the reader loop NEVER blocks/stacks.
                     if barge_in_active and (barge_in_silence >= 15 or len(barge_in_buf) >= 9600):
                         overlap_raw = bytes(barge_in_buf)
                         barge_in_buf.clear()
                         barge_in_active = False
                         barge_in_streak = 0
                         barge_in_silence = 0
-                        stt_key = getattr(pipeline, "_stt_api_key", "")
-                        if stt_key and len(overlap_raw) >= 2800:
-                            from outsides.face.brain import transcribe_audio_openai
-
-                            overlap_text = await transcribe_audio_openai(
-                                mulaw_to_wav(overlap_raw),
-                                mime_type="audio/wav",
-                                api_key=stt_key,
-                                transport=getattr(pipeline, "_stt_transport", None),
-                            )
-                            if overlap_text and not is_backchannel(overlap_text):
-                                await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                                pending_marks.clear()
-                                playing_until = 0.0
-                                is_playing = False
-                                forced_interrupt_text = overlap_text
+                        ctask = asyncio.create_task(_classify_overlap(overlap_raw))
+                        bg_tasks.add(ctask)
+                        ctask.add_done_callback(bg_tasks.discard)
                 else:
                     barge_in_streak = 0
                     barge_in_active = False
                     barge_in_silence = 0
                     barge_in_buf.clear()
                 # Gate incoming STT capture while audio is actively playing so speaker tail echo
-                # is never transcribed as a phantom user turn (real interruption clears playing_until).
-                if not is_playing and not forced_interrupt_text and rms >= speech_rms_threshold:
+                # is never transcribed as a phantom user turn.
+                if not is_playing and rms >= speech_rms_threshold:
                     speech_started = True
                     silence_chunks = 0
                     utterance.extend(raw)
-                elif not is_playing and not forced_interrupt_text and speech_started:
+                elif not is_playing and speech_started:
                     silence_chunks += 1
                     utterance.extend(raw)
-                if forced_interrupt_text or (
-                    speech_started and (silence_chunks >= silence_chunks_to_flush or len(utterance) >= max_utterance_bytes)
-                ):
+                if speech_started and (silence_chunks >= silence_chunks_to_flush or len(utterance) >= max_utterance_bytes):
                     raw_utt = bytes(utterance)
                     utterance.clear()
                     speech_started = False
                     silence_chunks = 0
                     # Drop sub-0.35s noise bursts (2800 mu-law bytes @ 8kHz) before Whisper hallucinates.
-                    if not forced_interrupt_text and len(raw_utt) < 2800:
+                    if len(raw_utt) < 2800:
                         continue
-                    if not forced_interrupt_text:
-                        speaker_res = speaker_tracker.check_utterance(raw_utt)
-                        if speaker_res.speaker_changed:
-                            log.warning(
-                                "twilio speaker change detected: cluster=%s status=%s sim=%.3f",
-                                speaker_res.cluster_id,
-                                speaker_res.status,
-                                speaker_res.similarity,
-                            )
-                    wav_bytes = mulaw_to_wav(raw_utt) if raw_utt else b""
-                    _turn_brain = getattr(pipeline, "brain", None)
-                    if _turn_brain is not None:
-                        _turn_brain.last_arrival_context = dict(call_metadata or {"From": caller_number or ""})
-                    try:
-                        if (
-                            is_elevenlabs
-                            and hasattr(pipeline, "stream_synthesize")
-                            and _turn_brain is not None
-                            and (forced_interrupt_text or getattr(pipeline, "_stt_api_key", ""))
-                        ):
-                            from outsides.face.brain import transcribe_audio_openai
-
-                            if not forced_interrupt_text and hasattr(pipeline, "record_owner_audio_sample"):
-                                pipeline.record_owner_audio_sample(wav_bytes, mime_type="audio/wav")
-                            transcribed = forced_interrupt_text or await transcribe_audio_openai(
-                                wav_bytes,
-                                mime_type="audio/wav",
-                                api_key=pipeline._stt_api_key,
-                                transport=getattr(pipeline, "_stt_transport", None),
-                            )
-                            if transcribed:
-                                reply_obj = await _turn_brain.respond(transcribed)
-                                reply_text = str(reply_obj.text or "").strip()
-                                if reply_text:
-                                    if time.monotonic() < playing_until:
-                                        await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                                    play_start = time.monotonic()
-                                    playing_until = max(playing_until, play_start)
-                                    async for chunk, _ in pipeline.stream_synthesize(
-                                        reply_text, output_format="ulaw_8000"
-                                    ):
-                                        if not chunk:
-                                            continue
-                                        await websocket.send_json({
-                                            "event": "media",
-                                            "streamSid": stream_sid,
-                                            "media": {"payload": base64.b64encode(chunk).decode("ascii")},
-                                        })
-                                        playing_until = max(playing_until, time.monotonic()) + (len(chunk) / 8000.0)
-                                    # Add 0.25s echo tail guard and clear stale buffer accumulated during synthesis.
-                                    playing_until += 0.25
-                                    utterance.clear()
-                                    speech_started = False
-                                    silence_chunks = 0
-                        else:
-                            turn = (
-                                await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
-                                if is_elevenlabs
-                                else await pipeline.handle_audio(wav_bytes, mime_type="audio/wav")
-                            )
-                            if turn.audio_b64:
-                                if time.monotonic() < playing_until:
-                                    await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                                await websocket.send_json({
-                                    "event": "media",
-                                    "streamSid": stream_sid,
-                                    "media": {"payload": turn.audio_b64},
-                                })
-                                playing_until = time.monotonic() + (len(base64.b64decode(turn.audio_b64)) / 8000.0)
-                    except Exception as exc:
-                        log.warning("twilio utterance failed (%s): %s", type(exc).__name__, exc)
+                    _spawn_responder(raw_utt)
             elif ev == "mark":
                 mark_name = str((msg.get("mark") or {}).get("name") or "")
                 pending_marks.discard(mark_name)
                 if not pending_marks:
                     playing_until = 0.0
             elif ev == "barge_in":
-                await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                pending_marks.clear()
-                playing_until = 0.0
+                await _cancel_responder(send_clear=True)
             elif ev == "stop":
                 break
     except WebSocketDisconnect:
         pass
+    finally:
+        for task in list(bg_tasks):
+            task.cancel()
+        if bg_tasks:
+            await asyncio.gather(*bg_tasks, return_exceptions=True)
 
 
 async def send_sms(
