@@ -1945,7 +1945,11 @@ class PersonalFaceBrain:
                         "clone_owner_voice",
                     ):
                         b_res = await self._execute_tool(tname, parsed_args)
-                        note = f"{tname}: {b_res.get('url') or b_res.get('error') or 'ok'}"
+                        if b_res.get("status") == "error" or b_res.get("error"):
+                            detail = b_res.get("message") or b_res.get("error") or f"http_{b_res.get('http_status')}"
+                            note = f"{tname}: error ({detail})"
+                        else:
+                            note = f"{tname}: {b_res.get('url') or b_res.get('status') or 'ok'}"
                         self._last_turn_tool_notes.append(note)
                         convo.append({
                             "role": "tool",
