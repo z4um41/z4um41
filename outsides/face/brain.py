@@ -135,21 +135,14 @@ def extract_user_facts(text: str) -> list[dict[str, str]]:
     return found
 
 
-_WHISPER_HALLUCINATIONS = frozenset({
-    "thank you for watching",
-    "thanks for watching",
-    "thank you bye",
-    "thank you very much for watching",
-    "please subscribe",
-    "bye",
-    "you",
-    "mbc",
-})
+_WHISPER_HALLUCINATION_RE = re.compile(
+    r"^(?:thank(?:s| you)(?: very much)?(?:\s+for\s+watching|\s+for\s+listening)?(?:\s+bye)*|please\s+subscribe|bye(?:\s+bye)*|you|mbc|subtitles\s+by\s+.*|amara\.org)$"
+)
 
 
 def _is_whisper_hallucination(text: str) -> bool:
     norm = " ".join("".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in (text or "")).split())
-    return not norm or norm in _WHISPER_HALLUCINATIONS
+    return not norm or bool(_WHISPER_HALLUCINATION_RE.match(norm))
 
 
 async def transcribe_audio_openai(
