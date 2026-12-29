@@ -297,20 +297,58 @@ async def handle_media_stream(
                     if _turn_brain is not None:
                         _turn_brain.last_arrival_context = dict(call_metadata or {"From": caller_number or ""})
                     try:
-                        turn = (
-                            await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
-                            if is_elevenlabs
-                            else await pipeline.handle_audio(wav_bytes, mime_type="audio/wav")
-                        )
-                        if turn.audio_b64:
-                            if time.monotonic() < playing_until:
-                                await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                            await websocket.send_json({
-                                "event": "media",
-                                "streamSid": stream_sid,
-                                "media": {"payload": turn.audio_b64},
-                            })
-                            playing_until = time.monotonic() + (len(base64.b64decode(turn.audio_b64)) / 8000.0)
+                        if (
+                            is_elevenlabs
+                            and hasattr(pipeline, "stream_synthesize")
+                            and _turn_brain is not None
+                            and getattr(pipeline, "_stt_api_key", "")
+                        ):
+                            from outsides.face.brain import transcribe_audio_openai
+
+                            if hasattr(pipeline, "record_owner_audio_sample"):
+                                pipeline.record_owner_audio_sample(wav_bytes, mime_type="audio/wav")
+                            transcribed = await transcribe_audio_openai(
+                                wav_bytes,
+                                mime_type="audio/wav",
+                                api_key=pipeline._stt_api_key,
+                                transport=getattr(pipeline, "_stt_transport", None),
+                            )
+                            if transcribed:
+                                reply_obj = await _turn_brain.respond(transcribed)
+                                reply_text = str(reply_obj.text or "").strip()
+                                if reply_text:
+                                    if time.monotonic() < playing_until:
+                                        await websocket.send_json({"event": "clear", "streamSid": stream_sid})
+                                    total_bytes = 0
+                                    play_start = time.monotonic()
+                                    async for chunk, _ in pipeline.stream_synthesize(
+                                        reply_text, output_format="ulaw_8000"
+                                    ):
+                                        if not chunk:
+                                            continue
+                                        await websocket.send_json({
+                                            "event": "media",
+                                            "streamSid": stream_sid,
+                                            "media": {"payload": base64.b64encode(chunk).decode("ascii")},
+                                        })
+                                        total_bytes += len(chunk)
+                                    if total_bytes:
+                                        playing_until = max(playing_until, play_start) + (total_bytes / 8000.0)
+                        else:
+                            turn = (
+                                await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
+                                if is_elevenlabs
+                                else await pipeline.handle_audio(wav_bytes, mime_type="audio/wav")
+                            )
+                            if turn.audio_b64:
+                                if time.monotonic() < playing_until:
+                                    await websocket.send_json({"event": "clear", "streamSid": stream_sid})
+                                await websocket.send_json({
+                                    "event": "media",
+                                    "streamSid": stream_sid,
+                                    "media": {"payload": turn.audio_b64},
+                                })
+                                playing_until = time.monotonic() + (len(base64.b64decode(turn.audio_b64)) / 8000.0)
                     except Exception as exc:
                         log.warning("twilio utterance failed (%s): %s", type(exc).__name__, exc)
             elif ev == "mark":
