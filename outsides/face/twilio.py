@@ -228,6 +228,7 @@ async def handle_media_stream(
         if send_clear and stream_sid:
             pending_marks.clear()
             playing_until = 0.0
+            _log_ev("barge_in_clear")
             await _ws_send({"event": "clear", "streamSid": stream_sid})
 
     async def _run_turn(raw_utt: bytes, forced_text: str = "") -> None:
@@ -273,15 +274,21 @@ async def handle_media_stream(
                     playing_until = 0.0
                 play_start = time.monotonic()
                 playing_until = max(playing_until, play_start)
+                sent_first = False
                 async for chunk, _ in pipeline.stream_synthesize(reply_text, output_format="ulaw_8000"):
                     if not chunk:
                         continue
+                    if not sent_first:
+                        sent_first = True
+                        _log_ev("tts_first_byte", {"chars": len(reply_text)})
                     await _ws_send({
                         "event": "media",
                         "streamSid": stream_sid,
                         "media": {"payload": base64.b64encode(chunk).decode("ascii")},
                     })
                     playing_until = max(playing_until, time.monotonic()) + (len(chunk) / 8000.0)
+                if sent_first:
+                    _log_ev("tts_end")
                 playing_until += 0.25
             else:
                 turn = (
@@ -325,7 +332,9 @@ async def handle_media_stream(
                 api_key=stt_key,
                 transport=getattr(pipeline, "_stt_transport", None),
             )
-            if overlap_text and not is_backchannel(overlap_text):
+            bc = is_backchannel(overlap_text)
+            _log_ev("overlap_detected", {"text": overlap_text, "is_backchannel": bc})
+            if overlap_text and not bc:
                 await _cancel_responder(send_clear=True)
                 utterance.clear()
                 _spawn_responder(b"", forced_text=overlap_text)
@@ -336,8 +345,16 @@ async def handle_media_stream(
 
     mark_seq = 0
     pending_marks: set[str] = set()
+    from outsides.face.db import FaceDB
     from outsides.face.speaker import CallSpeakerTracker
-    speaker_tracker = CallSpeakerTracker(memory_dir=os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory"))
+    _mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
+    speaker_tracker = CallSpeakerTracker(memory_dir=_mem_dir)
+    face_db = FaceDB(memory_dir=_mem_dir)
+
+    def _log_ev(event_type: str, detail: dict[str, Any] | None = None) -> None:
+        sid = str(call_metadata.get("CallSid") or "")
+        if sid:
+            face_db.log_call_event(call_sid=sid, event_type=event_type, detail=detail)
     silence_chunks_to_flush = voice_cfg["silence_chunks_to_flush"]
     max_utterance_bytes = 8000 * voice_cfg["max_utterance_seconds"]
     session_info = (
@@ -468,6 +485,8 @@ async def handle_media_stream(
                 # Gate incoming STT capture while audio is actively playing so speaker tail echo
                 # is never transcribed as a phantom user turn.
                 if not is_playing and rms >= speech_rms_threshold:
+                    if not speech_started:
+                        _log_ev("speech_start")
                     speech_started = True
                     silence_chunks = 0
                     utterance.extend(raw)
@@ -479,6 +498,7 @@ async def handle_media_stream(
                     utterance.clear()
                     speech_started = False
                     silence_chunks = 0
+                    _log_ev("speech_end", {"bytes": len(raw_utt)})
                     # Drop sub-0.35s noise bursts or mostly-silent hiss before spending Whisper STT budget.
                     if len(raw_utt) < 2800 or not has_enough_speech(raw_utt, rms_threshold=speech_rms_threshold):
                         continue
