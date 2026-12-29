@@ -1790,6 +1790,72 @@ class PersonalFaceBrain:
                 },
             },
         ])
+        if self._voice_controller is not None:
+            schemas.extend([
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "list_voices",
+                        "description": "List available TTS voices on the configured voice provider so you or the owner can audition or switch.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "limit": {"type": "integer"},
+                                "offset": {"type": "integer"},
+                            },
+                        },
+                    },
+                },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "configure_voice",
+                        "description": "Change your own live voice settings immediately for the very next spoken reply (switch voice_id, adjust speed/stability/similarity_boost/style, or model_id).",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "voice_id": {"type": "string"},
+                                "voice_name": {"type": "string"},
+                                "model_id": {
+                                    "type": "string",
+                                    "enum": ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2", "eleven_turbo_v2_5"],
+                                },
+                                "speed": {"type": "number"},
+                                "stability": {"type": "number"},
+                                "similarity_boost": {"type": "number"},
+                                "style": {"type": "number"},
+                            },
+                        },
+                    },
+                },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "design_voice",
+                        "description": "Generate a brand-new ElevenLabs voice from a natural-language description (20-1000 chars) and immediately switch to it for the very next reply.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "voice_description": {"type": "string"},
+                                "voice_name": {"type": "string"},
+                                "switch_to": {"type": "boolean"},
+                            },
+                            "required": ["voice_description", "voice_name"],
+                        },
+                    },
+                },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "clone_owner_voice",
+                        "description": "Clone the owner's voice from buffered audio samples on explicit request.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"name": {"type": "string"}},
+                        },
+                    },
+                },
+            ])
         return schemas
 
     async def _call_openai_compat(
@@ -1873,6 +1939,10 @@ class PersonalFaceBrain:
                         "pinch_self",
                         "recent_reports",
                         "place_outbound_call",
+                        "list_voices",
+                        "configure_voice",
+                        "design_voice",
+                        "clone_owner_voice",
                     ):
                         b_res = await self._execute_tool(tname, parsed_args)
                         note = f"{tname}: {b_res.get('url') or b_res.get('error') or 'ok'}"
