@@ -391,6 +391,7 @@ class PersonalFaceBrain:
         self._voice_controller: Any = None
         self._computer_daemon: Any = None
         self._last_turn_tool_notes: list[str] = []
+        self._stream_text_cb: Any = None
         self._traces_path: Path | None = (self.memory_dir / "traces.jsonl") if self.memory_dir is not None else None
         self._otlp_endpoint: str | None = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
         self._load_persisted_memory()
@@ -1755,16 +1756,80 @@ class PersonalFaceBrain:
                 if tools and round_idx < max_tool_rounds:
                     payload["tools"] = tools
                     payload["tool_choice"] = "auto"
-                resp = await http.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-                choices = data.get("choices") or []
-                if not choices:
-                    return ""
-                msg = choices[0].get("message") or {}
-                tool_calls = msg.get("tool_calls") or []
+                stream_cb = self._stream_text_cb
+                if stream_cb is not None:
+                    payload["stream"] = True
+                    async with http.stream("POST", url, headers=headers, json=payload) as resp:
+                        resp.raise_for_status()
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if "text/event-stream" in ctype:
+                            content_parts: list[str] = []
+                            tc_by_idx: dict[int, dict[str, Any]] = {}
+                            async for raw_line in resp.aiter_lines():
+                                line = raw_line.strip()
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data_str = line[5:].strip()
+                                if data_str == "[DONE]":
+                                    break
+                                try:
+                                    chunk_obj = json.loads(data_str)
+                                except ValueError:
+                                    continue
+                                chs = chunk_obj.get("choices") or []
+                                if not chs:
+                                    continue
+                                delta = chs[0].get("delta") or {}
+                                d_content = delta.get("content")
+                                if d_content:
+                                    d_text = str(d_content)
+                                    content_parts.append(d_text)
+                                    if not tc_by_idx:
+                                        stream_cb(d_text)
+                                d_tcs = delta.get("tool_calls") or []
+                                for tc in d_tcs:
+                                    idx = int(tc.get("index", 0))
+                                    entry = tc_by_idx.setdefault(
+                                        idx,
+                                        {
+                                            "id": "",
+                                            "type": "function",
+                                            "function": {"name": "", "arguments": ""},
+                                        },
+                                    )
+                                    if tc.get("id"):
+                                        entry["id"] = str(tc["id"])
+                                    fn_d = tc.get("function") or {}
+                                    if fn_d.get("name"):
+                                        entry["function"]["name"] += str(fn_d["name"])
+                                    if fn_d.get("arguments"):
+                                        entry["function"]["arguments"] += str(fn_d["arguments"])
+                            assembled_content = "".join(content_parts)
+                            assembled_tcs = [tc_by_idx[k] for k in sorted(tc_by_idx)]
+                            msg = {"role": "assistant", "content": assembled_content or None}
+                            if assembled_tcs:
+                                msg["tool_calls"] = assembled_tcs
+                            tool_calls = assembled_tcs
+                        else:
+                            raw_body = await resp.aread()
+                            data = json.loads(raw_body.decode("utf-8"))
+                            choices = data.get("choices") or []
+                            if not choices:
+                                return ""
+                            msg = choices[0].get("message") or {}
+                            tool_calls = msg.get("tool_calls") or []
+                else:
+                    resp = await http.post(url, headers=headers, json=payload)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    choices = data.get("choices") or []
+                    if not choices:
+                        return ""
+                    msg = choices[0].get("message") or {}
+                    tool_calls = msg.get("tool_calls") or []
                 if not tool_calls or not tools or round_idx >= max_tool_rounds:
-                    return str(msg.get("content") or "").strip()
+                    final_text = str(msg.get("content") or "").strip()
+                    return final_text
                 convo.append(msg)
                 for call in tool_calls:
                     fn = call.get("function") or {}
@@ -2152,7 +2217,7 @@ class PersonalFaceBrain:
                 print(f"zaum.alibi warning: 3d witness submit failed: {type(exc).__name__}: {exc}", flush=True)
         return entry
 
-    async def respond(self, user_text: str) -> BrainReply:
+    async def respond(self, user_text: str, *, on_text_delta: Any = None) -> BrainReply:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
         self._maybe_reload_model_config()
         just_unlocked = False
@@ -2182,14 +2247,19 @@ class PersonalFaceBrain:
         recalled = self.recall(user_turn_id, limit=5)
 
         self._last_turn_tool_notes = []
-        resolution = await self.inside.process_turn(
-            user_text,
-            turns_count=len(self.turns),
-            facts_count=len(self.facts),
-            facts=self.facts,
-            recalled=recalled,
-            extra_context={"user_turn_id": user_turn_id, "auth_event": auth_event},
-        )
+        prev_stream_cb = self._stream_text_cb
+        self._stream_text_cb = on_text_delta
+        try:
+            resolution = await self.inside.process_turn(
+                user_text,
+                turns_count=len(self.turns),
+                facts_count=len(self.facts),
+                facts=self.facts,
+                recalled=recalled,
+                extra_context={"user_turn_id": user_turn_id, "auth_event": auth_event},
+            )
+        finally:
+            self._stream_text_cb = prev_stream_cb
         reply_text = resolution.text.strip() or "I caught that, go ahead."
         used_provider = resolution.provider
         used_model = resolution.model

@@ -160,6 +160,31 @@ def is_backchannel(text: str) -> bool:
     return classify_overlap_action(text) == "ignore"
 
 
+def pop_speakable_chunk(buffer: str, *, final: bool = False, min_clause_chars: int = 56) -> tuple[str, str]:
+    """Pop the first complete sentence/clause from a streaming LLM text buffer for low-latency TTS."""
+    if not buffer:
+        return "", ""
+    if final:
+        return buffer.strip(), ""
+    # Prefer natural sentence boundaries first (. ! ? or newline followed by whitespace or end).
+    best = -1
+    for i, ch in enumerate(buffer):
+        if ch in ".!?\n":
+            nxt = buffer[i + 1] if i + 1 < len(buffer) else ""
+            if ch == "\n" or nxt in (" ", "\t", "\n"):
+                best = i + 1
+                break
+    if best > 0:
+        return buffer[:best].strip(), buffer[best:].lstrip()
+    # Fall back to a clause boundary once enough words have arrived so first audio starts quickly.
+    if len(buffer) >= min_clause_chars:
+        for i in range(min_clause_chars - 1, -1, -1):
+            ch = buffer[i]
+            if ch in ",;:—" and (i + 1 < len(buffer) and buffer[i + 1] == " "):
+                return buffer[: i + 1].strip(), buffer[i + 1 :].lstrip()
+    return "", buffer
+
+
 def build_voice_twiml(
     stream_url: str,
     *,
@@ -284,31 +309,75 @@ async def handle_media_stream(
                 )
                 if not transcribed:
                     return
-                reply_obj = await _turn_brain.respond(transcribed)
-                reply_text = str(reply_obj.text or "").strip()
-                if not reply_text:
-                    return
-                if time.monotonic() < playing_until:
-                    await _ws_send({"event": "clear", "streamSid": stream_sid})
-                    playing_until = 0.0
-                play_start = time.monotonic()
-                playing_until = max(playing_until, play_start)
+                tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
+                streamed_chars = 0
+                pending_text = ""
                 sent_first = False
-                async for chunk, _ in pipeline.stream_synthesize(reply_text, output_format="ulaw_8000"):
-                    if not chunk:
-                        continue
-                    if not sent_first:
-                        sent_first = True
-                        _log_ev("tts_first_byte", {"chars": len(reply_text)})
-                    await _ws_send({
-                        "event": "media",
-                        "streamSid": stream_sid,
-                        "media": {"payload": base64.b64encode(chunk).decode("ascii")},
-                    })
-                    playing_until = max(playing_until, time.monotonic()) + (len(chunk) / 8000.0)
-                if sent_first:
-                    _log_ev("tts_end")
-                playing_until += 0.25
+                total_tts_chars = 0
+
+                def _on_text_delta(delta: str) -> None:
+                    nonlocal pending_text, streamed_chars
+                    if not delta:
+                        return
+                    pending_text += delta
+                    while True:
+                        seg, rest = pop_speakable_chunk(pending_text, final=False)
+                        if not seg:
+                            break
+                        pending_text = rest
+                        streamed_chars += len(seg)
+                        tts_queue.put_nowait(seg)
+
+                async def _tts_pump() -> None:
+                    nonlocal playing_until, sent_first, total_tts_chars
+                    while True:
+                        seg = await tts_queue.get()
+                        if seg is None:
+                            break
+                        seg = seg.strip()
+                        if not seg:
+                            continue
+                        total_tts_chars += len(seg)
+                        if not sent_first and time.monotonic() < playing_until:
+                            await _ws_send({"event": "clear", "streamSid": stream_sid})
+                            playing_until = 0.0
+                        playing_until = max(playing_until, time.monotonic())
+                        async for chunk, _ in pipeline.stream_synthesize(seg, output_format="ulaw_8000"):
+                            if not chunk:
+                                continue
+                            if not sent_first:
+                                sent_first = True
+                                _log_ev("tts_first_byte", {"chars": len(seg), "streamed": True})
+                            await _ws_send({
+                                "event": "media",
+                                "streamSid": stream_sid,
+                                "media": {"payload": base64.b64encode(chunk).decode("ascii")},
+                            })
+                            playing_until = max(playing_until, time.monotonic()) + (len(chunk) / 8000.0)
+                    if sent_first:
+                        _log_ev("tts_end", {"chars": total_tts_chars})
+                        playing_until += 0.25
+
+                pump_task = asyncio.create_task(_tts_pump())
+                try:
+                    reply_obj = await _turn_brain.respond(transcribed, on_text_delta=_on_text_delta)
+                    tail, _ = pop_speakable_chunk(pending_text, final=True)
+                    if tail:
+                        streamed_chars += len(tail)
+                        tts_queue.put_nowait(tail)
+                    elif streamed_chars == 0:
+                        reply_text = str(reply_obj.text or "").strip()
+                        if reply_text:
+                            tts_queue.put_nowait(reply_text)
+                    tts_queue.put_nowait(None)
+                    await pump_task
+                except BaseException:
+                    pump_task.cancel()
+                    try:
+                        await pump_task
+                    except (asyncio.CancelledError, Exception):  # invariant: best-effort TTS pump cancel
+                        pass
+                    raise
             else:
                 turn = (
                     await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
