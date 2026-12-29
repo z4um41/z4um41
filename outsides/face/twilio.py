@@ -93,24 +93,6 @@ def build_reject_twiml(*, reason: str = "rejected") -> str:
     return f'<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="{safe_reason}"/></Response>'
 
 
-_BACKCHANNEL_PHRASES = frozenset({
-    "yeah", "yes", "yep", "yup", "yea", "ya",
-    "mm", "mhm", "mmhmm", "mm hmm", "uh huh", "uhhuh", "hmm", "hm",
-    "oh", "ah", "uh", "um", "er", "huh",
-    "ok", "okay", "k", "alright", "all right",
-    "right", "sure", "true", "totally", "exactly", "indeed",
-    "got it", "gotcha", "i see", "makes sense", "fair", "fair enough",
-    "cool", "nice", "great", "awesome", "interesting",
-    "thanks", "thank you", "wow", "whoa",
-})
-
-_INTERRUPT_CUES = frozenset({
-    "wait", "stop", "hold on", "hold up", "pause", "hang on",
-    "excuse me", "sorry", "actually", "no", "nope", "nah",
-    "question", "quick question", "can i", "let me", "one sec", "one second",
-})
-
-
 def has_enough_speech(raw_ulaw: bytes, *, rms_threshold: int = 400, min_ratio: float = 0.15, frame_bytes: int = 160) -> bool:
     """Return True only if enough 20ms μ-law frames exceed the RMS speech floor (skips silent hiss before STT)."""
     if not raw_ulaw or len(raw_ulaw) < frame_bytes:
@@ -122,42 +104,6 @@ def has_enough_speech(raw_ulaw: bytes, *, rms_threshold: int = 400, min_ratio: f
         if audioop.rms(audioop.ulaw2lin(chunk, 2), 2) >= rms_threshold:
             active += 1
     return (active / total) >= min_ratio
-
-
-_SHUSH_CUES = frozenset({
-    "stop", "shush", "shh", "hush", "quiet", "be quiet", "shut up",
-    "pause", "hold on", "hold up", "hang on", "wait", "wait a second",
-    "wait a sec", "one sec", "one second", "give me a sec", "give me a second",
-    "give me a moment", "let me think", "let me finish", "no stop",
-})
-
-
-def classify_overlap_action(text: str) -> str:
-    """Classify overlapping speech as 'ignore' (backchannel), 'shush' (clear silently), or 'interrupt'."""
-    norm = " ".join("".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in (text or "")).split())
-    if not norm:
-        return "ignore"
-    words = norm.split()
-    # Short stop/shush phrases (including repeated "stop stop", "no no stop stop") clear playback silently.
-    unique = set(words)
-    if norm in _SHUSH_CUES or (
-        len(words) <= 5 and unique and unique.issubset({"no", "stop", "wait", "hold", "on", "pause", "shush", "shh", "hush", "quiet", "please", "hey", "ok", "okay"}) and ("stop" in unique or "shush" in unique or "shh" in unique or "hush" in unique or "pause" in unique or "wait" in unique or "quiet" in unique)
-    ):
-        return "shush"
-    if any(norm == cue or norm.startswith(f"{cue} ") for cue in _INTERRUPT_CUES):
-        return "interrupt"
-    if norm in _BACKCHANNEL_PHRASES:
-        return "ignore"
-    if len(words) == 1 and len(words[0]) <= 3:
-        return "ignore"
-    if len(words) <= 2 and all(w in _BACKCHANNEL_PHRASES for w in words):
-        return "ignore"
-    return "interrupt"
-
-
-def is_backchannel(text: str) -> bool:
-    """Return True if an overlapping utterance is a filler/affirmation rather than an interruption."""
-    return classify_overlap_action(text) == "ignore"
 
 
 def pop_speakable_chunk(buffer: str, *, final: bool = False, min_clause_chars: int = 56) -> tuple[str, str]:
@@ -251,6 +197,7 @@ async def handle_media_stream(
     barge_in_silence = 0
     barge_in_active = False
     playing_until = 0.0
+    current_assistant_text = ""
     send_lock = asyncio.Lock()
     active_responder: asyncio.Task[None] | None = None
     bg_tasks: set[asyncio.Task[None]] = set()
@@ -329,7 +276,7 @@ async def handle_media_stream(
                         tts_queue.put_nowait(seg)
 
                 async def _tts_pump() -> None:
-                    nonlocal playing_until, sent_first, total_tts_chars
+                    nonlocal playing_until, sent_first, total_tts_chars, current_assistant_text
                     while True:
                         seg = await tts_queue.get()
                         if seg is None:
@@ -337,6 +284,7 @@ async def handle_media_stream(
                         seg = seg.strip()
                         if not seg:
                             continue
+                        current_assistant_text = f"{current_assistant_text} {seg}".strip()
                         total_tts_chars += len(seg)
                         if not sent_first and time.monotonic() < playing_until:
                             await _ws_send({"event": "clear", "streamSid": stream_sid})
@@ -359,6 +307,7 @@ async def handle_media_stream(
                         playing_until += 0.25
 
                 pump_task = asyncio.create_task(_tts_pump())
+                current_assistant_text = ""
                 try:
                     reply_obj = await _turn_brain.respond(transcribed, on_text_delta=_on_text_delta)
                     tail, _ = pop_speakable_chunk(pending_text, final=True)
@@ -414,18 +363,26 @@ async def handle_media_stream(
         try:
             from outsides.face.brain import transcribe_audio_openai
 
+            t_stt = time.monotonic()
             overlap_text = await transcribe_audio_openai(
                 mulaw_to_wav(overlap_raw),
                 mime_type="audio/wav",
                 api_key=stt_key,
                 transport=getattr(pipeline, "_stt_transport", None),
             )
-            action = classify_overlap_action(overlap_text)
-            _log_ev("overlap_detected", {"text": overlap_text, "action": action, "is_backchannel": action == "ignore"})
-            if action == "shush":
+            stt_ms = (time.monotonic() - t_stt) * 1000.0
+            decision = await overlap_gate.evaluate(
+                overlap_raw,
+                overlap_text=overlap_text,
+                assistant_text=current_assistant_text,
+            )
+            detail = decision.to_detail()
+            detail["timings_ms"]["stt_ms"] = round(stt_ms, 1)
+            _log_ev("overlap_detected", detail)
+            if decision.action == "shush":
                 await _cancel_responder(send_clear=True)
                 utterance.clear()
-            elif action == "interrupt":
+            elif decision.action == "interrupt":
                 await _cancel_responder(send_clear=True)
                 utterance.clear()
                 _spawn_responder(b"", forced_text=overlap_text)
@@ -437,10 +394,15 @@ async def handle_media_stream(
     mark_seq = 0
     pending_marks: set[str] = set()
     from outsides.face.db import FaceDB
+    from outsides.face.overlap_gate import build_default_overlap_gate
     from outsides.face.speaker import CallSpeakerTracker
     _mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
     speaker_tracker = CallSpeakerTracker(memory_dir=_mem_dir)
     face_db = FaceDB(memory_dir=_mem_dir)
+    overlap_gate = build_default_overlap_gate(
+        api_key=getattr(pipeline, "_stt_api_key", None) or None,
+        speech_rms_threshold=speech_rms_threshold,
+    )
 
     def _log_ev(event_type: str, detail: dict[str, Any] | None = None) -> None:
         sid = str(call_metadata.get("CallSid") or "")
@@ -529,6 +491,7 @@ async def handle_media_stream(
                         await websocket.close(code=1000)
                         return
                     if is_elevenlabs and hasattr(pipeline, "synthesize"):
+                        current_assistant_text = line
                         pickup_audio_b64, _ = await pipeline.synthesize(line, output_format="ulaw_8000")
                 if pickup_audio_b64:
                     await websocket.send_json({

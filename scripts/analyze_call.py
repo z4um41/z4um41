@@ -44,6 +44,11 @@ def analyze_call_from_db(db_path: Path, *, call_sid: str | None = None) -> dict[
     latencies_ms: list[int] = []
     last_user_end_ms: int | None = None
     overlaps = {"ignore": 0, "shush": 0, "interrupt": 0}
+    overlap_signals = {"prosody": 0, "semantic": 0, "fallback": 0}
+    overlap_stt_ms: list[int] = []
+    overlap_semantic_ms: list[int] = []
+    overlap_total_ms: list[int] = []
+    semantic_sources: dict[str, int] = {}
     barge_in_clears = 0
     anomalies: list[str] = []
     timeline: list[str] = []
@@ -63,6 +68,21 @@ def analyze_call_from_db(db_path: Path, *, call_sid: str | None = None) -> dict[
         elif etype == "overlap_detected":
             action = str(detail.get("action") or ("ignore" if detail.get("is_backchannel") else "interrupt"))
             overlaps[action] = overlaps.get(action, 0) + 1
+            win = str(detail.get("winning_signal") or "").strip()
+            if win:
+                overlap_signals[win] = overlap_signals.get(win, 0) + 1
+            timings = detail.get("timings_ms")
+            if isinstance(timings, dict):
+                if timings.get("stt_ms") is not None:
+                    overlap_stt_ms.append(int(round(float(timings["stt_ms"]))))
+                if timings.get("semantic_ms") is not None:
+                    overlap_semantic_ms.append(int(round(float(timings["semantic_ms"]))))
+                if timings.get("total_ms") is not None:
+                    overlap_total_ms.append(int(round(float(timings["total_ms"]))))
+            sem = detail.get("semantic")
+            if isinstance(sem, dict) and sem.get("source"):
+                src = str(sem["source"])
+                semantic_sources[src] = semantic_sources.get(src, 0) + 1
         elif etype == "tts_first_byte" and last_user_end_ms is not None:
             delta = ts - last_user_end_ms
             if 0 <= delta <= 30_000:
@@ -85,6 +105,14 @@ def analyze_call_from_db(db_path: Path, *, call_sid: str | None = None) -> dict[
             "max": max(latencies_ms) if latencies_ms else None,
         },
         "overlaps": overlaps,
+        "overlap_gate": {
+            "winning_signals": overlap_signals,
+            "stt_ms_p50": _percentile(overlap_stt_ms, 50),
+            "semantic_ms_p50": _percentile(overlap_semantic_ms, 50),
+            "total_ms_p50": _percentile(overlap_total_ms, 50),
+            "semantic_ms_p95": _percentile(overlap_semantic_ms, 95),
+            "semantic_sources": semantic_sources,
+        },
         "barge_in_clears": barge_in_clears,
         "anomalies": anomalies,
         "timeline": timeline,
@@ -96,10 +124,17 @@ def format_report(report: dict[str, Any]) -> str:
         return f"Call analysis failed: {report.get('error')}"
     lat = report["turn_latency_ms"]
     ov = report["overlaps"]
+    og = report.get("overlap_gate") or {}
+    ws = og.get("winning_signals") or {}
     lines = [
         f"Call: {report['call_sid']} ({report['direction']}, decision={report['decision']}, stir={report['stir_verstat']})",
         f"Events: {report['event_count']} | Barge-in clears: {report['barge_in_clears']}",
         f"Overlaps: ignore={ov.get('ignore', 0)} shush={ov.get('shush', 0)} interrupt={ov.get('interrupt', 0)}",
+        (
+            f"Overlap gate: signals(prosody={ws.get('prosody', 0)}, semantic={ws.get('semantic', 0)}, fallback={ws.get('fallback', 0)}) "
+            f"stt_p50={og.get('stt_ms_p50')}ms semantic_p50={og.get('semantic_ms_p50')}ms "
+            f"semantic_p95={og.get('semantic_ms_p95')}ms sources={og.get('semantic_sources') or {}}"
+        ),
         f"Latency (speech_end/clear -> tts_first_byte): p50={lat['p50']}ms p95={lat['p95']}ms max={lat['max']}ms",
     ]
     if report["anomalies"]:
