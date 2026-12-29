@@ -1119,160 +1119,17 @@ class PersonalFaceBrain:
             messages.append({"role": "user", "content": self.turns[-1].text})
         return messages
 
-    def _anthropic_tool_schemas(self) -> list[dict[str, Any]]:
-        schemas: list[dict[str, Any]] = [
-            {
-                "name": "search_memory",
-                "description": "Active memory search over stored chunks and prior turns using keywords or a phrase.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "description": "Keywords or phrase to search in memory."},
-                        "limit": {"type": "integer", "description": "Max chunks to return (default 5)."},
-                    },
-                    "required": ["query"],
-                },
-            },
-            {
-                "name": "update_bio",
-                "description": "Write or update your own outward Matrix bio ('matrix') or private self-bio ('self').",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "which": {"type": "string", "enum": ["matrix", "self"]},
-                        "content": {"type": "string", "description": "Updated bio text."},
-                    },
-                    "required": ["which", "content"],
-                },
-            },
-            {
-                "name": "read_repo_file",
-                "description": "Read a non-secret file from this deployment's own repository (e.g. 'README.md', 'outsides/face/brain.py').",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string", "description": "Relative path inside the repository."},
-                    },
-                    "required": ["path"],
-                },
-            },
-            {
-                "name": "update_owner_dossier",
-                "description": "Update a field in the persistent Living Owner Dossier (trust-but-verify).",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "field_key": {"type": "string", "enum": sorted(VALID_FIELD_KEYS)},
-                        "value": {"type": "string", "description": "Concise fact value."},
-                        "status": {"type": "string", "enum": ["inferred", "confirmed"]},
-                    },
-                    "required": ["field_key", "value"],
-                },
-            },
-            {
-                "name": "create_github_issue",
-                "description": "File a GitHub issue on the configured repository when the user asks to track a bug or feature.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string"},
-                        "body": {"type": "string"},
-                        "labels": {"type": "array", "items": {"type": "string"}},
-                    },
-                    "required": ["title", "body"],
-                },
-            },
-            {
-                "name": "pinch_self",
-                "description": (
-                    "Independently verify your own witnessed history in 3d (the witness): checks SHA-256 commit hashes, "
-                    "Ed25519 signatures, salted leaf hashes, Merkle inclusion paths, and Bitcoin OpenTimestamps proofs for "
-                    "auth, custody, and action records so you can confirm your history is real and not fabricated."
-                ),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "kind": {"type": "string", "description": "Optional record kind filter (e.g. 'action_receipt', 'cred_put')."},
-                        "record_id": {"type": "string", "description": "Optional specific record ID to verify."},
-                        "limit": {"type": "integer", "description": "How many recent records to verify when record_id is omitted (default 5)."},
-                    },
-                },
-            },
-            {
-                "name": "recent_reports",
-                "description": "Read recent compact events/reports forwarded by sibling beings (such as 'google' for Gmail and Calendar).",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "from_being": {"type": "string", "description": "Optional being name filter (e.g. 'google')."},
-                        "limit": {"type": "integer", "description": "Maximum number of report batches to return (default 10)."},
-                    },
-                },
-            },
-        ]
-        if self._voice_controller is not None:
-            schemas.extend([
-                {
-                    "name": "list_voices",
-                    "description": "List available TTS voices on the configured voice provider so you or the owner can audition or switch.",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {
-                            "limit": {"type": "integer", "description": "Max voices to return (default 50)."},
-                            "offset": {"type": "integer", "description": "Offset for pagination (default 0)."},
-                        },
-                    },
-                },
-                {
-                    "name": "configure_voice",
-                    "description": (
-                        "Change your own live voice settings immediately for the very next spoken reply "
-                        "(switch voice_id, adjust speed/stability/similarity_boost/style, or toggle between "
-                        "low-latency 'eleven_flash_v2_5' and expressive 'eleven_v3' with inline audio tags)."
-                    ),
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {
-                            "voice_id": {"type": "string", "description": "Voice ID to switch to."},
-                            "voice_name": {"type": "string", "description": "Optional friendly name for this voice."},
-                            "model_id": {
-                                "type": "string",
-                                "enum": ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2", "eleven_turbo_v2_5"],
-                            },
-                            "speed": {"type": "number", "description": "Speaking speed (0.7 to 1.2)."},
-                            "stability": {"type": "number", "description": "0.0 (more expressive/variable) to 1.0 (steadier)."},
-                            "similarity_boost": {"type": "number", "description": "0.0 to 1.0."},
-                            "style": {"type": "number", "description": "Expressive style amplification (0.0 to 1.0)."},
-                        },
-                    },
-                },
-                {
-                    "name": "design_voice",
-                    "description": "Generate a brand-new voice from a natural-language description (at least 20 chars) and immediately switch to it.",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {
-                            "voice_description": {"type": "string", "description": "Rich natural-language description of the voice (20-1000 chars)."},
-                            "voice_name": {"type": "string", "description": "Name for the newly created voice."},
-                            "switch_to": {"type": "boolean", "description": "Switch to the new voice immediately (default true)."},
-                        },
-                        "required": ["voice_description", "voice_name"],
-                    },
-                },
-                {
-                    "name": "clone_owner_voice",
-                    "description": "Clone the owner's voice from captured conversation audio samples. Only call when the owner explicitly asks to clone their voice.",
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string", "description": "Name for the cloned voice (default 'Owner Voice')."},
-                            "switch_to": {"type": "boolean", "description": "Switch to the cloned voice immediately (default true)."},
-                        },
-                    },
-                },
-            ])
-        schemas[-1]["cache_control"] = {"type": "ephemeral"}
-        return schemas
+    def _anthropic_tool_schemas(self, *, is_owner: bool = True) -> list[dict[str, Any]]:
+        """Derive Anthropic tool schemas directly from the single canonical Face tool list (zero drift)."""
+        out: list[dict[str, Any]] = []
+        for item in self._openai_tool_schemas(is_owner=is_owner):
+            fn = item.get("function") or {}
+            out.append({
+                "name": fn["name"],
+                "description": fn.get("description", ""),
+                "input_schema": fn.get("parameters", {"type": "object", "properties": {}}),
+            })
+        return out
 
     async def _execute_tool(self, name: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
         try:
@@ -1556,6 +1413,21 @@ class PersonalFaceBrain:
         if not is_owner:
             return []
         schemas: list[dict[str, Any]] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "search_memory",
+                    "description": "Active memory search over stored chunks and prior turns using keywords or a phrase.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "Keywords or phrase to search in memory."},
+                            "limit": {"type": "integer", "description": "Max chunks to return (default 5)."},
+                        },
+                        "required": ["query"],
+                    },
+                },
+            },
             {
                 "type": "function",
                 "function": {
@@ -1934,6 +1806,7 @@ class PersonalFaceBrain:
                         })
                         continue
                     if tname in (
+                        "search_memory",
                         "create_github_issue",
                         "update_owner_dossier",
                         "read_repo_file",
