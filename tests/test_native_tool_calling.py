@@ -82,6 +82,8 @@ def test_whisper_hallucination_filter():
     from outsides.face.brain import _is_whisper_hallucination
 
     assert _is_whisper_hallucination("Thank you. Bye.") is True
+    assert _is_whisper_hallucination("Thank you. Bye. Bye.") is True
+    assert _is_whisper_hallucination("Bye. Bye.") is True
     assert _is_whisper_hallucination("Thank you for watching!") is True
     assert _is_whisper_hallucination("   ") is True
     assert _is_whisper_hallucination("Amber compass") is False
