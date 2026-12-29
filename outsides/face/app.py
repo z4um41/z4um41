@@ -645,11 +645,28 @@ def create_face_app(
         params = {k: vals[0] for k, vals in parsed.items() if vals}
         call_meta = extract_call_metadata(params)
         from .blocked import normalize_phone
-        if BlockedNumbersStore().is_blocked(call_meta.get("From")):
-            return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
-        # 2-state boot gate: while unpaired and preset boot numbers are configured, reject strangers before streaming.
+        from .db import FaceDB
         from .trusted_callers import load_owner_numbers
         mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
+        face_db = FaceDB(memory_dir=mem_dir)
+        call_sid = str(params.get("CallSid") or call_meta.get("CallSid") or "")
+
+        def _audit_call(decision: str) -> None:
+            face_db.log_call(
+                call_sid=call_sid,
+                direction=str(params.get("Direction") or "inbound"),
+                from_norm=str(params.get("From") or ""),
+                to_norm=str(params.get("To") or ""),
+                caller_name_cnam=str(params.get("CallerName") or ""),
+                stir_verstat=str(params.get("StirVerstat") or ""),
+                decision=decision,
+                raw_metadata=params,
+            )
+
+        if BlockedNumbersStore().is_blocked(call_meta.get("From")):
+            _audit_call("reject_blocked")
+            return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
+        # 2-state boot gate: while unpaired and preset boot numbers are configured, reject strangers before streaming.
         boot_norms = set(load_owner_numbers(mem_dir))
         if boot_norms:
             unlock_path = os.path.join(mem_dir, "unlock_state.json")
@@ -660,7 +677,9 @@ def create_face_app(
                 except (OSError, ValueError):
                     owner_unlocked = False
             if not owner_unlocked and normalize_phone(call_meta.get("From")) not in boot_norms:
+                _audit_call("reject_boot_gate")
                 return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
+        _audit_call("accept")
         host = request.headers.get("host", "localhost")
         fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
         scheme = "wss" if fwd_proto == "https" else "ws"

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,25 @@ CREATE TABLE IF NOT EXISTS unlock_state (
     owner_unlocked INTEGER NOT NULL DEFAULT 0,
     unlocked_at TEXT
 );
+CREATE TABLE IF NOT EXISTS call_logs (
+    call_sid TEXT PRIMARY KEY,
+    direction TEXT NOT NULL DEFAULT '',
+    from_norm TEXT NOT NULL DEFAULT '',
+    to_norm TEXT NOT NULL DEFAULT '',
+    caller_name_cnam TEXT NOT NULL DEFAULT '',
+    stir_verstat TEXT NOT NULL DEFAULT '',
+    decision TEXT NOT NULL DEFAULT '',
+    raw_metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS call_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    call_sid TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    detail_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_call_events_call_sid ON call_events (call_sid, ts_ms);
 """
 
 _SCHEMA_PG = """
@@ -89,6 +109,25 @@ CREATE TABLE IF NOT EXISTS unlock_state (
     owner_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
     unlocked_at TIMESTAMPTZ
 );
+CREATE TABLE IF NOT EXISTS call_logs (
+    call_sid TEXT PRIMARY KEY,
+    direction TEXT NOT NULL DEFAULT '',
+    from_norm TEXT NOT NULL DEFAULT '',
+    to_norm TEXT NOT NULL DEFAULT '',
+    caller_name_cnam TEXT NOT NULL DEFAULT '',
+    stir_verstat TEXT NOT NULL DEFAULT '',
+    decision TEXT NOT NULL DEFAULT '',
+    raw_metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS call_events (
+    event_id BIGSERIAL PRIMARY KEY,
+    call_sid TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    ts_ms BIGINT NOT NULL,
+    detail_json JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_call_events_call_sid ON call_events (call_sid, ts_ms);
 """
 
 
@@ -229,6 +268,82 @@ class FaceDB:
             )
             conn.commit()
         return {"owner_unlocked": bool(owner_unlocked), "unlocked_at": ts}
+
+    def log_call(
+        self,
+        *,
+        call_sid: str,
+        direction: str = "",
+        from_norm: str = "",
+        to_norm: str = "",
+        caller_name_cnam: str = "",
+        stir_verstat: str = "",
+        decision: str = "",
+        raw_metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Persist complete raw Twilio call metadata + accept/reject screening decision."""
+        sid = str(call_sid or "").strip()
+        if not sid:
+            return
+        with self._connect_sqlite() as conn:
+            conn.executescript(_SCHEMA_SQLITE)
+            conn.execute(
+                """INSERT OR REPLACE INTO call_logs
+                   (call_sid, direction, from_norm, to_norm, caller_name_cnam, stir_verstat, decision, raw_metadata_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    sid,
+                    str(direction or ""),
+                    normalize_phone(from_norm),
+                    normalize_phone(to_norm),
+                    str(caller_name_cnam or ""),
+                    str(stir_verstat or ""),
+                    str(decision or ""),
+                    json.dumps(raw_metadata or {}, sort_keys=True, default=str),
+                    _now_iso(),
+                ),
+            )
+            conn.commit()
+
+    def log_call_event(
+        self,
+        *,
+        call_sid: str,
+        event_type: str,
+        ts_ms: int | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """Record an exact millisecond audio/barge-in/playback event for side-by-side timelines."""
+        sid = str(call_sid or "").strip()
+        if not sid:
+            return
+        stamp = int(ts_ms) if ts_ms is not None else (time.time_ns() // 1_000_000)
+        with self._connect_sqlite() as conn:
+            conn.executescript(_SCHEMA_SQLITE)
+            conn.execute(
+                "INSERT INTO call_events (call_sid, event_type, ts_ms, detail_json) VALUES (?, ?, ?, ?)",
+                (sid, str(event_type), stamp, json.dumps(detail or {}, sort_keys=True, default=str)),
+            )
+            conn.commit()
+
+    def list_call_events(self, call_sid: str) -> list[dict[str, Any]]:
+        sid = str(call_sid or "").strip()
+        if not sid:
+            return []
+        with self._connect_sqlite() as conn:
+            conn.executescript(_SCHEMA_SQLITE)
+            rows = conn.execute(
+                "SELECT event_type, ts_ms, detail_json FROM call_events WHERE call_sid = ? ORDER BY ts_ms ASC, event_id ASC",
+                (sid,),
+            ).fetchall()
+        return [
+            {
+                "event_type": str(r["event_type"]),
+                "ts_ms": int(r["ts_ms"]),
+                "detail": json.loads(r["detail_json"] or "{}"),
+            }
+            for r in rows
+        ]
 
     # --- Async Postgres API (when FACE_DATABASE_URL is configured) ---
 
