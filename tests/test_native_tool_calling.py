@@ -78,6 +78,17 @@ def test_voice_tools_exposed_to_openai_when_controller_attached(tmp_path: Path):
         assert name in owner
 
 
+def test_anthropic_and_openai_tool_schemas_have_exact_parity(tmp_path: Path):
+    brain = PersonalFaceBrain(memory_dir=tmp_path, openai_api_key="test-key", provider="openai")
+    brain.attach_voice_controller(object())
+    o_names = {t["function"]["name"] for t in brain._openai_tool_schemas(is_owner=True)}
+    a_names = {t["name"] for t in brain._anthropic_tool_schemas(is_owner=True)}
+    assert o_names == a_names
+    assert len(o_names) == 20
+    assert brain._anthropic_tool_schemas(is_owner=False) == []
+    assert brain._openai_tool_schemas(is_owner=False) == []
+
+
 def test_whisper_confidence_filter_keeps_real_speech_and_drops_silence():
     from outsides.face.brain import _extract_confident_transcript
     from outsides.face.twilio import has_enough_speech
