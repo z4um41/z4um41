@@ -319,8 +319,8 @@ async def handle_media_stream(
                                 if reply_text:
                                     if time.monotonic() < playing_until:
                                         await websocket.send_json({"event": "clear", "streamSid": stream_sid})
-                                    total_bytes = 0
                                     play_start = time.monotonic()
+                                    playing_until = max(playing_until, play_start)
                                     async for chunk, _ in pipeline.stream_synthesize(
                                         reply_text, output_format="ulaw_8000"
                                     ):
@@ -331,9 +331,12 @@ async def handle_media_stream(
                                             "streamSid": stream_sid,
                                             "media": {"payload": base64.b64encode(chunk).decode("ascii")},
                                         })
-                                        total_bytes += len(chunk)
-                                    if total_bytes:
-                                        playing_until = max(playing_until, play_start) + (total_bytes / 8000.0)
+                                        playing_until = max(playing_until, time.monotonic()) + (len(chunk) / 8000.0)
+                                    # Add 0.25s echo tail guard and clear stale buffer accumulated during synthesis.
+                                    playing_until += 0.25
+                                    utterance.clear()
+                                    speech_started = False
+                                    silence_chunks = 0
                         else:
                             turn = (
                                 await pipeline.handle_audio(wav_bytes, mime_type="audio/wav", output_format="ulaw_8000")
