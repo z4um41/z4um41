@@ -34,12 +34,13 @@ def test_per_caller_isolation_on_unlocked_instance(tmp_path: Path):
     )
     brain.tools.contacts.append({"name": "Ryan", "phone": "+13104975112", "relationship": "friend"})
 
-    # 1. Owner calls in: owner_verified, sees secrets and tools.
-    brain.last_arrival_context = {"From": "+15551110000"}
+    # 1. Owner calls in: owner_verified, sees secrets and tools, NEVER sees unverified carrier CNAM.
+    brain.last_arrival_context = {"From": "+15551110000", "CallerName": "STALE_CARRIER_CNAM"}
     assert brain._resolve_turn_auth_level() == "owner_verified"
     asyncio.run(brain.respond("Hey."))
     owner_req = captured[-1]
     assert "CANARY_OWNER_SECRET" in owner_req["messages"][0]["content"]  # type: ignore[index]
+    assert "STALE_CARRIER_CNAM" not in owner_req["messages"][0]["content"]  # type: ignore[index]
     assert len(owner_req.get("tools") or []) >= 10  # type: ignore[arg-type]
 
     # 2. Ryan calls in on the SAME unlocked instance: known_contact, ZERO secrets, ZERO owner turns, ZERO tools.
