@@ -111,6 +111,19 @@ _INTERRUPT_CUES = frozenset({
 })
 
 
+def has_enough_speech(raw_ulaw: bytes, *, rms_threshold: int = 400, min_ratio: float = 0.15, frame_bytes: int = 160) -> bool:
+    """Return True only if enough 20ms μ-law frames exceed the RMS speech floor (skips silent hiss before STT)."""
+    if not raw_ulaw or len(raw_ulaw) < frame_bytes:
+        return False
+    total = len(raw_ulaw) // frame_bytes
+    active = 0
+    for i in range(total):
+        chunk = raw_ulaw[i * frame_bytes : (i + 1) * frame_bytes]
+        if audioop.rms(audioop.ulaw2lin(chunk, 2), 2) >= rms_threshold:
+            active += 1
+    return (active / total) >= min_ratio
+
+
 def is_backchannel(text: str) -> bool:
     """Return True if an overlapping utterance is a filler/affirmation rather than an interruption."""
     norm = " ".join("".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in (text or "")).split())
@@ -466,8 +479,8 @@ async def handle_media_stream(
                     utterance.clear()
                     speech_started = False
                     silence_chunks = 0
-                    # Drop sub-0.35s noise bursts (2800 mu-law bytes @ 8kHz) before Whisper hallucinates.
-                    if len(raw_utt) < 2800:
+                    # Drop sub-0.35s noise bursts or mostly-silent hiss before spending Whisper STT budget.
+                    if len(raw_utt) < 2800 or not has_enough_speech(raw_utt, rms_threshold=speech_rms_threshold):
                         continue
                     _spawn_responder(raw_utt)
             elif ev == "mark":

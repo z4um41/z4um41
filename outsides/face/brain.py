@@ -135,14 +135,23 @@ def extract_user_facts(text: str) -> list[dict[str, str]]:
     return found
 
 
-_WHISPER_HALLUCINATION_RE = re.compile(
-    r"^(?:thank(?:s| you)(?: very much)?(?:\s+for\s+watching|\s+for\s+listening)?(?:\s+bye)*|please\s+subscribe|bye(?:\s+bye)*|you|mbc|subtitles\s+by\s+.*|amara\.org)$"
-)
-
-
-def _is_whisper_hallucination(text: str) -> bool:
-    norm = " ".join("".join(ch.lower() if (ch.isalnum() or ch.isspace()) else " " for ch in (text or "")).split())
-    return not norm or bool(_WHISPER_HALLUCINATION_RE.match(norm))
+def _extract_confident_transcript(payload: Mapping[str, Any]) -> str:
+    """Filter Whisper verbose_json segments using acoustic confidence instead of text regexes."""
+    segments = payload.get("segments")
+    if not isinstance(segments, list) or not segments:
+        return str(payload.get("text") or "").strip()
+    kept: list[str] = []
+    for seg in segments:
+        if not isinstance(seg, Mapping):
+            continue
+        no_speech = float(seg.get("no_speech_prob") or 0.0)
+        avg_logprob = float(seg.get("avg_logprob") if seg.get("avg_logprob") is not None else 0.0)
+        if no_speech > 0.6 or avg_logprob < -1.0:
+            continue
+        txt = str(seg.get("text") or "").strip()
+        if txt:
+            kept.append(txt)
+    return " ".join(kept).strip()
 
 
 async def transcribe_audio_openai(
@@ -166,7 +175,7 @@ async def transcribe_audio_openai(
     filename = _MIME_EXTENSIONS.get(mime_type.lower().split(";")[0].strip(), "audio.wav")
     headers = {"Authorization": f"Bearer {resolved_key}"}
     files = {"file": (filename, audio_bytes, mime_type)}
-    data: dict[str, str] = {"model": model}
+    data: dict[str, str] = {"model": model, "response_format": "verbose_json"}
     resolved_lang = (
         language if language is not None else os.environ.get("ZAUM_STT_LANGUAGE", "en")
     ).strip()
@@ -176,8 +185,7 @@ async def transcribe_audio_openai(
         resp = await http.post(OPENAI_TRANSCRIPTIONS_URL, headers=headers, data=data, files=files)
         resp.raise_for_status()
         payload = resp.json()
-    text = str(payload.get("text") or "").strip()
-    return "" if _is_whisper_hallucination(text) else text
+    return _extract_confident_transcript(payload)
 
 
 @dataclass(frozen=True)
