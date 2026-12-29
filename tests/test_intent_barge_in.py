@@ -155,3 +155,29 @@ def test_semantic_error_falls_back_safely_to_ignore():
     assert dec.action == "ignore"
     assert dec.winning_signal == "fallback"
     assert dec.reason.startswith("semantic_error:")
+
+
+def test_turn_end_check_holds_incomplete_fragments_and_releases_complete():
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        payload = json.loads(body["messages"][1]["content"])
+        txt = payload["caller_transcript_so_far"]
+        if txt in ("Um...", "In my"):
+            res = {"status": "incomplete", "confidence": 0.93, "reason": "mid-thought"}
+        else:
+            res = {"status": "complete", "confidence": 0.96, "reason": "full question"}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(res)}}]})
+
+    gate = build_default_overlap_gate(
+        api_key="sk-test-fake-key",  # hygiene: synthetic unit test key
+        transport=httpx.MockTransport(handler),
+    )
+    te_inc = asyncio.run(gate.evaluate_turn_end(caller_text="In my", assistant_text="Where are they?", silence_ms=1000))
+    assert te_inc.status == "incomplete"
+    assert te_inc.to_detail()["status"] == "incomplete"
+    assert te_inc.turn_end_ms >= 0.0
+
+    te_done = asyncio.run(
+        gate.evaluate_turn_end(caller_text="Can you import my iPhone contacts?", assistant_text="", silence_ms=1000)
+    )
+    assert te_done.status == "complete"

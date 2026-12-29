@@ -179,6 +179,7 @@ async def handle_media_stream(
     pipeline: Any,
     caller_number: str | None = None,
     require_doorman: bool = False,
+    face_db: Any = None,
 ) -> None:
     """Handle Twilio Media Streams WebSocket lifecycle: connected, start, media, mark, stop."""
     await websocket.accept()
@@ -198,6 +199,8 @@ async def handle_media_stream(
     barge_in_active = False
     playing_until = 0.0
     current_assistant_text = ""
+    held_utterance = bytearray()
+    held_since = 0.0
     send_lock = asyncio.Lock()
     active_responder: asyncio.Task[None] | None = None
     bg_tasks: set[asyncio.Task[None]] = set()
@@ -219,12 +222,15 @@ async def handle_media_stream(
         if send_clear and stream_sid:
             pending_marks.clear()
             playing_until = 0.0
+            held_utterance.clear()
+            held_since = 0.0
             _log_ev("barge_in_clear")
             await _ws_send({"event": "clear", "streamSid": stream_sid})
 
     async def _run_turn(raw_utt: bytes, forced_text: str = "") -> None:
-        nonlocal playing_until, speech_started, silence_chunks
+        nonlocal playing_until, speech_started, silence_chunks, held_since
         try:
+            full_utt = (bytes(held_utterance) + raw_utt) if (not forced_text and held_utterance) else raw_utt
             if not forced_text:
                 speaker_res = speaker_tracker.check_utterance(raw_utt)
                 if speaker_res.speaker_changed:
@@ -234,7 +240,7 @@ async def handle_media_stream(
                         speaker_res.status,
                         speaker_res.similarity,
                     )
-            wav_bytes = mulaw_to_wav(raw_utt) if raw_utt else b""
+            wav_bytes = mulaw_to_wav(full_utt) if full_utt else b""
             _turn_brain = getattr(pipeline, "brain", None)
             if _turn_brain is not None:
                 _turn_brain.last_arrival_context = dict(call_metadata or {"From": caller_number or ""})
@@ -256,6 +262,21 @@ async def handle_media_stream(
                 )
                 if not transcribed:
                     return
+                if not forced_text:
+                    te = await overlap_gate.evaluate_turn_end(
+                        caller_text=transcribed,
+                        assistant_text=current_assistant_text,
+                        silence_ms=int(silence_chunks_to_flush * 20),
+                    )
+                    _log_ev("turn_end_check", te.to_detail())
+                    hold_elapsed = (time.monotonic() - held_since) if held_since > 0.0 else 0.0
+                    if te.status == "incomplete" and hold_elapsed < 6.0 and len(full_utt) < max_utterance_bytes:
+                        held_utterance[:] = full_utt
+                        if held_since == 0.0:
+                            held_since = time.monotonic()
+                        return
+                held_utterance.clear()
+                held_since = 0.0
                 tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
                 streamed_chars = 0
                 pending_text = ""
@@ -398,7 +419,7 @@ async def handle_media_stream(
     from outsides.face.speaker import CallSpeakerTracker
     _mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
     speaker_tracker = CallSpeakerTracker(memory_dir=_mem_dir)
-    face_db = FaceDB(memory_dir=_mem_dir)
+    active_face_db = face_db if face_db is not None else FaceDB(memory_dir=_mem_dir)
     overlap_gate = build_default_overlap_gate(
         api_key=getattr(pipeline, "_stt_api_key", None) or None,
         speech_rms_threshold=speech_rms_threshold,
@@ -406,8 +427,14 @@ async def handle_media_stream(
 
     def _log_ev(event_type: str, detail: dict[str, Any] | None = None) -> None:
         sid = str(call_metadata.get("CallSid") or "")
-        if sid:
-            face_db.log_call_event(call_sid=sid, event_type=event_type, detail=detail)
+        if not sid:
+            return
+        if getattr(active_face_db, "_pg_pool", None) is not None and hasattr(active_face_db, "async_log_call_event"):
+            t = asyncio.create_task(active_face_db.async_log_call_event(call_sid=sid, event_type=event_type, detail=detail))
+            bg_tasks.add(t)
+            t.add_done_callback(bg_tasks.discard)
+        else:
+            active_face_db.log_call_event(call_sid=sid, event_type=event_type, detail=detail)
     silence_chunks_to_flush = voice_cfg["silence_chunks_to_flush"]
     max_utterance_bytes = 8000 * voice_cfg["max_utterance_seconds"]
     session_info = (

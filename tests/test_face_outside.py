@@ -55,9 +55,9 @@ def test_face_web_ws_speaks_first_twilio_twiml_media_and_handoff():
             tws.send_json({"event": "connected"})
             assert tws.receive_json()["event"] == "session"
             tws.send_json({"event": "start", "start": {"streamSid": "MZ123"}})
-            for _ in range(5):
+            for _ in range(12):
                 tws.send_json({"event": "media", "media": {"payload": loud_b64}})
-            for _ in range(46):
+            for _ in range(52):
                 tws.send_json({"event": "media", "media": {"payload": quiet_b64}})
             out_media = tws.receive_json()
             assert out_media["event"] == "media"

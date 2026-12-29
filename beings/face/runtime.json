@@ -17,8 +17,8 @@
   },
   "twilio_voice": {
     "speech_rms_threshold": 400,
-    "barge_in_rms_threshold": 1800,
-    "barge_in_chunks_needed": 15,
+    "barge_in_rms_threshold": 950,
+    "barge_in_chunks_needed": 10,
     "silence_chunks_to_flush": 50,
     "max_utterance_seconds": 25
   }

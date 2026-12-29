@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import json
+import logging
 import os
 import uuid
 from pathlib import Path
@@ -28,6 +30,7 @@ from .pots import ChallengeCard, PotsAuthError, PotsAuthPolicy, build_pots_incom
 from .site_ingest import PublicSiteKnowledgeStore
 from .turn_taking import evaluate_turn_end
 from .blocked import BlockedNumbersStore
+from .db import FaceDB
 from .twilio import build_reject_twiml, build_voice_twiml, extract_call_metadata, handle_media_stream, verify_twilio_signature
 from .voice_auth import (
     OIDCJWKSVerifier,
@@ -130,7 +133,30 @@ def create_face_app(
             HostControlPlaneHandoff(host_url, host_tok) if host_url and host_tok else StandaloneHandoff()
         )
 
-    app = FastAPI(title="ZAUM Unified Voice & Web Face", version="1")
+    app_face_db = FaceDB(memory_dir=os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory"), lazy=True)
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        try:
+            await app_face_db.async_init()
+            logging.getLogger("zaum.face.app").info(
+                "FaceDB initialized (backend=%s, pg_pool=%s)",
+                app_face_db.backend,
+                app_face_db._pg_pool is not None,
+            )
+        except Exception as exc:
+            logging.getLogger("zaum.face.app").warning(
+                "FaceDB async_init failed (%s): %s; continuing with SQLite mirror",
+                type(exc).__name__,
+                exc,
+            )
+        try:
+            yield
+        finally:
+            await app_face_db.async_close()
+
+    app = FastAPI(title="ZAUM Unified Voice & Web Face", version="1", lifespan=_lifespan)
+    app.state.face_db = app_face_db
     app.state.pipeline = active_pipeline
     app.state.brain = active_brain if active_brain is not None else getattr(active_pipeline, "brain", None)
     if app.state.brain is not None and hasattr(active_pipeline, "configure_voice"):
@@ -645,14 +671,13 @@ def create_face_app(
         params = {k: vals[0] for k, vals in parsed.items() if vals}
         call_meta = extract_call_metadata(params)
         from .blocked import normalize_phone
-        from .db import FaceDB
         from .trusted_callers import load_owner_numbers
         mem_dir = os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory")
-        face_db = FaceDB(memory_dir=mem_dir)
+        face_db = app.state.face_db
         call_sid = str(params.get("CallSid") or call_meta.get("CallSid") or "")
 
-        def _audit_call(decision: str) -> None:
-            face_db.log_call(
+        async def _audit_call(decision: str) -> None:
+            await face_db.async_log_call(
                 call_sid=call_sid,
                 direction=str(params.get("Direction") or "inbound"),
                 from_norm=str(params.get("From") or ""),
@@ -664,7 +689,7 @@ def create_face_app(
             )
 
         if BlockedNumbersStore().is_blocked(call_meta.get("From")):
-            _audit_call("reject_blocked")
+            await _audit_call("reject_blocked")
             return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
         # 2-state boot gate: while unpaired and preset boot numbers are configured, reject strangers before streaming.
         boot_norms = set(load_owner_numbers(mem_dir))
@@ -677,9 +702,9 @@ def create_face_app(
                 except (OSError, ValueError):
                     owner_unlocked = False
             if not owner_unlocked and normalize_phone(call_meta.get("From")) not in boot_norms:
-                _audit_call("reject_boot_gate")
+                await _audit_call("reject_boot_gate")
                 return Response(content=build_reject_twiml(reason="rejected"), media_type="application/xml")
-        _audit_call("accept")
+        await _audit_call("accept")
         host = request.headers.get("host", "localhost")
         fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
         scheme = "wss" if fwd_proto == "https" else "ws"
@@ -696,6 +721,7 @@ def create_face_app(
             pipeline=active_pipeline,
             caller_number=caller_number,
             require_doorman=require_doorman,
+            face_db=app.state.face_db,
         )
 
     @app.post("/twilio/sms")

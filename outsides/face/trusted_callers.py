@@ -19,7 +19,7 @@ def load_owner_numbers(memory_dir: str | Path | None = None) -> tuple[str, ...]:
             seen_set.add(norm)
             seen.append(norm)
 
-    for num in FaceDB(memory_dir=memory_dir).list_owner_numbers():
+    for num in FaceDB(memory_dir=memory_dir, lazy=True).list_owner_numbers():
         _add(num)
 
     env_raw = os.environ.get("ZAUM_OWNER_PHONE_NUMBERS", "")

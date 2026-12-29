@@ -47,6 +47,45 @@ _OVERLAP_SYSTEM_PROMPT = (
 )
 
 
+_TURN_END_SYSTEM_PROMPT = (
+    "You are the real-time end-of-turn detector for a spoken AI phone assistant. "
+    "The caller paused briefly after speaking. Given what the assistant last said, the caller's "
+    "transcript so far (in ANY language), and silence_ms, decide whether the caller has FINISHED "
+    "their turn or is clearly mid-thought / trailing off / pausing to think:\n"
+    "- \"incomplete\": filler/hesitation only (\"um\", \"uh\", \"let me see\"), cut-off word or "
+    "dangling preposition/article/verb (\"in my\", \"can you just impl\", \"you're being\", \"and then\"), "
+    "or clearly hasn't finished their sentence yet — WAIT silently.\n"
+    "- \"complete\": a finished question, request, statement, or short direct reply that makes sense "
+    "to answer right now.\n"
+    "Respond ONLY with compact JSON: "
+    "{\"status\":\"complete|incomplete\",\"confidence\":0.0,\"reason\":\"brief\"}"
+)
+
+
+@dataclass(frozen=True)
+class TurnEndDecision:
+    """Result of the small-model end-of-turn completeness check."""
+
+    status: Literal["complete", "incomplete"]
+    confidence: float
+    reason: str
+    source: str
+    turn_end_ms: float = 0.0
+    silence_ms: int = 0
+    text: str = ""
+
+    def to_detail(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "confidence": self.confidence,
+            "reason": self.reason,
+            "source": self.source,
+            "turn_end_ms": round(self.turn_end_ms, 1),
+            "silence_ms": self.silence_ms,
+            "text": self.text,
+        }
+
+
 @dataclass(frozen=True)
 class AcousticSignal:
     """Language-independent acoustic summary computed from raw 8kHz μ-law audio."""
@@ -126,6 +165,14 @@ class SemanticOverlapClassifier(Protocol):
         assistant_text: str,
         acoustic: AcousticSignal,
     ) -> SemanticSignal: ...
+
+    async def check_turn_end(
+        self,
+        *,
+        caller_text: str,
+        assistant_text: str,
+        silence_ms: int,
+    ) -> TurnEndDecision: ...
 
 
 class NoopProsodyAnalyzer:
@@ -253,6 +300,59 @@ class OpenAICompatOverlapClassifier:
             source=self.source,
         )
 
+    async def check_turn_end(
+        self,
+        *,
+        caller_text: str,
+        assistant_text: str,
+        silence_ms: int,
+    ) -> TurnEndDecision:
+        t0 = time.monotonic()
+        user_payload = json.dumps(
+            {
+                "assistant_last_said": (assistant_text or "").strip(),
+                "caller_transcript_so_far": (caller_text or "").strip(),
+                "silence_ms": int(silence_ms),
+            },
+            ensure_ascii=False,
+        )
+        body: dict[str, Any] = {
+            "model": self.model,
+            "temperature": 0.0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": _TURN_END_SYSTEM_PROMPT},
+                {"role": "user", "content": user_payload},
+            ],
+        }
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "content-type": "application/json",
+        }
+        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
+            resp = await http.post(self.base_url, headers=headers, json=body)
+            resp.raise_for_status()
+            data = resp.json()
+        raw_content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "{}")
+        parsed = json.loads(raw_content)
+        status = str(parsed.get("status") or "complete").strip().lower()
+        if status not in ("complete", "incomplete"):
+            status = "complete"
+        try:
+            confidence = max(0.0, min(1.0, float(parsed.get("confidence", 0.5))))
+        except (TypeError, ValueError):
+            confidence = 0.5
+        reason = str(parsed.get("reason") or "classified").strip()
+        return TurnEndDecision(
+            status=status,  # type: ignore[arg-type]
+            confidence=confidence,
+            reason=reason,
+            source=self.source,
+            turn_end_ms=(time.monotonic() - t0) * 1000.0,
+            silence_ms=int(silence_ms),
+            text=(caller_text or "").strip(),
+        )
+
 
 class OverlapGate:
     """Single authoritative gate fusing prosody and semantic signals."""
@@ -372,6 +472,50 @@ class OverlapGate:
                 semantic_ms=sem_ms,
                 total_ms=(time.monotonic() - t0) * 1000.0,
                 assistant_text_len=assistant_len,
+            )
+
+    async def evaluate_turn_end(
+        self,
+        *,
+        caller_text: str,
+        assistant_text: str = "",
+        silence_ms: int = 1000,
+    ) -> TurnEndDecision:
+        """Ask the swappable small model whether the caller paused mid-thought or finished speaking."""
+        cleaned = (caller_text or "").strip()
+        if not cleaned:
+            return TurnEndDecision(
+                status="incomplete",
+                confidence=1.0,
+                reason="empty_transcript",
+                source="fallback",
+                silence_ms=int(silence_ms),
+                text="",
+            )
+        if self.semantic is None or not hasattr(self.semantic, "check_turn_end"):
+            return TurnEndDecision(
+                status="complete",
+                confidence=0.5,
+                reason="no_turn_end_classifier",
+                source="fallback",
+                silence_ms=int(silence_ms),
+                text=cleaned,
+            )
+        try:
+            return await self.semantic.check_turn_end(
+                caller_text=cleaned,
+                assistant_text=assistant_text,
+                silence_ms=silence_ms,
+            )
+        except Exception as exc:
+            log.warning("turn_end classifier failed (%s): %s", type(exc).__name__, exc)
+            return TurnEndDecision(
+                status="complete",
+                confidence=0.5,
+                reason=f"turn_end_error:{type(exc).__name__}",
+                source="fallback",
+                silence_ms=int(silence_ms),
+                text=cleaned,
             )
 
 

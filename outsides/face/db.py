@@ -147,6 +147,7 @@ class FaceDB:
         memory_dir: str | Path | None = None,
         *,
         database_url: str | None = None,
+        lazy: bool = False,
     ) -> None:
         self.memory_dir = _resolve_memory_dir(memory_dir)
         self.database_url = (
@@ -154,7 +155,7 @@ class FaceDB:
         ).strip()
         self.sqlite_path = self.memory_dir / "face.db"
         self._pg_pool: Any = None
-        if not self.database_url:
+        if not self.database_url and not lazy:
             self._ensure_sqlite()
 
     @property
@@ -215,16 +216,10 @@ class FaceDB:
     # --- Sync API (SQLite backend) ---
 
     def list_owner_numbers(self) -> tuple[str, ...]:
-        if self.database_url:
-            # Mirror is kept in sqlite cache or env fallback for sync callers when Postgres is active.
-            if self.sqlite_path.is_file():
-                with self._connect_sqlite() as conn:
-                    rows = conn.execute(
-                        "SELECT phone_norm FROM trusted_callers WHERE role = 'owner' ORDER BY created_at ASC"
-                    ).fetchall()
-                    return tuple(str(r["phone_norm"]) for r in rows)
+        if not self.sqlite_path.is_file():
             return ()
         with self._connect_sqlite() as conn:
+            conn.executescript(_SCHEMA_SQLITE)
             rows = conn.execute(
                 "SELECT phone_norm FROM trusted_callers WHERE role = 'owner' ORDER BY created_at ASC"
             ).fetchall()
@@ -362,6 +357,7 @@ class FaceDB:
         """Hydrate the local SQLite mirror from Postgres so sync read paths stay deadlock-free."""
         if self._pg_pool is None:
             return
+        self._ensure_sqlite()
         async with self._pg_pool.acquire() as conn:
             rows = await conn.fetch(
                 "SELECT phone_norm FROM trusted_callers WHERE role = 'owner' ORDER BY created_at ASC"
@@ -373,6 +369,93 @@ class FaceDB:
             self.set_unlock_state(
                 owner_unlocked=bool(u_row["owner_unlocked"]),
                 unlocked_at=u_row["unlocked_at"].isoformat() if u_row["unlocked_at"] else None,
+            )
+
+    async def async_set_unlock_state(self, *, owner_unlocked: bool, unlocked_at: str | None = None) -> dict[str, Any]:
+        state = self.set_unlock_state(owner_unlocked=owner_unlocked, unlocked_at=unlocked_at)
+        if self._pg_pool is not None:
+            ts_dt = datetime.fromisoformat(state["unlocked_at"]) if state["unlocked_at"] else None
+            async with self._pg_pool.acquire() as conn:
+                await conn.execute(
+                    """INSERT INTO unlock_state (id, owner_unlocked, unlocked_at)
+                       VALUES (1, $1, $2)
+                       ON CONFLICT (id) DO UPDATE
+                       SET owner_unlocked = EXCLUDED.owner_unlocked,
+                           unlocked_at = EXCLUDED.unlocked_at""",
+                    bool(state["owner_unlocked"]),
+                    ts_dt,
+                )
+        return state
+
+    async def async_log_call(
+        self,
+        *,
+        call_sid: str,
+        direction: str = "",
+        from_norm: str = "",
+        to_norm: str = "",
+        caller_name_cnam: str = "",
+        stir_verstat: str = "",
+        decision: str = "",
+        raw_metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Persist Twilio call metadata to SQLite mirror and Postgres (when active)."""
+        self.log_call(
+            call_sid=call_sid,
+            direction=direction,
+            from_norm=from_norm,
+            to_norm=to_norm,
+            caller_name_cnam=caller_name_cnam,
+            stir_verstat=stir_verstat,
+            decision=decision,
+            raw_metadata=raw_metadata,
+        )
+        sid = str(call_sid or "").strip()
+        if not sid or self._pg_pool is None:
+            return
+        async with self._pg_pool.acquire() as conn:
+            await conn.execute(
+                """INSERT INTO call_logs
+                   (call_sid, direction, from_norm, to_norm, caller_name_cnam, stir_verstat, decision, raw_metadata_json)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+                   ON CONFLICT (call_sid) DO UPDATE
+                   SET decision = EXCLUDED.decision,
+                       stir_verstat = EXCLUDED.stir_verstat,
+                       caller_name_cnam = EXCLUDED.caller_name_cnam,
+                       raw_metadata_json = EXCLUDED.raw_metadata_json""",
+                sid,
+                str(direction or ""),
+                normalize_phone(from_norm),
+                normalize_phone(to_norm),
+                str(caller_name_cnam or ""),
+                str(stir_verstat or ""),
+                str(decision or ""),
+                json.dumps(raw_metadata or {}, sort_keys=True, default=str),
+            )
+
+    async def async_log_call_event(
+        self,
+        *,
+        call_sid: str,
+        event_type: str,
+        ts_ms: int | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """Record an exact ms call event to SQLite mirror and Postgres (when active)."""
+        sid = str(call_sid or "").strip()
+        if not sid:
+            return
+        stamp = int(ts_ms) if ts_ms is not None else (time.time_ns() // 1_000_000)
+        self.log_call_event(call_sid=sid, event_type=event_type, ts_ms=stamp, detail=detail)
+        if self._pg_pool is None:
+            return
+        async with self._pg_pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO call_events (call_sid, event_type, ts_ms, detail_json) VALUES ($1, $2, $3, $4::jsonb)",
+                sid,
+                str(event_type),
+                stamp,
+                json.dumps(detail or {}, sort_keys=True, default=str),
             )
 
     async def async_save_owner_numbers(self, numbers: list[str] | tuple[str, ...]) -> tuple[str, ...]:
