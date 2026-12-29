@@ -2343,11 +2343,14 @@ class PersonalFaceBrain:
                 "If you should not answer, output exactly [HANGUP].]"
             )
         elif auth_level in ("owner_verified", "likely_owner"):
+            conf = float(arrival_prediction.get("confidence") or 0.0)
             cue = (
-                "[INCOMING_CALL_PICKUP: You are about to pick up this phone call as ZAUM, answering FOR your "
-                "owner (never pretend to BE the owner). This system is already unlocked — do NOT ask for a "
-                "setup passphrase. Speak ONE brief, natural opening line fitted to this exact situation. "
-                "If you should not answer, output exactly [HANGUP].]"
+                f"[INCOMING_CALL_PICKUP: Incoming caller metadata matches your owner "
+                f"(tier={auth_level}, confidence={conf:.2f}, signals={json.dumps(arrival_prediction.get('signals') or {})}). "
+                "Greet them directly and warmly like a friend expecting their call — NOT like an answering machine "
+                "or receptionist speaking to a stranger. Passive voice verification runs in the background; "
+                "do NOT ask for a passphrase on pickup. Do NOT reveal sensitive secrets or owner name if not in context. "
+                "Keep it to ONE brief, natural spoken sentence. If you should not answer, output exactly [HANGUP].]"
             )
         else:
             cue = (
