@@ -919,7 +919,10 @@ class PersonalFaceBrain:
         if is_owner and sa.get("last_turn_role") and sa.get("last_turn_preview"):
             pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         if merged_arrival:
-            pov_lines.append("Arrival metadata: " + ", ".join(f"{k}={v}" for k, v in list(merged_arrival.items())[:10]))
+            # Never pass unverified carrier CNAM (`CallerName`) into the model prompt as identity.
+            safe_arrival = {k: v for k, v in merged_arrival.items() if k != "CallerName"}
+            if safe_arrival:
+                pov_lines.append("Arrival metadata: " + ", ".join(f"{k}={v}" for k, v in list(safe_arrival.items())[:10]))
         if arrival_prediction:
             pov_lines.append(
                 f"Incoming call prediction: tier={arrival_prediction.get('predicted_caller_tier', 'unknown')}, "
