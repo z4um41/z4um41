@@ -14,7 +14,7 @@ dependencies = [
     "httpx==0.28.1",
     "Jinja2==3.1.6",
     "pydantic==2.11.5",
-    "PyJWT==2.10.1",
+    "PyJWT==2.15.0",
     "requests==2.32.3",
     "spiffe==0.4.0",
     "starlette==0.46.2",
