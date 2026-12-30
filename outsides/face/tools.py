@@ -25,6 +25,20 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
+def build_onboarding_invite_url(token: str, *, domain: str | None = None) -> str:
+    """Build a canonical `/join/<token>` URL using `ZAUM_DOMAIN` (separate from `/#connect-`)."""
+    import os
+
+    raw_token = str(token or "").strip()
+    if not raw_token:
+        raise ValueError("invite token is required")
+    resolved = (domain if domain is not None else (os.environ.get("ZAUM_DOMAIN") or "")).strip().rstrip("/")
+    if not resolved:
+        raise ValueError("ZAUM_DOMAIN is required to build an onboarding invite URL")
+    base_url = resolved if resolved.startswith(("https://", "http://")) else f"https://{resolved}"
+    return f"{base_url}/join/{raw_token}"
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
