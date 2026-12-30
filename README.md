@@ -135,13 +135,13 @@ Start with [`docs/README.md`](docs/README.md), which says which documents are cu
 - [`docs/MATRIX_MEMORY.md`](docs/MATRIX_MEMORY.md): the Matrix memory queue and per-asker vector search.
 - [`docs/CORPORATE_DEPLOYMENT.md`](docs/CORPORATE_DEPLOYMENT.md): running on-prem, on AWS, or on GCP.
 - [`docs/HARNESS.md`](docs/HARNESS.md), [`docs/POTS_AUTH.md`](docs/POTS_AUTH.md), [`docs/SPONSORSHIP.md`](docs/SPONSORSHIP.md): the coding harness, telephone step-up authentication, and sponsored stacks.
-- `openspec/changes/`: one proposal per behavior change. The first line of each says whether Owner approved it. A proposal that reads `Approved: no` describes nothing that is built.
+- `openspec/changes/`: one proposal per behavior change. The first line of each says whether Owner approved the concept. A proposal that reads `Approved: no` is not a decision, and no proposal proves that behavior is built.
 
 ---
 
 ## Contributing
 
-Changes land by pull request. Before you add or change behavior, read [`AGENTS.md`](AGENTS.md) and `openspec/README.md`: implementation waits until Owner approves the change that covers it.
+Changes land by pull request. Send fixes, tests and documentation corrections directly. If your change adds or alters behavior, open an issue first: the maintainer approves concepts before code. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the details.
 
 ---
 
