@@ -1170,7 +1170,34 @@ class PersonalFaceBrain:
             })
         return out
 
-    async def _execute_tool(self, name: str, tool_input: Mapping[str, Any]) -> dict[str, Any]:
+    _OWNER_ONLY_TOOLS = frozenset({
+        "search_memory",
+        "update_bio",
+        "read_repo_file",
+        "update_owner_dossier",
+        "place_outbound_call",
+        "create_github_issue",
+        "pinch_self",
+        "recent_reports",
+        "list_voices",
+        "configure_voice",
+        "design_voice",
+        "clone_owner_voice",
+    })
+
+    async def _execute_tool(
+        self,
+        name: str,
+        tool_input: Mapping[str, Any],
+        *,
+        owner_approved: bool = False,
+    ) -> dict[str, Any]:
+        if name in self._OWNER_ONLY_TOOLS and not owner_approved:
+            return {
+                "status": "error",
+                "error": "owner_authority_required",
+                "message": f"Tool '{name}' requires verified owner authority for this call.",
+            }
         try:
             if name == "search_memory":
                 query = str(tool_input.get("query") or "").strip()
@@ -1419,7 +1446,7 @@ class PersonalFaceBrain:
                     tool_results: list[dict[str, Any]] = []
                     for tu in tool_uses:
                         tname = str(tu.get("name") or "")
-                        res = await self._execute_tool(tname, tu.get("input") or {})
+                        res = await self._execute_tool(tname, tu.get("input") or {}, owner_approved=is_owner)
                         turn_tool_notes.append(self._summarize_tool_note(tname, res))
                         tool_results.append({
                             "type": "tool_result",
@@ -1925,7 +1952,7 @@ class PersonalFaceBrain:
                         "design_voice",
                         "clone_owner_voice",
                     ):
-                        b_res = await self._execute_tool(tname, parsed_args)
+                        b_res = await self._execute_tool(tname, parsed_args, owner_approved=owner_approved)
                         if b_res.get("status") == "error" or b_res.get("error"):
                             detail = b_res.get("message") or b_res.get("error") or f"http_{b_res.get('http_status')}"
                             note = f"{tname}: error ({detail})"
@@ -2016,7 +2043,10 @@ class PersonalFaceBrain:
         recalled: Sequence[str] = payload.get("recalled") or ()
         user_text = str(payload.get("text") or "")
         auth_event = str(payload.get("auth_event") or "").strip()
-        auth_level = self._resolve_turn_auth_level()
+        call_metadata = payload.get("call_metadata")
+        auth_level = self._resolve_turn_auth_level(
+            call_metadata if isinstance(call_metadata, Mapping) else None
+        )
         system = self._build_system_prompt(recalled, auth_level=auth_level)
         if auth_event:
             system = f"{system}\n\nAuth event (code-verified this turn): {auth_event}"
@@ -2266,6 +2296,7 @@ class PersonalFaceBrain:
         *,
         on_text_delta: Any = None,
         commit_gate: Any = None,
+        call_metadata: Mapping[str, Any] | None = None,
     ) -> BrainReply:
         """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply.
 
@@ -2320,7 +2351,11 @@ class PersonalFaceBrain:
                 facts_count=len(self.facts),
                 facts=self.facts,
                 recalled=recalled,
-                extra_context={"user_turn_id": user_turn_id, "auth_event": auth_event},
+                extra_context={
+                    "user_turn_id": user_turn_id,
+                    "auth_event": auth_event,
+                    "call_metadata": dict(call_metadata) if call_metadata is not None else None,
+                },
             )
             if speculative and commit_gate is not None and not commit_gate.is_set():
                 await commit_gate.wait()

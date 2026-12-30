@@ -407,7 +407,7 @@ def test_face_conversational_voice_tools_design_clone_and_v3_tags(tmp_path):
 
     async def _run():
         # 1. list_voices
-        listed = await owner_brain._execute_tool("list_voices", {"limit": 10})
+        listed = await owner_brain._execute_tool("list_voices", {"limit": 10}, owner_approved=True)
         assert len(listed["voices"]) == 2
         assert listed["voices"][0]["voice_id"] == "v_warm"
 
@@ -415,6 +415,7 @@ def test_face_conversational_voice_tools_design_clone_and_v3_tags(tmp_path):
         cfg = await owner_brain._execute_tool(
             "configure_voice",
             {"voice_id": "v_warm", "model_id": "eleven_v3", "stability": 0.35, "speed": 1.05, "style": 0.4},
+            owner_approved=True,
         )
         assert cfg["status"] == "updated"
         assert cfg["model_id"] == "eleven_v3"
@@ -437,17 +438,18 @@ def test_face_conversational_voice_tools_design_clone_and_v3_tags(tmp_path):
                 "voice_name": "Late Night Radio",
                 "voice_description": "A dry, raspy late-night radio host with a relaxed Pacific Northwest cadence.",
             },
+            owner_approved=True,
         )
         assert designed["status"] == "designed"
         assert designed["voice_id"] == "v_designed_99"
         assert pipeline.voice_id == "v_designed_99"
 
         # 4. clone_owner_voice -> needs audio first, then succeeds after owner sample recorded
-        no_audio = await owner_brain._execute_tool("clone_owner_voice", {"name": "My Clone"})
+        no_audio = await owner_brain._execute_tool("clone_owner_voice", {"name": "My Clone"}, owner_approved=True)
         assert no_audio["status"] == "needs_audio_sample"
 
         pipeline.record_owner_audio_sample(b"RIFF....WAVEfmt ", mime_type="audio/wav")
-        cloned = await owner_brain._execute_tool("clone_owner_voice", {"name": "My Clone"})
+        cloned = await owner_brain._execute_tool("clone_owner_voice", {"name": "My Clone"}, owner_approved=True)
         assert cloned["status"] == "cloned"
         assert cloned["voice_id"] == "v_cloned_owner"
         assert pipeline.voice_id == "v_cloned_owner"
