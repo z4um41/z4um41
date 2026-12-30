@@ -385,8 +385,11 @@ def create_face_app(
             if client is not None:
                 try:
                     await client.post_dialogue(user_text)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # The brain still answers, but this turn is not in the pair room. Say so.
+                    logging.getLogger("zaum.face.app").warning(
+                        "dialogue post failed; this turn is not recorded in Matrix (%s): %s",
+                        type(exc).__name__, exc)
             reply = await brain_ref.respond(user_text)
             reply_text = reply.text
         else:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -13,6 +14,8 @@ import httpx
 from outsides.common import ZaumOutsideClient
 from .brain import PersonalFaceBrain, transcribe_audio_openai
 from .pipeline import BaseVoicePipeline, DEFAULT_GREETING, VoiceTurnResult
+
+log = logging.getLogger("zaum.face.elevenlabs")
 
 ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1"
 DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
@@ -489,7 +492,10 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
             if self.brain is not None:
                 try:
                     receipt = await self.client.post_dialogue(text, transaction_id=txn_id)
-                except Exception:
+                except Exception as exc:
+                    # The brain still answers, but this turn is not in the pair room. Say so.
+                    log.warning("dialogue post failed; this turn is not recorded in Matrix (%s): %s",
+                                type(exc).__name__, exc)
                     receipt = None
             else:
                 receipt = await self.client.post_dialogue(text, transaction_id=txn_id)
