@@ -948,9 +948,12 @@ class PersonalFaceBrain:
         ]
         if medium == "phone":
             pov_lines.append("Channel fact: this reply is converted directly to speech over a phone call; there is no screen for markdown or bullet lists, and listeners hear every word linearly.")
-        detected_lang = str(merged_arrival.get("detected_language") or merged_arrival.get("language") or "").strip()
+        detected_lang = str(merged_arrival.get("detected_language") or "").strip()
+        browser_lang = str(merged_arrival.get("language") or "").strip()
         if detected_lang:
-            pov_lines.append(f"Caller language (auto-detected): {detected_lang}. Respond naturally in the caller's language and dialect.")
+            pov_lines.append(f"Speech recognition detected: {detected_lang} (this turn).")
+        elif browser_lang:
+            pov_lines.append(f"Browser Accept-Language header: {browser_lang}.")
         if is_owner:
             contacts_list = getattr(self.tools, "contacts", None) or []
             contacts_count = len(contacts_list) if isinstance(contacts_list, list) else 0

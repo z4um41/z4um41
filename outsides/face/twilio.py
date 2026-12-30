@@ -212,6 +212,60 @@ def _load_twilio_voice_config() -> dict[str, int]:
     return {k: int(cfg[k]) for k in keys}
 
 
+class _CallLanguageTracker:
+    """Sticky per-call Whisper language tracker.
+
+    Ignores short/low-signal utterances (e.g. "yeah", "mm-hm") so a single
+    backchannel cannot flip the call's detected language. Supplies the sticky
+    language as a Whisper hint on short clips and overlap checks, while leaving
+    longer utterances free to auto-detect so genuine mid-call switches trigger
+    after `switch_streak` consecutive substantive turns.
+    """
+
+    def __init__(
+        self,
+        *,
+        min_words: int = 4,
+        switch_streak: int = 2,
+        short_clip_bytes: int = 12000,
+    ) -> None:
+        self.current = ""
+        self.pending = ""
+        self.pending_streak = 0
+        self.min_words = min_words
+        self.switch_streak = switch_streak
+        self.short_clip_bytes = short_clip_bytes
+
+    def hint_for_clip(self, audio_len: int) -> str | None:
+        if self.current and audio_len < self.short_clip_bytes:
+            return self.current
+        return None
+
+    def observe(self, detected_lang: str, transcript: str) -> str:
+        lang = (detected_lang or "").strip().lower()
+        if not lang or len((transcript or "").split()) < self.min_words:
+            return self.current
+        if not self.current:
+            self.current = lang
+            self.pending = ""
+            self.pending_streak = 0
+            return self.current
+        if lang == self.current:
+            self.pending = ""
+            self.pending_streak = 0
+            return self.current
+        if lang == self.pending:
+            self.pending_streak += 1
+        else:
+            self.pending = lang
+            self.pending_streak = 1
+        if self.pending_streak >= self.switch_streak:
+            self.current = lang
+            self.pending = ""
+            self.pending_streak = 0
+        return self.current
+
+
 async def handle_media_stream(
     websocket: WebSocket,
     *,
@@ -238,7 +292,7 @@ async def handle_media_stream(
     barge_in_active = False
     playing_until = 0.0
     current_assistant_text = ""
-    detected_call_language = ""
+    lang_tracker = _CallLanguageTracker()
     held_utterance = bytearray()
     held_since = 0.0
     send_lock = asyncio.Lock()
@@ -271,7 +325,7 @@ async def handle_media_stream(
             await _ws_send({"event": "clear", "streamSid": stream_sid})
 
     async def _run_turn(raw_utt: bytes, forced_text: str = "", *, gen: int = 0) -> None:
-        nonlocal playing_until, speech_started, silence_chunks, held_since, current_assistant_text, detected_call_language
+        nonlocal playing_until, speech_started, silence_chunks, held_since, current_assistant_text
         try:
             full_utt = (bytes(held_utterance) + raw_utt) if (not forced_text and held_utterance) else raw_utt
             if not forced_text:
@@ -316,12 +370,12 @@ async def handle_media_stream(
                         wav_bytes,
                         mime_type="audio/wav",
                         api_key=pipeline._stt_api_key,
+                        language=lang_tracker.hint_for_clip(len(full_utt)),
                         transport=getattr(pipeline, "_stt_transport", None),
                     )
-                    if detected_lang:
-                        detected_call_language = detected_lang
-                if detected_call_language:
-                    per_call_meta["detected_language"] = detected_call_language
+                    lang_tracker.observe(detected_lang, transcribed)
+                if lang_tracker.current:
+                    per_call_meta["detected_language"] = lang_tracker.current
                 if not transcribed:
                     return
                 te_task: asyncio.Task[Any] | None = None
@@ -522,6 +576,7 @@ async def handle_media_stream(
                 mulaw_to_wav(overlap_raw),
                 mime_type="audio/wav",
                 api_key=stt_key,
+                language=lang_tracker.current or None,
                 transport=getattr(pipeline, "_stt_transport", None),
             )
             stt_ms = (time.monotonic() - t_stt) * 1000.0

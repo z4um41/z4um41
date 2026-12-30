@@ -56,14 +56,55 @@ def test_whisper_respects_explicit_zaum_stt_language(monkeypatch):
     assert b'name="language"' in captured[0]
 
 
-def test_system_prompt_surfaces_auto_detected_language(tmp_path):
+def test_system_prompt_surfaces_auto_detected_language_as_pure_fact(tmp_path):
     brain = PersonalFaceBrain(memory_dir=tmp_path)
     prompt = brain._build_system_prompt(
         [],
         arrival_context={"From": "+15550109999", "detected_language": "french"},
         auth_level="unknown",
     )
-    assert "Caller language (auto-detected): french" in prompt
+    assert "Speech recognition detected: french (this turn)." in prompt
+    assert "Respond naturally" not in prompt
+    assert "Browser Accept-Language header" not in prompt
+
+
+def test_system_prompt_separates_browser_accept_language(tmp_path):
+    brain = PersonalFaceBrain(memory_dir=tmp_path)
+    prompt = brain._build_system_prompt(
+        [],
+        arrival_context={"From": "+15550109999", "language": "fr-CA"},
+        auth_level="unknown",
+    )
+    assert "Browser Accept-Language header: fr-CA." in prompt
+    assert "Speech recognition detected:" not in prompt
+    assert "auto-detected" not in prompt.lower()
+
+
+def test_call_language_tracker_is_sticky_and_ignores_short_clips():
+    tracker = twilio._CallLanguageTracker()
+
+    # Short utterance does not lock in an initial language
+    assert tracker.observe("welsh", "yeah") == ""
+    assert tracker.hint_for_clip(4000) is None
+
+    # First substantive utterance locks in language
+    assert tracker.observe("english", "hey how are you doing today") == "english"
+    assert tracker.hint_for_clip(4000) == "english"
+    assert tracker.hint_for_clip(16000) is None
+
+    # Short backchannel does not flip sticky language
+    assert tracker.observe("french", "mm-hm") == "english"
+
+    # Single substantive utterance in another language does not flip yet
+    assert tracker.observe("french", "bonjour est-ce que tu m'entends") == "english"
+
+    # Returning to current language resets pending switch streak
+    assert tracker.observe("english", "yes okay I am back now") == "english"
+    assert tracker.observe("french", "bonjour encore une fois ici") == "english"
+
+    # Second consecutive substantive utterance switches sticky language
+    assert tracker.observe("french", "oui je parle francais maintenant") == "french"
+    assert tracker.hint_for_clip(4000) == "french"
 
 
 def test_presence_cues_are_language_neutral():
