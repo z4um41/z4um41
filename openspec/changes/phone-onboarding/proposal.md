@@ -1,3 +1,5 @@
+Approved: Owner, 2026-12-11, initial public release (45ad829)
+
 # OpenSpec Proposal: Phone-to-Phone Hosted Onboarding (Milestone 2)
 
 ## Status

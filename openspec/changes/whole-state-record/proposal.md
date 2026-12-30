@@ -1,4 +1,4 @@
-Approved: yes
+Approved: Owner, 2026-12-13, PR #15
 
 # The record covers the whole install, and the install checks itself against it
 

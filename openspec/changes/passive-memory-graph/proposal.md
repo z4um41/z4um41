@@ -1,4 +1,4 @@
-Approved: yes
+Approved: Owner, 2026-12-12, PR #8
 
 # Passive memory walks a graph, and surprise decides attention
 

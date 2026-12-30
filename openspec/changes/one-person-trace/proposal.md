@@ -1,4 +1,4 @@
-Approved: yes
+Approved: Owner, 2026-12-12, PR #10
 
 # The trace of one person, and what it lets them prove
 

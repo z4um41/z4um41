@@ -1,3 +1,5 @@
+Approved: Owner, 2026-12-11, initial public release (45ad829)
+
 # OpenSpec Proposal: Unified Open-Source Release (Milestone 1)
 
 ## Status
