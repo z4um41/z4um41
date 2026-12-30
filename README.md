@@ -117,6 +117,19 @@ python -m witness.verify path/to/disclosure.json
 - `scripts/` — Turnkey idempotent bootstrap (`scripts/bootstrap.py`).
 - `docs/` & `openspec/` — Architecture notes, build plan, and OpenSpec change proposals.
 
+The directories and root modules below predate the layout above. They are still imported by `inside/`, `api/` and `apis/`, and the `Dockerfile` copies most of them into the image, so none is dead code.
+
+- `beings/` — Per-being runtime configuration (`prime/`, `face/`, `gemel/`, `e2e_inside/`) and `experiments.json`.
+- `client/` — Python clients that insides and services use to call ZAUM's own APIs (`zaum_model.py`, `zaum_memory.py`, `zaum_being.py`), with request signing. Not related to `clients/`, which holds the mobile apps.
+- `lifecycle/` — Owner commands, owner binding, schedules, admission and tool grants.
+- `identity/` — The being registry and identity tokens used by `apis/`.
+- `provisioner/` — The privileged process that registers and starts a child being at birth. It runs as its own service (`deploy/child-process/`) and never calls the Zaum API.
+- `rehearsal/` — Scripted mock runs of an inside and an outside, for testing without a model.
+- `services/mock_chat/` — The mock chat server behind `--profile mock`.
+- `tools/` — Operator scripts: birth, the outside registry, end-to-end checks (`tools/e2e/`), and an MCP authentication fixture.
+- `examples/` — Example configuration for a reference pair and for rehearsals.
+- Root modules — Context assembly (`agent_context.py`, `context_composition.py`, `context_window.py`), the private dialogue boundary (`dialogue.py`, `dialogue_store.py`), model funding (`funding.py`, `request_funding.py`, `model_limits.py`, `work_stops.py`), and configuration loading (`runtime_config.py`).
+
 ---
 
 ## Native Clients
