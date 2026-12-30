@@ -32,7 +32,7 @@ the repository cite its path.
 
 | Document | What it records |
 |---|---|
-| [`BEINGS.md`](BEINGS.md) | The November 2026 design: a store and an API per being. Many code comments still cite it. |
+| [`BEINGS.md`](BEINGS.md) | A sketch of nine beings, two of which exist. Code comments cite sections of an earlier version, a store and an API per being, whose text is not in this repository. |
 | [`GITHUB_PARTICIPATION.md`](archive/GITHUB_PARTICIPATION.md) | GitHub tools for every being. The architecture gives them to one system only. |
 | [`OWNER_CONTROL.md`](archive/OWNER_CONTROL.md), [`PRIME_BIRTH.md`](archive/PRIME_BIRTH.md) | How the first being was made by hand and controlled before births went through the API. |
 | [`REFERENCE_MEMORY.md`](archive/REFERENCE_MEMORY.md), [`REFERENCE_READINESS.md`](archive/REFERENCE_READINESS.md) | An earlier offline reference build. |
