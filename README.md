@@ -12,9 +12,10 @@ ZAUM is early. This table separates what runs from what is still a placeholder, 
 |---|---|---|
 | Local stack from one command | Runs | `docker compose up --build` starts Postgres, the Matrix homeserver, the Zaum API, the witness and Face, and generates local keys. A second start changes nothing. |
 | 3d, the witness | Runs | The daemon commits on its tick from the first start. `python -m witness.verify` checks a disclosure offline. |
-| Owner console | Runs, with a rough edge | It renders for a request that carries the owner token. A browser has no way to send that token yet ([#183](https://github.com/z4um41/z4um41/issues/183)). |
-| Text chat with Face, no keys | Broken on a fresh stack | No pair is registered at first start, so the first message fails ([#182](https://github.com/z4um41/z4um41/issues/182)). |
-| Voice by phone | Runs with accounts | The most developed part. It needs Twilio, ElevenLabs and OpenAI accounts and a public URL, so it is hard to try ([#188](https://github.com/z4um41/z4um41/issues/188)). |
+| Owner console | Runs | Open `http://localhost:8000/`, paste the owner token into the sign-in page, and the console shows the Prime and Face pairs. |
+| Text chat with Face, no keys | Runs, as an echo | With no provider key, Face echoes what you send. That confirms the path from Face through the Zaum API into the pair room. A real reply needs one provider key. |
+| Voice in a browser, one OpenAI key | Partly checked | With `ZAUM_VOICE_PIPELINE=openai_tts`, a typed turn returned a spoken reply. A spoken turn failed before a fix that has since merged, and it has not been rerun or tried with a microphone ([#188](https://github.com/z4um41/z4um41/issues/188)). |
+| Voice by phone | Not checked | The most developed part. It needs Twilio, ElevenLabs and OpenAI accounts and a public URL. |
 | Gmail and Calendar, Slack, IMAP, GitHub | Not checked | The code and tests are here. Each needs its own credentials, and none was exercised for this table. |
 | Prime's outside, the IMAP outside and the coding harness in `compose.yaml` | Placeholder | Each service imports its class, prints `ready` and exits. |
 | iOS and Android apps | Build in CI | The shared core libraries pass their tests on every pull request, and the Android app assembles. Neither app was run on a device for this table. |
