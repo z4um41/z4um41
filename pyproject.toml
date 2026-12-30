@@ -11,7 +11,7 @@ dependencies = [
     "cryptography==46.0.3",
     "fastapi==0.115.12",
     "google-auth==2.38.0",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "Jinja2==3.1.6",
     "pydantic==2.11.5",
     "PyJWT==2.10.1",
