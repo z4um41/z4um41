@@ -168,3 +168,51 @@ def test_indexer_token_for_another_user_is_refused(tmp_path):
     (tmp_path / "indexer-matrix-token.json").write_text(json.dumps({"user_id": "@other:zaum.test", "access_token": "x"}))
     with pytest.raises(RegistrationError, match="not @memory"):
         run(FakeHomeserver(), FakeConnection(), "face", tmp_path)
+
+
+def test_register_skips_indexer_token_when_all_beings_already_registered(monkeypatch, tmp_path):
+    from scripts import register_pairs
+
+    data_dir = tmp_path / "data"
+    creds = data_dir / "credentials"
+    creds.mkdir(parents=True)
+    (creds / "as-token").write_text("as-token\n", encoding="utf-8")
+    # Deliberately omit indexer-matrix-token.json and synapse-reg-secret.
+    (data_dir / "zaum-api-config.json").write_text(
+        json.dumps(
+            {
+                "homeserver": f"http://{SERVER}",
+                "dialogue": {"timeout_s": 5},
+                "outside_identity": {"issuer": "zaum.test", "trust_domain": "zaum.test"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (data_dir / "installation.json").write_text(
+        json.dumps({"memory": {"matrix_id": INDEXER}}),
+        encoding="utf-8",
+    )
+
+    homeserver = FakeHomeserver()
+    conn = FakeConnection()
+    run(homeserver, conn, "face", tmp_path / "seed")
+
+    async def _fetch(query, beings):
+        return [{"being": b} for b in beings if b in conn.beings]
+
+    async def _execute(query, *args):
+        return "OK"
+
+    conn.fetch = _fetch
+    conn.execute = _execute
+    conn.close = lambda: asyncio.sleep(0)
+
+    async def _fake_connect(dsn):
+        return conn
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(register_pairs.asyncpg, "connect", _fake_connect)
+    monkeypatch.setattr(register_pairs.httpx, "AsyncClient", lambda **_: real_client(transport=httpx.MockTransport(homeserver)))
+
+    out = asyncio.run(register_pairs.register(data_dir, ["face"], dsn="postgresql://test"))
+    assert out[0]["pair"] == "already registered"

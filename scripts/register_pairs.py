@@ -162,9 +162,19 @@ async def register(data_dir: Path, beings: list[str], *, dsn: str, homeserver: s
         try:
             # One registration run at a time, so two starts cannot create two rooms for a pair.
             await conn.execute("SELECT pg_advisory_lock(hashtext('scripts.register_pairs'))")
-            token = await matrix.indexer_token(
-                indexer, (credentials / "synapse-reg-secret").read_text(encoding="utf-8").strip(),
-                credentials / "indexer-matrix-token.json")
+            existing = {
+                row["being"]
+                for row in await conn.fetch(
+                    "SELECT being FROM api.beings WHERE being = ANY($1::text[])", beings
+                )
+            }
+            # On an upgraded host where every requested being is already registered, we never
+            # need to register or read the indexer token (avoids failing on M_USER_IN_USE).
+            token = ""
+            if any(being not in existing for being in beings):
+                token = await matrix.indexer_token(
+                    indexer, (credentials / "synapse-reg-secret").read_text(encoding="utf-8").strip(),
+                    credentials / "indexer-matrix-token.json")
             return [await register_pair(conn, matrix, being, server=server, indexer=indexer, indexer_token=token,
                                         issuer=identity["issuer"], trust_domain=identity["trust_domain"])
                     for being in beings]
