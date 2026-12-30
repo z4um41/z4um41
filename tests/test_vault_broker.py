@@ -14,6 +14,7 @@ from api.vault_broker import (
     VaultAccessDenied,
     VaultError,
     VaultGrant,
+    VaultGrantStore,
     parse_op_ref,
     redact_secrets,
 )
@@ -188,3 +189,89 @@ def test_http_error_does_not_leak_token_or_body():
         asyncio.run(broker.list_items("vault-1"))
     assert fake_token not in str(exc_info.value)
     assert "HTTP 401" in str(exc_info.value)
+
+
+def test_grant_store_persists_grants_enforces_step_up_and_audits_without_secrets(tmp_path):
+    store = VaultGrantStore(tmp_path / "vault_grants.db")
+    secret_pw = "fake-vault-pw-never-audited"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "item-abc",
+                "fields": [{"id": "password", "label": "password", "value": secret_pw}],
+            },
+        )
+
+    broker = OnePasswordConnectBroker(
+        base_url="https://connect.example.test",
+        token="op-fake-token",  # hygiene: allow
+        transport=httpx.MockTransport(handler),
+    )
+
+    grant = store.grant_access(
+        connector_id="example-bank",
+        item_ref="op://vault-1/item-abc/password",
+        allowed_actions=("read_statements", "submit_change"),
+        step_up_actions=("submit_change",),
+        granted_by="owner",
+    )
+    assert len(store.list_grants(connector_id="example-bank")) == 1
+
+    # Standard scoped read works without step-up
+    secret = asyncio.run(
+        store.resolve_with_grant(
+            broker,
+            grant.grant_id,
+            requested_ref="op://vault-1/item-abc/password",
+            action="read_statements",
+            owner_approved=True,
+        )
+    )
+    assert secret.reveal() == secret_pw
+
+    # High-impact action requires step-up approval
+    with pytest.raises(VaultAccessDenied, match="step-up approval"):
+        asyncio.run(
+            store.resolve_with_grant(
+                broker,
+                grant.grant_id,
+                requested_ref="op://vault-1/item-abc/password",
+                action="submit_change",
+                owner_approved=True,
+                step_up_confirmed=False,
+            )
+        )
+
+    # High-impact action succeeds once step-up is confirmed
+    secret2 = asyncio.run(
+        store.resolve_with_grant(
+            broker,
+            grant.grant_id,
+            requested_ref="op://vault-1/item-abc/password",
+            action="submit_change",
+            owner_approved=True,
+            step_up_confirmed=True,
+        )
+    )
+    assert str(secret2) == REDACTED
+
+    # Revoking blocks subsequent resolutions
+    assert store.revoke_grant(grant.grant_id) is True
+    assert store.list_grants(connector_id="example-bank") == []
+    with pytest.raises(VaultAccessDenied, match="revoked"):
+        asyncio.run(
+            store.resolve_with_grant(
+                broker,
+                grant.grant_id,
+                requested_ref="op://vault-1/item-abc/password",
+                action="read_statements",
+                owner_approved=True,
+            )
+        )
+
+    # Audit trail records outcomes without ever storing the secret
+    audits = store.list_audit(grant_id=grant.grant_id)
+    assert [a.outcome for a in audits] == ["denied", "allowed", "denied", "allowed"]
+    assert all(secret_pw not in repr(a) for a in audits)
