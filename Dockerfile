@@ -30,5 +30,6 @@ COPY witness/*.py witness/
 COPY outsides/ outsides/
 COPY scripts/*.py scripts/
 COPY host/*.py host/
+COPY services/ services/
 COPY installation.example.json ./
 ENTRYPOINT ["python", "-m", "api.container"]

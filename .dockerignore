@@ -82,3 +82,8 @@ scripts/**
 !host/
 host/**
 !host/*.py
+!services/
+services/**
+!services/*.py
+!services/mock_chat/
+!services/mock_chat/*.py
