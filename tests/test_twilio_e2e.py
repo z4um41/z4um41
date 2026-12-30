@@ -21,7 +21,8 @@ def _signed_headers(url: str, params: dict[str, str], token: str = AUTH_TOKEN) -
     }
 
 
-def test_twilio_voice_and_sms_e2e_behind_proxy(monkeypatch):
+def test_twilio_voice_and_sms_e2e_behind_proxy(monkeypatch, tmp_path):
+    monkeypatch.setenv("ZAUM_FACE_MEMORY_DIR", str(tmp_path))
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", AUTH_TOKEN)
     monkeypatch.delenv("ZAUM_TWILIO_AUTH_TOKEN", raising=False)
     app = create_face_app(twilio_auth_token=None)
@@ -103,13 +104,14 @@ def test_twilio_media_stream_buffers_mulaw_into_wav_and_replies():
             assert greeting["streamSid"] == "MZ123"
             assert greeting["media"]["payload"]
 
-            # 5 speech frames while greeting is playing -> instant barge-in `clear`, then 46 silence frames -> 1 WAV utterance
-            for _ in range(5):
-                ws.send_json({"event": "media", "media": {"payload": loud_b64}})
+            # Explicit barge_in clears greeting, then 12 speech + 52 silence frames -> 1 WAV utterance
+            ws.send_json({"event": "barge_in"})
             barge = ws.receive_json()
             assert barge["event"] == "clear"
             assert barge["streamSid"] == "MZ123"
-            for _ in range(46):
+            for _ in range(12):
+                ws.send_json({"event": "media", "media": {"payload": loud_b64}})
+            for _ in range(52):
                 ws.send_json({"event": "media", "media": {"payload": quiet_b64}})
 
             reply = ws.receive_json()
@@ -123,7 +125,8 @@ def test_twilio_media_stream_buffers_mulaw_into_wav_and_replies():
     assert wav_bytes[:4] == b"RIFF" and wav_bytes[8:12] == b"WAVE"
 
 
-def test_twilio_voice_forwards_pre_pickup_call_metadata_parameters():
+def test_twilio_voice_forwards_pre_pickup_call_metadata_parameters(monkeypatch, tmp_path):
+    monkeypatch.setenv("ZAUM_FACE_MEMORY_DIR", str(tmp_path))
     from outsides.face.twilio import extract_call_metadata
     auth_token = "test-twilio-token"
     app = create_face_app(twilio_auth_token=auth_token)
