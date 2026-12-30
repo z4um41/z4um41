@@ -154,6 +154,45 @@ def build_voice_twiml(
     )
 
 
+_PRESENCE_PHRASES: tuple[str, ...] = ("Mm.", "Okay.", "Hmm.", "Sure.")
+_PRESENCE_CUE_CACHE: dict[tuple[str, str], bytes] = {}
+
+
+def get_cached_presence_cue(voice_id: str, seq: int = 0) -> tuple[str, bytes] | None:
+    """Return a rotated cached 8kHz μ-law floor-holding cue for the active voice, or None if cold."""
+    vid = (voice_id or "").strip()
+    if not vid:
+        return None
+    n = len(_PRESENCE_PHRASES)
+    for offset in range(n):
+        phrase = _PRESENCE_PHRASES[(seq + offset) % n]
+        audio = _PRESENCE_CUE_CACHE.get((vid, phrase))
+        if audio:
+            return phrase, audio
+    return None
+
+
+async def warm_presence_cues(pipeline: Any) -> int:
+    """Pre-synthesize brief in-voice floor-holding cues into RAM (0ms runtime latency, $0 LLM cost)."""
+    vid = str(getattr(pipeline, "voice_id", "") or "").strip()
+    if not vid or not hasattr(pipeline, "synthesize"):
+        return 0
+    warmed = 0
+    for phrase in _PRESENCE_PHRASES:
+        key = (vid, phrase)
+        if key in _PRESENCE_CUE_CACHE:
+            continue
+        try:
+            audio_b64, _ = await pipeline.synthesize(phrase, output_format="ulaw_8000")
+            raw = base64.b64decode(audio_b64) if audio_b64 else b""
+            if raw:
+                _PRESENCE_CUE_CACHE[key] = raw
+                warmed += 1
+        except Exception as exc:
+            log.warning("presence cue warmup failed (%s, %s): %s", phrase, type(exc).__name__, exc)
+    return warmed
+
+
 def _load_twilio_voice_config() -> dict[str, int]:
     """Load explicit Twilio Media Streams audio thresholds from `beings/face/runtime.json`."""
     import runtime_config
@@ -204,6 +243,7 @@ async def handle_media_stream(
     send_lock = asyncio.Lock()
     active_responder: asyncio.Task[None] | None = None
     bg_tasks: set[asyncio.Task[None]] = set()
+    presence_cue_seq = 0
 
     async def _ws_send(payload: dict[str, Any]) -> None:
         async with send_lock:
@@ -315,6 +355,8 @@ async def handle_media_stream(
                                 continue
                             if not sent_first:
                                 sent_first = True
+                                if cue_task is not None and not cue_task.done():
+                                    cue_task.cancel()
                                 _log_ev("tts_first_byte", {"chars": len(seg), "streamed": True})
                             await _ws_send({
                                 "event": "media",
@@ -325,6 +367,27 @@ async def handle_media_stream(
                     if sent_first:
                         _log_ev("tts_end", {"chars": total_tts_chars})
                         playing_until += 0.25
+
+                cue_task: asyncio.Task[None] | None = None
+
+                async def _maybe_send_presence_cue() -> None:
+                    nonlocal playing_until, presence_cue_seq
+                    await asyncio.sleep(0.38)
+                    if sent_first or not stream_sid:
+                        return
+                    vid = str(getattr(pipeline, "voice_id", "") or "").strip()
+                    cue = get_cached_presence_cue(vid, presence_cue_seq)
+                    if cue is None:
+                        return
+                    phrase, cue_bytes = cue
+                    presence_cue_seq += 1
+                    playing_until = max(playing_until, time.monotonic()) + (len(cue_bytes) / 8000.0)
+                    _log_ev("presence_cue", {"phrase": phrase, "bytes": len(cue_bytes), "voice_id": vid, "cached": True})
+                    await _ws_send({
+                        "event": "media",
+                        "streamSid": stream_sid,
+                        "media": {"payload": base64.b64encode(cue_bytes).decode("ascii")},
+                    })
 
                 pump_task = asyncio.create_task(_tts_pump())
                 brain_task = asyncio.create_task(_turn_brain.respond(transcribed, on_text_delta=_on_text_delta))
@@ -350,6 +413,7 @@ async def handle_media_stream(
                         held_utterance.clear()
                         held_since = 0.0
                         release_audio.set()
+                    cue_task = asyncio.create_task(_maybe_send_presence_cue())
                     reply_obj = await brain_task
                     tail, _ = pop_speakable_chunk(pending_text, final=True)
                     if tail:
@@ -361,12 +425,15 @@ async def handle_media_stream(
                             tts_queue.put_nowait(reply_text)
                     tts_queue.put_nowait(None)
                     await pump_task
+                    if cue_task is not None and not cue_task.done():
+                        cue_task.cancel()
+                        await asyncio.gather(cue_task, return_exceptions=True)
                 except BaseException:
-                    for t in (te_task, brain_task, pump_task):
+                    for t in (te_task, cue_task, brain_task, pump_task):
                         if t is not None and not t.done():
                             t.cancel()
                     await asyncio.gather(
-                        *(t for t in (te_task, brain_task, pump_task) if t is not None),
+                        *(t for t in (te_task, cue_task, brain_task, pump_task) if t is not None),
                         return_exceptions=True,
                     )
                     raise
@@ -542,6 +609,9 @@ async def handle_media_stream(
                     if is_elevenlabs and hasattr(pipeline, "synthesize"):
                         current_assistant_text = line
                         pickup_audio_b64, _ = await pipeline.synthesize(line, output_format="ulaw_8000")
+                        wtask = asyncio.create_task(warm_presence_cues(pipeline))
+                        bg_tasks.add(wtask)
+                        wtask.add_done_callback(bg_tasks.discard)
                 if pickup_audio_b64:
                     await websocket.send_json({
                         "event": "media",

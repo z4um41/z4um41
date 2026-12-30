@@ -139,3 +139,35 @@ def test_openai_stream_cb_falls_back_cleanly_for_json_response(tmp_path):
     )
     assert out == "Plain JSON reply."
     assert deltas == []
+
+
+def test_presence_cue_cache_warms_rotates_and_keys_by_voice():
+    import base64
+    from outsides.face import twilio
+
+    calls: list[str] = []
+
+    class _FakePipeline:
+        voice_id = "voice_test_abc"
+
+        async def synthesize(self, text: str, output_format: str = "ulaw_8000"):
+            calls.append(f"{text}:{output_format}")
+            return base64.b64encode(f"audio:{text}".encode("utf-8")).decode("ascii"), "audio/basic"
+
+    twilio._PRESENCE_CUE_CACHE.clear()
+    try:
+        assert twilio.get_cached_presence_cue("voice_test_abc") is None
+        warmed = asyncio.run(twilio.warm_presence_cues(_FakePipeline()))
+        assert warmed == len(twilio._PRESENCE_PHRASES)
+        p0, a0 = twilio.get_cached_presence_cue("voice_test_abc", 0)
+        p1, a1 = twilio.get_cached_presence_cue("voice_test_abc", 1)
+        assert p0 != p1
+        assert a0 == f"audio:{p0}".encode("utf-8")
+        assert a1 == f"audio:{p1}".encode("utf-8")
+        # Different voice ID does not reuse another voice's cached audio.
+        assert twilio.get_cached_presence_cue("other_voice_xyz") is None
+        # Second warm is a no-op (zero extra API calls).
+        assert asyncio.run(twilio.warm_presence_cues(_FakePipeline())) == 0
+        assert len(calls) == len(twilio._PRESENCE_PHRASES)
+    finally:
+        twilio._PRESENCE_CUE_CACHE.clear()

@@ -50,6 +50,7 @@ def analyze_call_from_db(db_path: Path, *, call_sid: str | None = None) -> dict[
     overlap_total_ms: list[int] = []
     semantic_sources: dict[str, int] = {}
     barge_in_clears = 0
+    presence_cues = 0
     anomalies: list[str] = []
     timeline: list[str] = []
 
@@ -65,6 +66,8 @@ def analyze_call_from_db(db_path: Path, *, call_sid: str | None = None) -> dict[
         elif etype == "barge_in_clear":
             barge_in_clears += 1
             last_user_end_ms = ts
+        elif etype == "presence_cue":
+            presence_cues += 1
         elif etype == "overlap_detected":
             action = str(detail.get("action") or ("ignore" if detail.get("is_backchannel") else "interrupt"))
             overlaps[action] = overlaps.get(action, 0) + 1
@@ -114,6 +117,7 @@ def analyze_call_from_db(db_path: Path, *, call_sid: str | None = None) -> dict[
             "semantic_sources": semantic_sources,
         },
         "barge_in_clears": barge_in_clears,
+        "presence_cues": presence_cues,
         "anomalies": anomalies,
         "timeline": timeline,
     }
@@ -128,7 +132,7 @@ def format_report(report: dict[str, Any]) -> str:
     ws = og.get("winning_signals") or {}
     lines = [
         f"Call: {report['call_sid']} ({report['direction']}, decision={report['decision']}, stir={report['stir_verstat']})",
-        f"Events: {report['event_count']} | Barge-in clears: {report['barge_in_clears']}",
+        f"Events: {report['event_count']} | Barge-in clears: {report['barge_in_clears']} | Presence cues: {report.get('presence_cues', 0)}",
         f"Overlaps: ignore={ov.get('ignore', 0)} shush={ov.get('shush', 0)} interrupt={ov.get('interrupt', 0)}",
         (
             f"Overlap gate: signals(prosody={ws.get('prosody', 0)}, semantic={ws.get('semantic', 0)}, fallback={ws.get('fallback', 0)}) "
