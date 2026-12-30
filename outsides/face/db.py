@@ -4,11 +4,13 @@ Respects ZAUM's strict severability rule: `outsides/face/` never imports `api.*`
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import secrets
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +85,14 @@ CREATE TABLE IF NOT EXISTS call_events (
     detail_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_call_events_call_sid ON call_events (call_sid, ts_ms);
+CREATE TABLE IF NOT EXISTS onboarding_invites (
+    token_hash TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    redeemed_at TEXT,
+    key_binding_id TEXT NOT NULL DEFAULT ''
+);
 """
 
 _SCHEMA_PG = """
@@ -154,6 +164,14 @@ CREATE TABLE IF NOT EXISTS call_events (
     detail_json JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE INDEX IF NOT EXISTS idx_call_events_call_sid ON call_events (call_sid, ts_ms);
+CREATE TABLE IF NOT EXISTS onboarding_invites (
+    token_hash TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    redeemed_at TIMESTAMPTZ,
+    key_binding_id TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -698,6 +716,95 @@ class FaceDB:
             }
             for r in rows
         ]
+
+    def create_onboarding_invite(
+        self,
+        person_id: str,
+        *,
+        created_by: str = "owner",
+        ttl_seconds: int = 900,
+        now: datetime | None = None,
+    ) -> dict[str, str]:
+        """Mint a single-use expiring onboarding invite storing only its SHA-256 hash.
+
+        Distinct from owner `send_connect_link` (`/#connect-<connector>`): this lets a
+        caller graduate their own `provisional` person record into `claimed` via `/join/<token>`.
+        """
+        pid = str(person_id or "").strip()
+        if not pid:
+            raise ValueError("person_id is required")
+        if ":" in pid:
+            raise ValueError("person_id must not contain ':'")
+        if ttl_seconds <= 0:
+            raise ValueError("ttl_seconds must be positive")
+        stamp = now if now is not None else datetime.now(timezone.utc)
+        expires_at = (stamp + timedelta(seconds=int(ttl_seconds))).isoformat()
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        self._ensure_sqlite()
+        if self.get_person(pid) is None:
+            self.upsert_person(pid, pid, claim_status="provisional")
+        with self._connect_sqlite() as conn:
+            conn.execute(
+                """INSERT INTO onboarding_invites
+                   (token_hash, person_id, created_by, expires_at, redeemed_at, key_binding_id)
+                   VALUES (?, ?, ?, ?, NULL, '')""",
+                (token_hash, pid, str(created_by or "owner").strip(), expires_at),
+            )
+            conn.commit()
+        return {
+            "token": raw_token,
+            "person_id": pid,
+            "expires_at": expires_at,
+            "path": f"/join/{raw_token}",
+        }
+
+    def redeem_onboarding_invite(
+        self,
+        token: str,
+        *,
+        key_binding_id: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Atomically redeem a single-use onboarding invite and claim the person record.
+
+        IMPORTANT: Any route calling this must bind `key_binding_id` from a verified
+        passkey/OIDC/device enrollment — never accept an unverified string from JSON.
+        """
+        raw = str(token or "").strip()
+        if not raw:
+            raise ValueError("invite token is required")
+        kbid = str(key_binding_id or "").strip()
+        if not kbid:
+            raise ValueError("key_binding_id is required")
+        token_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        stamp = now if now is not None else datetime.now(timezone.utc)
+        self._ensure_sqlite()
+        with self._connect_sqlite() as conn:
+            row = conn.execute(
+                "SELECT person_id, expires_at, redeemed_at FROM onboarding_invites WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("invalid onboarding invite token")
+            if row["redeemed_at"] is not None:
+                raise ValueError("onboarding invite already redeemed")
+            exp_dt = datetime.fromisoformat(str(row["expires_at"]))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            if stamp >= exp_dt:
+                raise ValueError("onboarding invite expired")
+            cur = conn.execute(
+                """UPDATE onboarding_invites
+                   SET redeemed_at = ?, key_binding_id = ?
+                   WHERE token_hash = ? AND redeemed_at IS NULL""",
+                (stamp.isoformat(), kbid, token_hash),
+            )
+            if cur.rowcount != 1:
+                raise ValueError("onboarding invite already redeemed")
+            conn.commit()
+            person_id = str(row["person_id"])
+        return self.claim_person(person_id, key_binding_id=kbid, claim_status="claimed")
 
     async def async_close(self) -> None:
         if self._pg_pool is not None:
