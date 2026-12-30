@@ -154,6 +154,45 @@ def _extract_confident_transcript(payload: Mapping[str, Any]) -> str:
     return " ".join(kept).strip()
 
 
+async def transcribe_audio_openai_with_meta(
+    audio_bytes: bytes,
+    *,
+    mime_type: str = "audio/wav",
+    api_key: str | None = None,
+    model: str = DEFAULT_WHISPER_MODEL,
+    language: str | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    timeout_s: float = 30.0,
+) -> tuple[str, str]:
+    """Transcribe audio bytes via OpenAI Whisper and return (confident_text, detected_language).
+
+    Omits `language` unless explicitly passed or set via `ZAUM_STT_LANGUAGE` so Whisper
+    auto-detects the caller's language natively instead of forcing English.
+    """
+    resolved_key = (
+        api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
+    ).strip()
+    if not resolved_key:
+        raise ValueError("OPENAI_API_KEY is required for OpenAI audio transcription")
+    if not audio_bytes:
+        return "", ""
+    filename = _MIME_EXTENSIONS.get(mime_type.lower().split(";")[0].strip(), "audio.wav")
+    headers = {"Authorization": f"Bearer {resolved_key}"}
+    files = {"file": (filename, audio_bytes, mime_type)}
+    data: dict[str, str] = {"model": model, "response_format": "verbose_json"}
+    resolved_lang = (
+        language if language is not None else os.environ.get("ZAUM_STT_LANGUAGE", "")
+    ).strip()
+    if resolved_lang:
+        data["language"] = resolved_lang
+    async with httpx.AsyncClient(transport=transport, timeout=timeout_s) as http:
+        resp = await http.post(OPENAI_TRANSCRIPTIONS_URL, headers=headers, data=data, files=files)
+        resp.raise_for_status()
+        payload = resp.json()
+    detected_lang = str(payload.get("language") or "").strip().lower()
+    return _extract_confident_transcript(payload), detected_lang
+
+
 async def transcribe_audio_openai(
     audio_bytes: bytes,
     *,
@@ -165,27 +204,16 @@ async def transcribe_audio_openai(
     timeout_s: float = 30.0,
 ) -> str:
     """Transcribe audio bytes via OpenAI Whisper (POST /v1/audio/transcriptions)."""
-    resolved_key = (
-        api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
-    ).strip()
-    if not resolved_key:
-        raise ValueError("OPENAI_API_KEY is required for OpenAI audio transcription")
-    if not audio_bytes:
-        return ""
-    filename = _MIME_EXTENSIONS.get(mime_type.lower().split(";")[0].strip(), "audio.wav")
-    headers = {"Authorization": f"Bearer {resolved_key}"}
-    files = {"file": (filename, audio_bytes, mime_type)}
-    data: dict[str, str] = {"model": model, "response_format": "verbose_json"}
-    resolved_lang = (
-        language if language is not None else os.environ.get("ZAUM_STT_LANGUAGE", "en")
-    ).strip()
-    if resolved_lang:
-        data["language"] = resolved_lang
-    async with httpx.AsyncClient(transport=transport, timeout=timeout_s) as http:
-        resp = await http.post(OPENAI_TRANSCRIPTIONS_URL, headers=headers, data=data, files=files)
-        resp.raise_for_status()
-        payload = resp.json()
-    return _extract_confident_transcript(payload)
+    text, _ = await transcribe_audio_openai_with_meta(
+        audio_bytes,
+        mime_type=mime_type,
+        api_key=api_key,
+        model=model,
+        language=language,
+        transport=transport,
+        timeout_s=timeout_s,
+    )
+    return text
 
 
 @dataclass(frozen=True)
@@ -920,6 +948,9 @@ class PersonalFaceBrain:
         ]
         if medium == "phone":
             pov_lines.append("Channel fact: this reply is converted directly to speech over a phone call; there is no screen for markdown or bullet lists, and listeners hear every word linearly.")
+        detected_lang = str(merged_arrival.get("detected_language") or merged_arrival.get("language") or "").strip()
+        if detected_lang:
+            pov_lines.append(f"Caller language (auto-detected): {detected_lang}. Respond naturally in the caller's language and dialect.")
         if is_owner:
             contacts_list = getattr(self.tools, "contacts", None) or []
             contacts_count = len(contacts_list) if isinstance(contacts_list, list) else 0

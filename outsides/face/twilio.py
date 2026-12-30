@@ -154,7 +154,7 @@ def build_voice_twiml(
     )
 
 
-_PRESENCE_PHRASES: tuple[str, ...] = ("Mm.", "Okay.", "Hmm.", "Sure.")
+_PRESENCE_PHRASES: tuple[str, ...] = ("Mm.", "Hmm.")
 _PRESENCE_CUE_CACHE: dict[tuple[str, str], bytes] = {}
 
 
@@ -238,6 +238,7 @@ async def handle_media_stream(
     barge_in_active = False
     playing_until = 0.0
     current_assistant_text = ""
+    detected_call_language = ""
     held_utterance = bytearray()
     held_since = 0.0
     send_lock = asyncio.Lock()
@@ -270,7 +271,7 @@ async def handle_media_stream(
             await _ws_send({"event": "clear", "streamSid": stream_sid})
 
     async def _run_turn(raw_utt: bytes, forced_text: str = "", *, gen: int = 0) -> None:
-        nonlocal playing_until, speech_started, silence_chunks, held_since, current_assistant_text
+        nonlocal playing_until, speech_started, silence_chunks, held_since, current_assistant_text, detected_call_language
         try:
             full_utt = (bytes(held_utterance) + raw_utt) if (not forced_text and held_utterance) else raw_utt
             if not forced_text:
@@ -298,7 +299,7 @@ async def handle_media_stream(
                 and _turn_brain is not None
                 and (forced_text or getattr(pipeline, "_stt_api_key", ""))
             ):
-                from outsides.face.brain import transcribe_audio_openai
+                from outsides.face.brain import transcribe_audio_openai_with_meta
 
                 # Only buffer voice samples from verified owner calls with no speaker change (#157).
                 if (
@@ -308,12 +309,19 @@ async def handle_media_stream(
                     and hasattr(pipeline, "record_owner_audio_sample")
                 ):
                     pipeline.record_owner_audio_sample(wav_bytes, mime_type="audio/wav")
-                transcribed = forced_text or await transcribe_audio_openai(
-                    wav_bytes,
-                    mime_type="audio/wav",
-                    api_key=pipeline._stt_api_key,
-                    transport=getattr(pipeline, "_stt_transport", None),
-                )
+                if forced_text:
+                    transcribed = forced_text
+                else:
+                    transcribed, detected_lang = await transcribe_audio_openai_with_meta(
+                        wav_bytes,
+                        mime_type="audio/wav",
+                        api_key=pipeline._stt_api_key,
+                        transport=getattr(pipeline, "_stt_transport", None),
+                    )
+                    if detected_lang:
+                        detected_call_language = detected_lang
+                if detected_call_language:
+                    per_call_meta["detected_language"] = detected_call_language
                 if not transcribed:
                     return
                 te_task: asyncio.Task[Any] | None = None
