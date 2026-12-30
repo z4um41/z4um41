@@ -1,8 +1,41 @@
 # ZAUM — Unified Sovereign Personal AI
 
-**ZAUM** is an open-source, self-sovereign Personal AI architecture built around strict structural separation between reasoning (**Insides**), external agency & interfaces (**Outsides**), and cryptographic accountability (**3d**, the witness).
+ZAUM is a personal AI that works for one person. It helps with email, calendar, voice, and records of your own history, and it keeps your passwords and private data encrypted and under your control. It never acts in the outside world without your explicit approval.
 
-Rather than trusting one cloud vendor's opaque assistant with your keys, mail, voice, and memory, ZAUM puts **you** in control: every external credential stays encrypted in custody, every world-changing action requires an explicit exact-action gate bound to Matrix dialogue, every model call is explicitly routed & metered without silent fallbacks, and your entire history can be inspected, selectively edited, wiped, exported, and cryptographically verified offline.
+You run it yourself: on your own machine, or in a cloud account you own. To try it, go to [Quickstart](#quickstart-docker-compose-up). The rest of this document explains how it is built and why.
+
+## What works today
+
+ZAUM is early. This table separates what runs from what is still a placeholder, so you know what to expect before you install anything. It was last checked on 2026-12-30 against a clean checkout with no provider keys.
+
+| Area | State | Notes |
+|---|---|---|
+| Local stack from one command | Runs | `docker compose up --build` starts Postgres, the Matrix homeserver, the Zaum API, the witness and Face, and generates local keys. A second start changes nothing. |
+| 3d, the witness | Runs | The daemon commits on its tick from the first start. `python -m witness.verify` checks a disclosure offline. |
+| Owner console | Runs | Open `http://localhost:8000/`, paste the owner token into the sign-in page, and the console shows the Prime and Face pairs. |
+| Text chat with Face, no keys | Runs, as an echo | With no provider key, Face echoes what you send. That confirms the path from Face through the Zaum API into the pair room. A real reply needs one provider key. |
+| Voice in a browser, one OpenAI key | Partly checked | With `ZAUM_VOICE_PIPELINE=openai_tts`, a typed turn returned a spoken reply. A spoken turn failed before a fix that has since merged, and it has not been rerun or tried with a microphone ([#188](https://github.com/z4um41/z4um41/issues/188)). |
+| Voice by phone | Not checked | The most developed part. It needs Twilio, ElevenLabs and OpenAI accounts and a public URL. |
+| Gmail and Calendar, Slack, IMAP, GitHub | Not checked | The code and tests are here. Each needs its own credentials, and none was exercised for this table. |
+| Prime's outside, the IMAP outside and the coding harness in `compose.yaml` | Placeholder | Each service imports its class, prints `ready` and exits. |
+| iOS and Android apps | Build in CI | The shared core libraries pass their tests on every pull request, and the Android app assembles. Neither app was run on a device for this table. |
+| AWS and GCP deployment, hosted multi-person isolation | Not checked | Terraform and the host control plane are in `deploy/` and `host/`. |
+
+If you find a row that is wrong, open an issue: that is a useful report.
+
+## Words this document uses
+
+| Word | Meaning |
+|---|---|
+| Being | One role in your installation, such as the one that watches your mail. Each being is a pair. |
+| Pair | An inside and an outside that work together and talk in one private room. |
+| Inside | The half that reasons. It reads its history and memory and decides what to say. It keeps no state of its own. |
+| Outside | The half that touches the world: a phone line, a mailbox, a web page. It reaches the rest of ZAUM only through the Zaum API. |
+| Prime | Your primary being. It creates and manages the others and never touches the world itself. |
+| Face | The being you talk to, by voice, chat or telephone. |
+| Zaum API | The single service every being connects through. |
+| Matrix | The open messaging protocol ZAUM uses as its record of everything said. |
+| 3d, the witness | A tamper-evident record of your own history that you keep, and can prove one piece of at a time. |
 
 ---
 
