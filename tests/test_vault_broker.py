@@ -6,12 +6,11 @@ import asyncio
 import httpx
 import pytest
 
-from api.connectors import CONNECTORS
+from api.connectors import CONNECTORS, list_connectors
 from api.vault_broker import (
     REDACTED,
-    BitwardenVaultBroker,
+    BitwardenServeBroker,
     OnePasswordConnectBroker,
-    ReceiptArchiveStore,
     SecretValue,
     VaultAccessDenied,
     VaultError,
@@ -20,8 +19,10 @@ from api.vault_broker import (
     parse_bw_ref,
     parse_op_ref,
     parse_vault_ref,
+    record_vault_receipt,
     redact_secrets,
 )
+from witness.store import WitnessStore
 
 
 def test_secret_value_redacts_str_and_repr():
@@ -281,10 +282,18 @@ def test_grant_store_persists_grants_enforces_step_up_and_audits_without_secrets
     assert all(secret_pw not in repr(a) for a in audits)
 
 
-def test_bitwarden_connector_and_broker_enforces_scoping():
+def test_vault_connectors_report_not_configured_until_wired():
+    items = asyncio.run(list_connectors(None))
+    by_id = {item["id"]: item for item in items}
+    assert by_id["1password"]["configured"] is False
+    assert by_id["bitwarden"]["configured"] is False
+
+
+def test_bitwarden_serve_broker_enforces_scoping_and_refuses_raw_totp_seed():
     spec = CONNECTORS["bitwarden"]
     assert spec.kind == "credentials"
     assert spec.provider == "bitwarden"
+    assert spec.wired is False
     assert parse_bw_ref("bw://folder-1/item-9/password") == (
         "folder-1",
         "item-9",
@@ -317,14 +326,13 @@ def test_bitwarden_connector_and_broker_enforces_scoping():
             json={
                 "data": {
                     "id": "item-9",
-                    "login": {"password": "fake-bw-password"},
+                    "login": {"password": "fake-bw-password", "totp": "JBSWY3DPEHPK3PXP"},
                 }
             },
         )
 
-    broker = BitwardenVaultBroker(
-        base_url="https://bw.example.test",
-        token="bw-fake-token",  # hygiene: allow
+    broker = BitwardenServeBroker(
+        base_url="http://127.0.0.1:8087",
         transport=httpx.MockTransport(handler),
     )
     items = asyncio.run(broker.list_items("folder-1"))
@@ -357,11 +365,27 @@ def test_bitwarden_connector_and_broker_enforces_scoping():
     assert str(secret) == REDACTED
     assert secret.reveal() == "fake-bw-password"
 
+    totp_grant = VaultGrant(
+        connector_id="example-utility",
+        item_ref="bw://folder-1/item-9/totp",
+        allowed_actions=("read_statements",),
+    )
+    with pytest.raises(VaultAccessDenied, match="TOTP"):
+        asyncio.run(
+            broker.resolve_secret(
+                totp_grant,
+                requested_ref="bw://folder-1/item-9/totp",
+                action="read_statements",
+                owner_approved=True,
+            )
+        )
 
-def test_receipt_archive_hashes_and_detects_tampering(tmp_path):
-    archive = ReceiptArchiveStore(tmp_path / "receipts.db")
+
+def test_record_vault_receipt_commits_via_witness_store(tmp_path):
+    store = WitnessStore(tmp_path / "witness")
     pdf_bytes = b"%PDF-1.4 fake monthly statement bytes"
-    receipt = archive.record_receipt(
+    res = record_vault_receipt(
+        store,
         grant_id="vg_test",
         connector_id="example-bank",
         item_ref="op://vault-1/item-abc/password",
@@ -370,8 +394,8 @@ def test_receipt_archive_hashes_and_detects_tampering(tmp_path):
         media_type="application/pdf",
         source_label="2026-12 statement",
     )
-    assert receipt.byte_length == len(pdf_bytes)
-    assert archive.verify_receipt(receipt.receipt_id, pdf_bytes) is True
-    assert archive.verify_receipt(receipt.receipt_id, pdf_bytes + b"!") is False
-    assert archive.verify_receipt("rcpt_missing", pdf_bytes) is False
-    assert len(archive.list_receipts(connector_id="example-bank")) == 1
+    assert res["commit_hash"]
+    assert res["record"]["byte_length"] == len(pdf_bytes)
+    commit = store.read_commit(res["commit_hash"])
+    assert "fake monthly statement" not in str(commit)
+    assert len(commit["commit_body"]["slots"]) == store.slots_per_tick
