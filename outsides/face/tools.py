@@ -1017,11 +1017,17 @@ class FaceToolRegistry:
             )
         url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json"
         body_text = f"Connect {connector} to your ZAUM (1 tap): {link}"
+        status_callback = f"{base_url}/twilio/sms-status"
         async with httpx.AsyncClient(transport=self._transport, timeout=15.0) as http:
             resp = await http.post(
                 url,
                 auth=(sid, token),
-                data={"From": from_num, "To": destination, "Body": body_text},
+                data={
+                    "From": from_num,
+                    "To": destination,
+                    "Body": body_text,
+                    "StatusCallback": status_callback,
+                },
             )
             if resp.status_code >= 400:
                 return ToolResult(
@@ -1030,10 +1036,23 @@ class FaceToolRegistry:
                     summary=f"Twilio SMS failed with HTTP {resp.status_code}.",
                     error="sms_send_failed",
                 )
-            msg_sid = str((resp.json() or {}).get("sid") or "")
+            resp_json = resp.json() or {}
+            msg_sid = str(resp_json.get("sid") or "")
+            msg_status = str(resp_json.get("status") or "queued")
         return ToolResult(
             ok=True,
             tool="send_connect_link",
-            summary=f"Sent 1-tap {connector} connect link via SMS to {destination}.",
-            data={"connector": connector, "channel": "sms", "destination": destination, "link": link, "message_sid": msg_sid},
+            summary=(
+                f"Submitted 1-tap {connector} connect link to Twilio SMS for {destination} "
+                f"(status={msg_status}; delivery not yet confirmed)."
+            ),
+            data={
+                "connector": connector,
+                "channel": "sms",
+                "destination": destination,
+                "link": link,
+                "message_sid": msg_sid,
+                "status": msg_status,
+                "delivery_confirmed": msg_status == "delivered",
+            },
         )

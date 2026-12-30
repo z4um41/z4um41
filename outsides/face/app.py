@@ -724,6 +724,25 @@ def create_face_app(
             face_db=app.state.face_db,
         )
 
+    @app.post("/twilio/sms-status")
+    async def twilio_sms_status(request: Request) -> JSONResponse:
+        raw_bytes = await _read_and_verify_twilio(request)
+        raw_body = raw_bytes.decode("utf-8", errors="ignore")
+        parsed = parse_qs(raw_body, keep_blank_values=True)
+        msg_sid = (parsed.get("MessageSid") or [""])[0].strip()
+        msg_status = (parsed.get("MessageStatus") or [""])[0].strip()
+        error_code = (parsed.get("ErrorCode") or [""])[0].strip()
+        if msg_sid:
+            await app.state.face_db.async_log_call_event(
+                call_sid=msg_sid,
+                event_type="sms_status",
+                detail={
+                    "message_status": msg_status,
+                    "error_code": error_code or None,
+                },
+            )
+        return JSONResponse({"ok": True, "message_sid": msg_sid, "status": msg_status})
+
     @app.post("/twilio/sms")
     async def twilio_sms(request: Request) -> Response:
         raw_bytes = await _read_and_verify_twilio(request)

@@ -935,10 +935,11 @@ class PersonalFaceBrain:
             ]
             if contacts_count == 0:
                 onboarding_lines.append(
-                    "Contact fact: 0 contacts are imported, so name lookups are unavailable. "
-                    "When calling someone comes up, immediately state that 0 contacts are imported and offer "
-                    "to text a 1-tap connect/app link via send_connect_link for app install and bulk contact import "
-                    "(only take a single phone number if the owner volunteers it)."
+                    "Contact fact: 0 contacts are saved and automated bulk contact import is not yet enabled "
+                    "in the connector registry (supported OAuth connectors: Google mail/calendar, GitHub, Slack). "
+                    "When calling someone comes up, state briefly that no contacts are saved and bulk import is not "
+                    "available yet; offer to take a single phone number if volunteered, or text a connect/setup link "
+                    "via send_connect_link if the owner wants to open the web Connect tab."
                 )
             if medium == "phone":
                 onboarding_lines.append(

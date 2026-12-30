@@ -824,7 +824,7 @@ async function loadExperiments() {{
       return '<div class="card" style="margin-bottom:12px;">' +
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">' +
         '<div><strong>' + esc(e.id) + '</strong> <span class="muted">[' + esc(e.subsystem) + ' &middot; primary: ' + esc(e.primary_metric) + ']</span></div>' +
-        '<button onclick="toggleExperiment(\'' + esc(e.id) + '\', \'' + nextStatus + '\')">' + esc(e.status) + ' &rarr; ' + nextStatus + '</button>' +
+        '<button onclick="toggleExperiment(\\'' + esc(e.id) + '\\', \\'' + nextStatus + '\\')">' + esc(e.status) + ' &rarr; ' + nextStatus + '</button>' +
         '</div>' +
         '<table style="width:100%;border-collapse:collapse;font-size:12px;">' +
         '<thead><tr class="muted" style="text-align:left;border-bottom:1px solid var(--border);">' +
@@ -951,6 +951,20 @@ document.querySelectorAll('nav.tabs button[data-tab]').forEach(btn => {{
 document.getElementById('refresh-btn').addEventListener('click', () => {{ refresh(); loadTraces(); }});
 document.getElementById('export-btn').addEventListener('click', exportKit);
 if (STATE) {{ render(); }} else {{ refresh(); }}
+(function activatePendingConnectTab() {{
+  try {{
+    const h = (window.location.hash || '').trim();
+    if (h.startsWith('#connect-')) {{
+      sessionStorage.setItem('zaum_pending_connect', h);
+    }}
+    const pending = h.startsWith('#connect-') ? h : (sessionStorage.getItem('zaum_pending_connect') || '');
+    if (pending.startsWith('#connect-')) {{
+      const btn = document.querySelector('nav.tabs button[data-tab="connect"]');
+      if (btn) {{ btn.click(); }}
+      sessionStorage.removeItem('zaum_pending_connect');
+    }}
+  }} catch (_e) {{}}
+}})();
 loadTraces();
 loadExperiments();
 </script>
