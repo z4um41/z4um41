@@ -151,6 +151,95 @@ class OwnerSSO:
         return email
 
 
+class TokenSignIn:
+    """Browser session for an installation whose owner authenticates with the owner token.
+
+    A browser cannot send an `Authorization` header on a page visit. The owner pastes the
+    token once, and this class issues a signed session cookie in its place. The signing key
+    lives in memory, so every session ends when the API restarts.
+    """
+
+    ISSUER = "zaum-owner-token"
+    AUDIENCE = "zaum-owner-console"
+
+    def __init__(self, *, owner_login: str, origin: str, private_key: Ed25519PrivateKey | None = None) -> None:
+        if not owner_login.strip():
+            raise ValueError("token sign-in requires the owner login")
+        self.owner_login = owner_login.strip()
+        self.origin = origin.rstrip("/")
+        self._private_key = private_key or Ed25519PrivateKey.generate()
+        self._public_key = self._private_key.public_key()
+
+    def mint_session_cookie(self, *, ttl_s: int = SESSION_TTL_S, now: int | None = None) -> str:
+        ts = int(time.time()) if now is None else int(now)
+        claims = {"iss": self.ISSUER, "aud": self.AUDIENCE, "sub": self.owner_login,
+                  "iat": ts, "exp": ts + max(60, int(ttl_s))}
+        return jwt.encode(claims, self._private_key, algorithm="EdDSA")
+
+    def verify_session_cookie(self, token: str | None) -> str | None:
+        clean = (token or "").strip()
+        if not clean:
+            return None
+        try:
+            claims = jwt.decode(clean, self._public_key, algorithms=["EdDSA"], issuer=self.ISSUER,
+                                audience=self.AUDIENCE, options={"require": ["exp", "iat", "sub", "iss", "aud"]})
+        except jwt.PyJWTError:
+            return None
+        return self.owner_login if claims.get("sub") == self.owner_login else None
+
+    def verify_request_cookies(self, cookies: Mapping[str, str]) -> str | None:
+        return self.verify_session_cookie(cookies.get(SESSION_COOKIE))
+
+
+def render_token_login_html(*, error: str | None = None, status_code: int = 200) -> HTMLResponse:
+    err_html = ""
+    if error:
+        safe = error.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        err_html = f'<div class="err">{safe}</div>'
+    html = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in</title>
+<style>
+  body {{ margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:#0b0e14; color:#e6edf3; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }}
+  .card {{ background:#161b22; border:1px solid #30363d; border-radius:12px; padding:32px;
+          max-width:380px; width:90%; text-align:center; }}
+  h1 {{ font-size:16px; letter-spacing:.08em; margin:0 0 8px; }}
+  p {{ color:#8b949e; font-size:13px; margin:0 0 18px; line-height:1.5; }}
+  code {{ color:#e6edf3; font-size:12px; }}
+  input {{ width:100%; box-sizing:border-box; background:#0b0e14; color:#e6edf3; border:1px solid #30363d;
+          border-radius:8px; padding:10px; font-size:14px; margin-bottom:14px; }}
+  button {{ background:#1f6feb; color:#fff; border:0; padding:10px 18px; border-radius:8px;
+           font-weight:600; font-size:14px; cursor:pointer; }}
+  button:hover {{ background:#388bfd; }}
+  .err {{ background:#3d1f24; border:1px solid #f85149; color:#ffa198; font-size:12px;
+         border-radius:8px; padding:10px; margin-bottom:16px; }}
+</style>
+</head>
+<body>
+  <form class="card" method="post" action="/auth/token" autocomplete="off">
+    <h1>OWNER CONSOLE</h1>
+    <p>Paste the owner token. On a local stack it is in
+       <code>.zaum-data/credentials/owner-token</code>.</p>
+    {err_html}
+    <input type="password" name="token" aria-label="Owner token" required autofocus>
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>"""
+    return HTMLResponse(
+        html,
+        status_code=status_code,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+        },
+    )
+
+
 def render_login_html(*, error: str | None = None) -> HTMLResponse:
     err_html = ""
     if error:

@@ -1,7 +1,7 @@
 # Owner control in the offline candidate
 
 > **Historical.** This document records an earlier state of ZAUM. Where it disagrees with
-> [`ARCHITECTURE.md`](ARCHITECTURE.md), the architecture holds. See [`README.md`](README.md) for what is current.
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), the architecture holds. See [`README.md`](../README.md) for what is current.
 
 The owner commands from PR #111 and listener from PR #113 are composed into the
 reference candidate. They are not installed as a service and do not activate

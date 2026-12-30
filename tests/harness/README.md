@@ -55,7 +55,7 @@ release gate. It does not provision Prime, create real identities or prove
 owner authorization from fixture grants. Prime-first lifecycle, final configured
 pair admission, aggregate resource bounds and the complete owner-control matrix
 remain separate requirements. Real PostgreSQL admission/recovery tests are also
-outside this lightweight group; see `docs/REFERENCE_READINESS.md` for their
+outside this lightweight group; see `docs/archive/REFERENCE_READINESS.md` for their
 specific evidence and remaining gates.
 
 Scripted prose demonstrates routing and context association, not model judgment,

@@ -104,19 +104,22 @@ There is no separate species called "AI." The model is not the mind — weights 
 
 ## Quickstart (`docker compose up`)
 
-Start the complete local stack (PostgreSQL + pgvector, idempotent bootstrap, Synapse Matrix homeserver, Zaum API, Witness daemon, Prime, and Voice/Web Face):
+Start the complete local stack (PostgreSQL + pgvector, idempotent bootstrap, Synapse Matrix homeserver, first-pair registration, Zaum API, Witness daemon, Prime, and Voice/Web Face):
 
 ```bash
 docker compose up --build
 ```
 
-- **Owner Console UI**: `http://localhost:8000/` (authenticate with Bearer token generated in `.zaum-data/credentials/owner-token`)
+- **Owner Console UI**: `http://localhost:8000/`. Paste the token from `.zaum-data/credentials/owner-token` into the sign-in page. API clients send the same token as `Authorization: Bearer`.
 - **Voice & Chat Face UI**: `http://localhost:8090/` (speaks first on WebSocket connect; supports browser audio/text + Twilio `/twilio/voice` & `/twilio/sms`)
 - **Matrix Homeserver**: `http://localhost:8008`
 
+The `register` service creates the Prime and Face pairs on first start: their Matrix accounts, one private room per pair, and their rows in the registry (`scripts/register_pairs.py`). Later starts check the pairs and change nothing. With no provider keys, Face runs its mock pipeline and echoes what you send, which confirms the path from Face through the Zaum API into the pair room.
+
 Optional Docker Compose profiles:
 - `--profile local-models`: runs `ollama` + `whisper` locally
-- `--profile google`: custody-backed Gmail/Calendar outside
+- `--profile google`: custody-backed Gmail/Calendar pair (`google-inside` + `google-outside`)
+- `--profile gemel`: GitHub issue-triage pair (`gemel-inside` + `gemel-outside`); needs `APP_GITHUB_REPO` and GitHub App credentials
 - `--profile imap`: read-only IMAP mail watcher (passes mail inward unjudged)
 - `--profile mock`: local mock chat server for offline testing
 - `--profile harness`: coding-harness outside for local repositories (`docs/HARNESS.md`)
@@ -148,6 +151,19 @@ python -m witness.verify path/to/disclosure.json
 - `deploy/` — Terraform skeletons for AWS and GCP, and release runbooks.
 - `scripts/` — Turnkey idempotent bootstrap (`scripts/bootstrap.py`).
 - `docs/` & `openspec/` — Architecture notes, build plan, and OpenSpec change proposals.
+
+The directories and root modules below predate the layout above. They are still imported by `inside/`, `api/` and `apis/`, and the `Dockerfile` copies most of them into the image, so none is dead code.
+
+- `beings/` — Per-being runtime configuration (`prime/`, `face/`, `gemel/`, `e2e_inside/`) and `experiments.json`.
+- `client/` — Python clients that insides and services use to call ZAUM's own APIs (`zaum_model.py`, `zaum_memory.py`, `zaum_being.py`), with request signing. Not related to `clients/`, which holds the mobile apps.
+- `lifecycle/` — Owner commands, owner binding, schedules, admission and tool grants.
+- `identity/` — The being registry and identity tokens used by `apis/`.
+- `provisioner/` — The privileged process that registers and starts a child being at birth. It runs as its own service (`deploy/child-process/`) and never calls the Zaum API.
+- `rehearsal/` — Scripted mock runs of an inside and an outside, for testing without a model.
+- `services/mock_chat/` — The mock chat server behind `--profile mock`.
+- `tools/` — Operator scripts: birth, the outside registry, end-to-end checks (`tools/e2e/`), and an MCP authentication fixture.
+- `examples/` — Example configuration for a reference pair and for rehearsals.
+- Root modules — Context assembly (`agent_context.py`, `context_composition.py`, `context_window.py`), the private dialogue boundary (`dialogue.py`, `dialogue_store.py`), model funding (`funding.py`, `request_funding.py`, `model_limits.py`, `work_stops.py`), and configuration loading (`runtime_config.py`).
 
 ---
 

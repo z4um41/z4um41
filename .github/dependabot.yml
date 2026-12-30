@@ -1,0 +1,31 @@
+# Packages that must move together are grouped, so Dependabot proposes
+# one pull request that can install. requirements.txt and pyproject.toml
+# pin the same versions; Dependabot updates both.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # fastapi pins a starlette range, and pydantic is its model layer.
+      web-framework:
+        patterns:
+          - fastapi
+          - starlette
+          - pydantic
+          - uvicorn
+      # transformers pins a tokenizers range.
+      tokenizers:
+        patterns:
+          - transformers
+          - tokenizers
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"

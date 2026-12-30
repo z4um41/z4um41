@@ -1,7 +1,7 @@
 # Skywatch reference runner
 
 > **Historical.** This document records an earlier state of ZAUM. Where it disagrees with
-> [`ARCHITECTURE.md`](ARCHITECTURE.md), the architecture holds. See [`README.md`](README.md) for what is current.
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), the architecture holds. See [`README.md`](../README.md) for what is current.
 
 `outsides.planes.reference_runner.ReferenceRunner` wires the owned outside to the
 existing durable being queue. It takes an initialized reference outside, a state

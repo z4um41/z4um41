@@ -1,7 +1,7 @@
 # Skywatch reference cutover preparation
 
 > **Historical.** This document records an earlier state of ZAUM. Where it disagrees with
-> [`ARCHITECTURE.md`](ARCHITECTURE.md), the architecture holds. See [`README.md`](README.md) for what is current.
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), the architecture holds. See [`README.md`](../README.md) for what is current.
 
 This inventory follows PR #105 and issues #93, #98 and #99. It describes the
 repository candidate, not installed host state. Do not execute a cutover until
