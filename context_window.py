@@ -84,7 +84,8 @@ class LocalChatWindow:
         from jinja2 import TemplateError
         try:
             tokens = self.tokenizer.apply_chat_template(rendered['messages'], tools=rendered.get('tools'), tokenize=True,
-                                                       add_generation_prompt=True, truncation=False)
+                                                       add_generation_prompt=True, truncation=False,
+                                                       return_dict=False)
         except TemplateError as error:
             raise ValueError(f'pinned chat template cannot render this request: {error}') from error
         if not isinstance(tokens, list) or any(type(n) is not int for n in tokens):
