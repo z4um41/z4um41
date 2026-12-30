@@ -266,6 +266,17 @@ class _CallLanguageTracker:
         return self.current
 
 
+def _person_id_for_call(caller_number: str, auth_level: str, call_sid: str = "") -> str:
+    """Resolve the uniform colon-free `person_id` for a phone call along the #155 continuum."""
+    if auth_level == "owner_verified":
+        return "owner"
+    digits = "".join(ch for ch in (caller_number or "") if ch.isdigit())
+    if digits:
+        return f"phone_{digits}"
+    sid = "".join(ch for ch in (call_sid or "") if ch.isalnum() or ch in "_-")
+    return f"anon_{sid}" if sid else "anon_unknown"
+
+
 async def handle_media_stream(
     websocket: WebSocket,
     *,
@@ -524,6 +535,57 @@ async def handle_media_stream(
                     if cue_task is not None and not cue_task.done():
                         cue_task.cancel()
                         await asyncio.gather(cue_task, return_exceptions=True)
+                    # Record committed turn strictly inside its participant-owned scope (#155 Slice 2).
+                    if gen == turn_gen and not speech_started:
+                        try:
+                            from outsides.face.db import private_scope_id, shared_scope_id
+                            from outsides.face.doorman import normalize_phone
+
+                            call_sid = str(call_metadata.get("CallSid") or "").strip()
+                            caller_raw = str(per_call_meta.get("From") or caller_number or "")
+                            person_id = _person_id_for_call(caller_raw, per_call_auth, call_sid)
+                            existing = active_face_db.get_person(person_id)
+                            claim_status = (
+                                existing["claim_status"]
+                                if existing is not None
+                                else ("claimed" if person_id == "owner" else "provisional")
+                            )
+                            display = (
+                                existing["display_name"]
+                                if existing is not None
+                                else ("Owner" if person_id == "owner" else (caller_raw or person_id))
+                            )
+                            active_face_db.upsert_person(
+                                person_id,
+                                display,
+                                phone_norm=normalize_phone(caller_raw),
+                                claim_status=claim_status,
+                                preferred_language=lang_tracker.current,
+                            )
+                            scope_id = (
+                                private_scope_id("owner")
+                                if person_id == "owner"
+                                else shared_scope_id("owner", person_id)
+                            )
+                            turn_tag = f"{call_sid or stream_sid or 'call'}:g{gen}"
+                            active_face_db.append_scoped_turn(
+                                turn_id=f"{turn_tag}:u",
+                                scope_id=scope_id,
+                                author_person_id=person_id,
+                                role="user",
+                                text=transcribed,
+                            )
+                            final_reply = str(reply_obj.text or current_assistant_text or "").strip()
+                            if final_reply:
+                                active_face_db.append_scoped_turn(
+                                    turn_id=f"{turn_tag}:a",
+                                    scope_id=scope_id,
+                                    author_person_id="owner",
+                                    role="assistant",
+                                    text=final_reply,
+                                )
+                        except Exception as exc:  # invariant: never drop a live call on memory write failure
+                            log.warning("twilio scoped turn write failed (%s): %s", type(exc).__name__, exc)
                 except BaseException:
                     for t in (te_task, cue_task, brain_task, pump_task):
                         if t is not None and not t.done():

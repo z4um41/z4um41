@@ -227,3 +227,85 @@ def test_simulated_call_unknown_caller_blocks_owner_voice_samples(monkeypatch, t
 
     assert len(brain_calls) == 1
     assert voice_samples == []
+
+
+def test_simulated_call_partitions_owner_and_caller_turns_by_scope(monkeypatch, tmp_path):
+    import pytest
+    from outsides.face.db import private_scope_id, shared_scope_id
+
+    monkeypatch.setenv("ZAUM_FACE_MEMORY_DIR", str(tmp_path))
+    monkeypatch.delenv("ZAUM_STT_LANGUAGE", raising=False)
+    monkeypatch.setattr(
+        "outsides.face.overlap_gate.build_default_overlap_gate",
+        lambda **_: _InstantOverlapGate(),
+    )
+    loud_b64, quiet_b64 = _mulaw_frames()
+
+    # 1. Owner calls in -> turns live in private:owner.
+    owner_pipe, *_ = _make_sim_pipeline(
+        stt_script=[("my private owner note for today", "english")],
+        owner_number="+15550100001",
+        reply_text="Noted privately.",
+    )
+    app1 = create_face_app(pipeline=owner_pipe, twilio_auth_token=AUTH_TOKEN)
+    with TestClient(app1, base_url="http://app.example.test") as client:
+        with client.websocket_connect("/twilio/media-stream") as ws:
+            ws.send_json(
+                {
+                    "event": "start",
+                    "start": {
+                        "streamSid": "MZ_OWNER",
+                        "customParameters": {"From": "+15550100001", "CallSid": "CA_OWNER"},
+                    },
+                }
+            )
+            assert ws.receive_json()["event"] == "media"
+            ws.send_json({"event": "barge_in"})
+            assert ws.receive_json()["event"] == "clear"
+            _send_utterance(ws, loud_b64, quiet_b64, loud_frames=80, quiet_frames=52)
+            assert ws.receive_json()["event"] == "media"
+            ws.send_json({"event": "stop"})
+
+    # 2. Unknown caller speaks French -> provisional person record + shared:owner:phone:... scope.
+    caller_pipe, *_ = _make_sim_pipeline(
+        stt_script=[("bonjour je veux laisser un message", "french")],
+        owner_number="+15550100001",
+        reply_text="Merci.",
+    )
+    app2 = create_face_app(pipeline=caller_pipe, twilio_auth_token=AUTH_TOKEN)
+    with TestClient(app2, base_url="http://app.example.test") as client:
+        with client.websocket_connect("/twilio/media-stream") as ws:
+            ws.send_json(
+                {
+                    "event": "start",
+                    "start": {
+                        "streamSid": "MZ_CALLER",
+                        "customParameters": {"From": "+15550109999", "CallSid": "CA_CALLER"},
+                    },
+                }
+            )
+            assert ws.receive_json()["event"] == "media"
+            ws.send_json({"event": "barge_in"})
+            assert ws.receive_json()["event"] == "clear"
+            _send_utterance(ws, loud_b64, quiet_b64, loud_frames=80, quiet_frames=52)
+            assert ws.receive_json()["event"] == "media"
+            ws.send_json({"event": "stop"})
+
+    db = FaceDB(memory_dir=tmp_path)
+    caller_id = "phone_15550109999"
+    caller_rec = db.get_person(caller_id)
+    assert caller_rec is not None
+    assert caller_rec["claim_status"] == "provisional"
+    assert caller_rec["preferred_language"] == "french"
+
+    owner_scope = private_scope_id("owner")
+    shared_scope = shared_scope_id("owner", caller_id)
+    assert len(db.list_scoped_turns(owner_scope, viewer_person_id="owner")) == 2
+    assert len(db.list_scoped_turns(shared_scope, viewer_person_id="owner")) == 2
+    assert len(db.list_scoped_turns(shared_scope, viewer_person_id=caller_id)) == 2
+
+    # Data absence by construction: caller cannot read private:owner, third party cannot read shared scope.
+    with pytest.raises(PermissionError):
+        db.list_scoped_turns(owner_scope, viewer_person_id=caller_id)
+    with pytest.raises(PermissionError):
+        db.list_scoped_turns(shared_scope, viewer_person_id="phone_15550108888")
