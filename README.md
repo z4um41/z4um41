@@ -78,7 +78,7 @@ Start the complete local stack (PostgreSQL + pgvector, idempotent bootstrap, Syn
 docker compose up --build
 ```
 
-- **Owner Console UI**: `http://localhost:8000/` (authenticate with Bearer token generated in `.zaum-data/credentials/owner-token`)
+- **Owner Console UI**: `http://localhost:8000/`. Paste the token from `.zaum-data/credentials/owner-token` into the sign-in page. API clients send the same token as `Authorization: Bearer`.
 - **Voice & Chat Face UI**: `http://localhost:8090/` (speaks first on WebSocket connect; supports browser audio/text + Twilio `/twilio/voice` & `/twilio/sms`)
 - **Matrix Homeserver**: `http://localhost:8008`
 

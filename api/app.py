@@ -67,13 +67,17 @@ async def lifespan(app):
         pairs = await app.state.beings.pairs()
         owner_token = (credentials / 'owner-token').read_text().strip() if owner_auth_mode == 'bearer_token' else None
         app.state.sso = sso.OwnerSSO.from_env(origin=config['origin'], fallback_email=config.get('owner_login', ''))
+        # Without Google sign-in, a browser signs in by pasting the owner token once.
+        app.state.token_signin = (sso.TokenSignIn(owner_login=config['owner_login'], origin=config['origin'])
+                                  if app.state.sso is None and owner_auth_mode == 'bearer_token' else None)
+        browser_session = app.state.sso or app.state.token_signin
         app.state.auth = Authentication(matrix_http=http, tailscale_http=tail if owner_auth_mode == 'tailscale' else None,
             homeserver=config['homeserver'], insides=app.state.beings, owner_login=config['owner_login'],
             owner_nodes=config.get('owner_nodes', ()), hs_token=(credentials / 'hs-token').read_text().strip(),
             timeout_s=config['identity_timeout_s'],
             allow_insecure_local_homeserver=bool(config.get('allow_insecure_local_homeserver', False)),
             owner_auth_mode=owner_auth_mode, owner_token=owner_token,
-            session_verifier=(app.state.sso.verify_request_cookies if app.state.sso is not None else None))
+            session_verifier=(browser_session.verify_request_cookies if browser_session is not None else None))
         app.state.http = http
         dialogue_settings = pair_dialogue.Settings.model_validate({**config['dialogue'], 'pairs': pairs})
         if any(pair.indexer != runtime_config.installation()['memory']['matrix_id']
@@ -139,15 +143,16 @@ def create_app(*, startup=lifespan):
             origin = app.state.origin
             if request.headers.get('host') != urlsplit(origin).netloc:
                 raise Failure(400, 'host', 'Request Host does not match this API')
-            public_sso_paths = ('/auth/login', '/auth/callback', '/auth/logout', '/privacy', '/terms', '/sms-opt-in')
+            public_sso_paths = ('/auth/login', '/auth/callback', '/auth/logout', '/auth/token', '/privacy', '/terms', '/sms-opt-in')
             accept_html = 'text/html' in (request.headers.get('accept') or '').lower()
-            sso_enabled = getattr(app.state, 'sso', None) is not None
+            sso_enabled = (getattr(app.state, 'sso', None) is not None
+                           or getattr(app.state, 'token_signin', None) is not None)
             if request.url.path == '/healthz' or request.url.path in public_sso_paths:
-                if (request.url.path == '/auth/logout' and request.method not in ('GET', 'HEAD', 'OPTIONS')
+                if (request.url.path in ('/auth/logout', '/auth/token') and request.method not in ('GET', 'HEAD', 'OPTIONS')
                         and request.headers.get('origin') not in (None, origin)):
                     raise Failure(403, 'origin', 'Owner mutation has a foreign browser origin', cause='no_grant')
             elif request.url.path == '/' and request.method == 'GET' and sso_enabled and accept_html:
-                # Let owner_console_html render the Google Sign-In page on unauthenticated HTML visits.
+                # Let owner_console_html render the sign-in page on unauthenticated HTML visits.
                 pass
             else:
                 request.state.principal = await app.state.auth.authenticate(request)
@@ -554,6 +559,38 @@ def create_app(*, startup=lifespan):
         )
         return resp
 
+    @app.post('/auth/token', response_class=HTMLResponse)
+    async def owner_token_sign_in(request: Request):
+        """Exchange the owner token, pasted into the sign-in page, for a browser session cookie."""
+        signin = getattr(app.state, 'token_signin', None)
+        if signin is None:
+            raise Failure(404, 'token-sign-in', 'Token sign-in is not enabled on this installation')
+        from urllib.parse import parse_qs
+        raw = await request.body()
+        if len(raw) > 4096:
+            raise Failure(413, 'token-sign-in', 'Sign-in request is too large')
+        try:
+            supplied = parse_qs(raw.decode('ascii')).get('token', [''])[0].strip()
+        except UnicodeDecodeError:
+            supplied = ''
+        # compare_digest accepts only ASCII text; a percent-encoded byte can decode to anything.
+        if not supplied or not supplied.isascii() or not secrets.compare_digest(supplied, app.state.auth.owner_token):
+            event('token-sign-in', status=401)
+            return sso.render_token_login_html(error='That token is not the owner token.', status_code=401)
+        from starlette.responses import RedirectResponse
+        resp = RedirectResponse(url='/', status_code=303)
+        resp.headers['Cache-Control'] = 'no-store'
+        resp.set_cookie(
+            sso.SESSION_COOKIE,
+            signin.mint_session_cookie(),
+            max_age=sso.SESSION_TTL_S,
+            httponly=True,
+            secure=signin.origin.startswith('https://'),
+            samesite='lax',
+            path='/',
+        )
+        return resp
+
     @app.post('/auth/logout')
     async def owner_sso_logout():
         from starlette.responses import JSONResponse
@@ -571,6 +608,8 @@ def create_app(*, startup=lifespan):
             accept = (request.headers.get('accept') or '').lower()
             if getattr(app.state, 'sso', None) is not None and 'text/html' in accept:
                 return sso.render_login_html()
+            if getattr(app.state, 'token_signin', None) is not None and 'text/html' in accept:
+                return sso.render_token_login_html()
             raise
         snap = await ui.console_snapshot(
             app.state.pool,
@@ -1154,7 +1193,7 @@ def create_app(*, startup=lifespan):
                 if not isinstance(operation, dict):
                     continue
                 operation['x-owner-authentication'] = 'Direct tailnet socket peer verified by tailscaled; approved owner devices only. No identity header is accepted.'
-                operation['security'] = ([] if path in ('/healthz', '/auth/login', '/auth/callback', '/auth/logout', '/privacy', '/terms', '/sms-opt-in') else
+                operation['security'] = ([] if path in ('/healthz', '/auth/login', '/auth/callback', '/auth/logout', '/auth/token', '/privacy', '/terms', '/sms-opt-in') else
                     [{'OutsideSVID': []}] if path in ('/v1/identity', '/v1/dialogue/events', '/v1/outside/action-requests', '/v1/outside/actions') or path.startswith('/v1/credentials/') or (path == '/v1/dialogue' and operation is operations.get('post')) or (path == '/v1/credentials' and operation is operations.get('put')) else
                     [{'MatrixToken': []}, {'OutsideSVID': []}] if path == '/v1/dialogue' or path.startswith('/v1/model-calls') else
                     [{'MatrixToken': []}] if path.startswith(('/v1/model-calls', '/v1/memory/', '/v1/tools/', '/v1/inside-store/')) or path in ('/v1/funding/spend', '/v1/context') else
