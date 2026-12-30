@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import json
 from pathlib import Path
 import sqlite3
@@ -93,6 +95,36 @@ def parse_op_ref(ref: str) -> tuple[str, str, str]:
     if not vault or not item or not field:
         raise VaultError("Invalid 1Password reference: empty path segment")
     return vault, item, field
+
+
+def parse_bw_ref(ref: str) -> tuple[str, str, str]:
+    """Parse a `bw://<folder>/<item>/<field>` reference into `(folder, item, field)`."""
+    raw = (ref or "").strip()
+    if not raw.startswith("bw://"):
+        raise VaultError("Invalid Bitwarden reference: must start with 'bw://'")
+    parts = [p for p in raw[len("bw://") :].split("/") if p]
+    if len(parts) < 3:
+        raise VaultError(
+            "Invalid Bitwarden reference: expected 'bw://<folder>/<item>/<field>'"
+        )
+    folder = parts[0].strip()
+    item = parts[1].strip()
+    field = "/".join(parts[2:]).strip()
+    if not folder or not item or not field:
+        raise VaultError("Invalid Bitwarden reference: empty path segment")
+    return folder, item, field
+
+
+def parse_vault_ref(ref: str) -> tuple[str, str, str, str]:
+    """Parse either an `op://` or `bw://` reference into `(provider, container, item, field)`."""
+    raw = (ref or "").strip()
+    if raw.startswith("op://"):
+        c, i, f = parse_op_ref(raw)
+        return "1password", c, i, f
+    if raw.startswith("bw://"):
+        c, i, f = parse_bw_ref(raw)
+        return "bitwarden", c, i, f
+    raise VaultError("Unsupported vault reference scheme (expected 'op://' or 'bw://')")
 
 
 def redact_secrets(text: str, secrets: Iterable[str]) -> str:
@@ -378,7 +410,7 @@ class VaultGrantStore:
             raise VaultError("connector_id, item_ref, and granted_by are required")
         if not allowed:
             raise VaultError("allowed_actions must be non-empty")
-        parse_op_ref(ref)
+        parse_vault_ref(ref)
         grant_id = f"vg_{uuid.uuid4().hex[:16]}"
         created_at = _utc_now_iso()
         with self._connect() as conn:
@@ -581,3 +613,283 @@ class VaultGrantStore:
             reason="ok",
         )
         return secret
+
+
+class BitwardenVaultBroker:
+    """Bitwarden / Vaultwarden REST API adapter implementing `VaultBroker`."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        token: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout_s: float = 15.0,
+    ) -> None:
+        cleaned_url = (base_url or "").strip().rstrip("/")
+        cleaned_token = (token or "").strip()
+        if not cleaned_url:
+            raise ValueError("BitwardenVaultBroker requires base_url")
+        if not cleaned_token:
+            raise ValueError("BitwardenVaultBroker requires token")
+        self._base_url = cleaned_url
+        self._token = cleaned_token
+        self._transport = transport
+        self._timeout_s = timeout_s
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self._token}",
+            "Accept": "application/json",
+        }
+
+    async def _get_json(self, path: str) -> Any:
+        url = f"{self._base_url}{path}"
+        try:
+            async with httpx.AsyncClient(
+                transport=self._transport, timeout=self._timeout_s
+            ) as client:
+                resp = await client.get(url, headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise VaultError(
+                redact_secrets(
+                    f"Bitwarden request failed ({type(exc).__name__})",
+                    (self._token,),
+                )
+            ) from None
+        if resp.status_code >= 400:
+            raise VaultError(f"Bitwarden returned HTTP {resp.status_code}")
+        try:
+            return resp.json()
+        except ValueError:
+            raise VaultError("Bitwarden returned invalid JSON") from None
+
+    async def list_items(self, vault_id: str) -> list[VaultItemRef]:
+        folder_id = (vault_id or "").strip() or "default"
+        payload = await self._get_json("/list/object/items")
+        raw_items = (
+            payload.get("data", {}).get("data")
+            if isinstance(payload, dict) and isinstance(payload.get("data"), dict)
+            else payload
+        )
+        if not isinstance(raw_items, list):
+            raise VaultError("Bitwarden items response must be a list")
+        refs: list[VaultItemRef] = []
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                continue
+            item_id = str(entry.get("id") or "").strip()
+            title = str(entry.get("name") or item_id).strip()
+            item_folder = str(entry.get("folderId") or folder_id).strip()
+            if vault_id and vault_id != "default" and item_folder != vault_id:
+                continue
+            if not item_id:
+                continue
+            refs.append(
+                VaultItemRef(
+                    provider="bitwarden",
+                    ref=f"bw://{item_folder}/{item_id}/password",
+                    vault_id=item_folder,
+                    item_id=item_id,
+                    label=title,
+                    category=str(entry.get("type") or ""),
+                )
+            )
+        return refs
+
+    async def resolve_secret(
+        self,
+        grant: VaultGrant,
+        *,
+        requested_ref: str,
+        action: str,
+        owner_approved: bool,
+    ) -> SecretValue:
+        verify_grant(
+            grant,
+            requested_ref=requested_ref,
+            action=action,
+            owner_approved=owner_approved,
+        )
+        _folder_id, item_id, field_name = parse_bw_ref(requested_ref)
+        payload = await self._get_json(f"/object/item/{quote(item_id, safe='')}")
+        item = (
+            payload.get("data")
+            if isinstance(payload, dict) and isinstance(payload.get("data"), dict)
+            else payload
+        )
+        if not isinstance(item, dict):
+            raise VaultError("Bitwarden item response must be an object")
+        target = field_name.lower()
+        login = item.get("login")
+        if isinstance(login, dict) and target in ("password", "username", "totp"):
+            val = str(login.get(target) or "")
+            if not val:
+                raise VaultError(f"Bitwarden field '{field_name}' is empty")
+            return SecretValue(val)
+        fields = item.get("fields")
+        if isinstance(fields, list):
+            for entry in fields:
+                if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("name") or "").strip().lower() == target:
+                    val = str(entry.get("value") or "")
+                    if not val:
+                        raise VaultError(f"Bitwarden field '{field_name}' is empty")
+                    return SecretValue(val)
+        raise VaultError(f"Bitwarden field '{field_name}' not found on item")
+
+
+@dataclass(frozen=True)
+class ReceiptRecord:
+    """Immutable timestamped receipt metadata (SHA-256 digest only — never raw secrets)."""
+
+    receipt_id: str
+    grant_id: str
+    connector_id: str
+    item_ref: str
+    action: str
+    sha256_hex: str
+    byte_length: int
+    media_type: str
+    recorded_at: str
+    source_label: str = ""
+
+
+class ReceiptArchiveStore:
+    """Append-only SQLite ledger of timestamped SHA-256 digests for fetched artifacts."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS vault_receipts (
+                    receipt_id TEXT PRIMARY KEY,
+                    grant_id TEXT NOT NULL,
+                    connector_id TEXT NOT NULL,
+                    item_ref TEXT NOT NULL,
+                    action TEXT NOT NULL,
+                    sha256_hex TEXT NOT NULL,
+                    byte_length INTEGER NOT NULL,
+                    media_type TEXT NOT NULL,
+                    recorded_at TEXT NOT NULL,
+                    source_label TEXT NOT NULL DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_vault_receipts_connector
+                    ON vault_receipts (connector_id, recorded_at);
+                """
+            )
+
+    @staticmethod
+    def _row_to_receipt(row: sqlite3.Row) -> ReceiptRecord:
+        return ReceiptRecord(
+            receipt_id=str(row["receipt_id"]),
+            grant_id=str(row["grant_id"]),
+            connector_id=str(row["connector_id"]),
+            item_ref=str(row["item_ref"]),
+            action=str(row["action"]),
+            sha256_hex=str(row["sha256_hex"]),
+            byte_length=int(row["byte_length"]),
+            media_type=str(row["media_type"]),
+            recorded_at=str(row["recorded_at"]),
+            source_label=str(row["source_label"]),
+        )
+
+    def record_receipt(
+        self,
+        *,
+        grant_id: str,
+        connector_id: str,
+        item_ref: str,
+        action: str,
+        content_bytes: bytes,
+        media_type: str = "application/octet-stream",
+        source_label: str = "",
+    ) -> ReceiptRecord:
+        digest = hashlib.sha256(content_bytes).hexdigest()
+        receipt = ReceiptRecord(
+            receipt_id=f"rcpt_{uuid.uuid4().hex[:16]}",
+            grant_id=(grant_id or "").strip(),
+            connector_id=(connector_id or "").strip(),
+            item_ref=(item_ref or "").strip(),
+            action=(action or "").strip(),
+            sha256_hex=digest,
+            byte_length=len(content_bytes),
+            media_type=(media_type or "application/octet-stream").strip(),
+            recorded_at=_utc_now_iso(),
+            source_label=(source_label or "").strip(),
+        )
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO vault_receipts (
+                    receipt_id, grant_id, connector_id, item_ref, action,
+                    sha256_hex, byte_length, media_type, recorded_at, source_label
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    receipt.receipt_id,
+                    receipt.grant_id,
+                    receipt.connector_id,
+                    receipt.item_ref,
+                    receipt.action,
+                    receipt.sha256_hex,
+                    receipt.byte_length,
+                    receipt.media_type,
+                    receipt.recorded_at,
+                    receipt.source_label,
+                ),
+            )
+        return receipt
+
+    def get_receipt(self, receipt_id: str) -> ReceiptRecord | None:
+        rid = (receipt_id or "").strip()
+        if not rid:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM vault_receipts WHERE receipt_id = ?", (rid,)
+            ).fetchone()
+        return self._row_to_receipt(row) if row is not None else None
+
+    def verify_receipt(self, receipt_id: str, content_bytes: bytes) -> bool:
+        """Verify in constant time that `content_bytes` matches the anchored SHA-256 digest."""
+        record = self.get_receipt(receipt_id)
+        if record is None:
+            return False
+        actual = hashlib.sha256(content_bytes).hexdigest()
+        return hmac.compare_digest(record.sha256_hex, actual)
+
+    def list_receipts(
+        self,
+        *,
+        connector_id: str | None = None,
+        grant_id: str | None = None,
+        limit: int = 100,
+    ) -> list[ReceiptRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if connector_id is not None:
+            clauses.append("connector_id = ?")
+            params.append(connector_id.strip())
+        if grant_id is not None:
+            clauses.append("grant_id = ?")
+            params.append(grant_id.strip())
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 500)))
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM vault_receipts {where} ORDER BY recorded_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+        return [self._row_to_receipt(r) for r in rows]

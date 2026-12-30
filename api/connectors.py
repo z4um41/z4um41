@@ -157,6 +157,15 @@ CONNECTORS: dict[str, ConnectorSpec] = {
         credential_name="1password-vault",
         provider="1password",
     ),
+    "bitwarden": ConnectorSpec(
+        id="bitwarden",
+        name="Bitwarden / Vaultwarden Vault",
+        description="Self-hoster-friendly scoped credential broker (raw secrets never enter LLM context)",
+        kind="credentials",
+        being="prime",
+        credential_name="bitwarden-vault",
+        provider="bitwarden",
+    ),
     "openrouter": ConnectorSpec(
         id="openrouter",
         name="OpenRouter (OAuth PKCE)",
