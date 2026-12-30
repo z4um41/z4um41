@@ -30,9 +30,22 @@ CREATE TABLE IF NOT EXISTS people (
     person_id TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
     phone_norm TEXT NOT NULL DEFAULT '',
+    claim_status TEXT NOT NULL DEFAULT 'provisional',
+    preferred_language TEXT NOT NULL DEFAULT '',
+    key_binding_id TEXT NOT NULL DEFAULT '',
     meta_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS participant_turns (
+    turn_id TEXT PRIMARY KEY,
+    scope_id TEXT NOT NULL,
+    author_person_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    tool_notes_json TEXT NOT NULL DEFAULT '[]',
+    timestamp TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_participant_turns_scope ON participant_turns (scope_id, timestamp);
 CREATE TABLE IF NOT EXISTS edges (
     edge_id TEXT PRIMARY KEY,
     src_id TEXT NOT NULL,
@@ -88,9 +101,22 @@ CREATE TABLE IF NOT EXISTS people (
     person_id TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
     phone_norm TEXT NOT NULL DEFAULT '',
+    claim_status TEXT NOT NULL DEFAULT 'provisional',
+    preferred_language TEXT NOT NULL DEFAULT '',
+    key_binding_id TEXT NOT NULL DEFAULT '',
     meta_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS participant_turns (
+    turn_id TEXT PRIMARY KEY,
+    scope_id TEXT NOT NULL,
+    author_person_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    text TEXT NOT NULL,
+    tool_notes_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_participant_turns_scope ON participant_turns (scope_id, timestamp);
 CREATE TABLE IF NOT EXISTS edges (
     edge_id TEXT PRIMARY KEY,
     src_id TEXT NOT NULL,
@@ -135,6 +161,41 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+VALID_CLAIM_STATUSES: frozenset[str] = frozenset({"provisional", "claimed", "independent"})
+
+
+def private_scope_id(person_id: str) -> str:
+    """Canonical private memory scope owned strictly by one person."""
+    pid = str(person_id or "").strip()
+    if not pid:
+        raise ValueError("person_id is required")
+    return f"private:{pid}"
+
+
+def shared_scope_id(person_a: str, person_b: str) -> str:
+    """Canonical order-independent co-owned memory scope for two participants."""
+    a = str(person_a or "").strip()
+    b = str(person_b or "").strip()
+    if not a or not b:
+        raise ValueError("both participant IDs are required")
+    first, second = sorted((a, b))
+    return f"shared:{first}:{second}"
+
+
+def scope_allows_viewer(scope_id: str, viewer_person_id: str) -> bool:
+    """Return True iff `viewer_person_id` is authorized to read `scope_id`."""
+    sid = str(scope_id or "").strip()
+    viewer = str(viewer_person_id or "").strip()
+    if not sid or not viewer:
+        return False
+    if sid.startswith("private:"):
+        return sid[len("private:"):] == viewer
+    if sid.startswith("shared:"):
+        parts = sid[len("shared:"):].split(":")
+        return len(parts) == 2 and viewer in parts
+    return False
+
+
 def _resolve_memory_dir(memory_dir: str | Path | None) -> Path:
     return Path(str(memory_dir)) if memory_dir is not None else Path(os.environ.get("ZAUM_FACE_MEMORY_DIR", "/data/face_memory"))
 
@@ -171,6 +232,15 @@ class FaceDB:
     def _ensure_sqlite(self) -> None:
         with self._connect_sqlite() as conn:
             conn.executescript(_SCHEMA_SQLITE)
+            # Idempotent migration for pre-#155 people tables.
+            cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(people)").fetchall()}
+            for col_name, col_def in (
+                ("claim_status", "TEXT NOT NULL DEFAULT 'provisional'"),
+                ("preferred_language", "TEXT NOT NULL DEFAULT ''"),
+                ("key_binding_id", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE people ADD COLUMN {col_name} {col_def}")
             conn.commit()
         self._migrate_legacy_json_sqlite()
 
@@ -470,6 +540,162 @@ class FaceDB:
                             norm,
                         )
         return cleaned
+
+    # --- Person-centric memory & auth continuum (#155 Slice 1) ---
+
+    def upsert_person(
+        self,
+        person_id: str,
+        display_name: str,
+        *,
+        phone_norm: str = "",
+        claim_status: str = "provisional",
+        preferred_language: str = "",
+        key_binding_id: str = "",
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create or update a person record along the provisional -> claimed -> independent continuum."""
+        pid = str(person_id or "").strip()
+        if not pid:
+            raise ValueError("person_id is required")
+        status = str(claim_status or "provisional").strip().lower()
+        if status not in VALID_CLAIM_STATUSES:
+            raise ValueError(f"Unsupported claim_status: {status!r}")
+        now = _now_iso()
+        norm_phone = normalize_phone(phone_norm)
+        lang = str(preferred_language or "").strip()
+        kbid = str(key_binding_id or "").strip()
+        meta_str = json.dumps(meta or {}, sort_keys=True, default=str)
+        self._ensure_sqlite()
+        with self._connect_sqlite() as conn:
+            conn.execute(
+                """INSERT INTO people
+                   (person_id, display_name, phone_norm, claim_status, preferred_language, key_binding_id, meta_json, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(person_id) DO UPDATE SET
+                       display_name = excluded.display_name,
+                       phone_norm = CASE WHEN excluded.phone_norm != '' THEN excluded.phone_norm ELSE people.phone_norm END,
+                       claim_status = excluded.claim_status,
+                       preferred_language = CASE WHEN excluded.preferred_language != '' THEN excluded.preferred_language ELSE people.preferred_language END,
+                       key_binding_id = CASE WHEN excluded.key_binding_id != '' THEN excluded.key_binding_id ELSE people.key_binding_id END,
+                       meta_json = excluded.meta_json,
+                       updated_at = excluded.updated_at""",
+                (pid, str(display_name or pid), norm_phone, status, lang, kbid, meta_str, now),
+            )
+            conn.commit()
+        return self.get_person(pid) or {}
+
+    def get_person(self, person_id: str) -> dict[str, Any] | None:
+        pid = str(person_id or "").strip()
+        if not pid or not self.sqlite_path.is_file():
+            return None
+        with self._connect_sqlite() as conn:
+            row = conn.execute("SELECT * FROM people WHERE person_id = ?", (pid,)).fetchone()
+        if row is None:
+            return None
+        return {
+            "person_id": str(row["person_id"]),
+            "display_name": str(row["display_name"]),
+            "phone_norm": str(row["phone_norm"]),
+            "claim_status": str(row["claim_status"]),
+            "preferred_language": str(row["preferred_language"]),
+            "key_binding_id": str(row["key_binding_id"]),
+            "meta": json.loads(row["meta_json"] or "{}"),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def claim_person(
+        self,
+        person_id: str,
+        *,
+        key_binding_id: str,
+        claim_status: str = "claimed",
+    ) -> dict[str, Any]:
+        """Graduate an existing person record in place without losing history or language."""
+        existing = self.get_person(person_id)
+        if existing is None:
+            raise KeyError(f"Unknown person_id: {person_id}")
+        status = str(claim_status or "claimed").strip().lower()
+        if status not in ("claimed", "independent"):
+            raise ValueError(f"claim_status must be 'claimed' or 'independent', got {status!r}")
+        kbid = str(key_binding_id or "").strip()
+        if not kbid:
+            raise ValueError("key_binding_id is required to claim a person record")
+        return self.upsert_person(
+            existing["person_id"],
+            existing["display_name"],
+            phone_norm=existing["phone_norm"],
+            claim_status=status,
+            preferred_language=existing["preferred_language"],
+            key_binding_id=kbid,
+            meta=existing["meta"],
+        )
+
+    def append_scoped_turn(
+        self,
+        *,
+        turn_id: str,
+        scope_id: str,
+        author_person_id: str,
+        role: str,
+        text: str,
+        tool_notes: list[str] | tuple[str, ...] = (),
+        timestamp: str | None = None,
+    ) -> None:
+        """Persist a turn strictly inside its participant-owned scope."""
+        if not scope_allows_viewer(scope_id, author_person_id):
+            raise PermissionError(f"author {author_person_id!r} is not a participant in scope {scope_id!r}")
+        self._ensure_sqlite()
+        with self._connect_sqlite() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO participant_turns
+                   (turn_id, scope_id, author_person_id, role, text, tool_notes_json, timestamp)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    str(turn_id),
+                    str(scope_id),
+                    str(author_person_id),
+                    str(role),
+                    str(text),
+                    json.dumps(list(tool_notes), ensure_ascii=False),
+                    timestamp or _now_iso(),
+                ),
+            )
+            conn.commit()
+
+    def list_scoped_turns(
+        self,
+        scope_id: str,
+        *,
+        viewer_person_id: str,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Read turns from a scope strictly enforcing participant membership."""
+        if not scope_allows_viewer(scope_id, viewer_person_id):
+            raise PermissionError(f"viewer {viewer_person_id!r} cannot read scope {scope_id!r}")
+        if not self.sqlite_path.is_file():
+            return []
+        with self._connect_sqlite() as conn:
+            rows = conn.execute(
+                """SELECT turn_id, scope_id, author_person_id, role, text, tool_notes_json, timestamp
+                   FROM participant_turns
+                   WHERE scope_id = ?
+                   ORDER BY timestamp ASC, turn_id ASC
+                   LIMIT ?""",
+                (str(scope_id), max(1, int(limit))),
+            ).fetchall()
+        return [
+            {
+                "turn_id": str(r["turn_id"]),
+                "scope_id": str(r["scope_id"]),
+                "author_person_id": str(r["author_person_id"]),
+                "role": str(r["role"]),
+                "text": str(r["text"]),
+                "tool_notes": json.loads(r["tool_notes_json"] or "[]"),
+                "timestamp": str(r["timestamp"]),
+            }
+            for r in rows
+        ]
 
     async def async_close(self) -> None:
         if self._pg_pool is not None:
