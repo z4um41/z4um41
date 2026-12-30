@@ -239,13 +239,23 @@ class OpenAICompatOverlapClassifier:
         model: str | None = None,
         base_url: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
-        timeout_s: float = 1.5,
+        timeout_s: float = 2.5,
     ) -> None:
         self.api_key = api_key.strip()
         self.model = (model or os.environ.get("ZAUM_OVERLAP_MODEL") or DEFAULT_OVERLAP_MODEL).strip()
         self.base_url = (base_url or os.environ.get("ZAUM_OVERLAP_BASE_URL") or DEFAULT_OVERLAP_BASE_URL).strip()
         self._transport = transport
         self._timeout_s = timeout_s
+        self._http: httpx.AsyncClient | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._http is None or self._http.is_closed:
+            self._http = httpx.AsyncClient(
+                transport=self._transport,
+                timeout=self._timeout_s,
+                limits=httpx.Limits(max_keepalive_connections=4, max_connections=8, keepalive_expiry=60.0),
+            )
+        return self._http
 
     @property
     def source(self) -> str:
@@ -279,10 +289,10 @@ class OpenAICompatOverlapClassifier:
             "Authorization": f"Bearer {self.api_key}",
             "content-type": "application/json",
         }
-        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
-            resp = await http.post(self.base_url, headers=headers, json=body)
-            resp.raise_for_status()
-            data = resp.json()
+        http = self._get_client()
+        resp = await http.post(self.base_url, headers=headers, json=body)
+        resp.raise_for_status()
+        data = resp.json()
         raw_content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "{}")
         parsed = json.loads(raw_content)
         action = str(parsed.get("action") or "ignore").strip().lower()
@@ -329,10 +339,10 @@ class OpenAICompatOverlapClassifier:
             "Authorization": f"Bearer {self.api_key}",
             "content-type": "application/json",
         }
-        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout_s) as http:
-            resp = await http.post(self.base_url, headers=headers, json=body)
-            resp.raise_for_status()
-            data = resp.json()
+        http = self._get_client()
+        resp = await http.post(self.base_url, headers=headers, json=body)
+        resp.raise_for_status()
+        data = resp.json()
         raw_content = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "{}")
         parsed = json.loads(raw_content)
         status = str(parsed.get("status") or "complete").strip().lower()

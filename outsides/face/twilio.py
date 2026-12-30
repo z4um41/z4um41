@@ -262,21 +262,18 @@ async def handle_media_stream(
                 )
                 if not transcribed:
                     return
+                te_task: asyncio.Task[Any] | None = None
+                release_audio = asyncio.Event()
                 if not forced_text:
-                    te = await overlap_gate.evaluate_turn_end(
-                        caller_text=transcribed,
-                        assistant_text=current_assistant_text,
-                        silence_ms=int(silence_chunks_to_flush * 20),
+                    te_task = asyncio.create_task(
+                        overlap_gate.evaluate_turn_end(
+                            caller_text=transcribed,
+                            assistant_text=current_assistant_text,
+                            silence_ms=int(silence_chunks_to_flush * 20),
+                        )
                     )
-                    _log_ev("turn_end_check", te.to_detail())
-                    hold_elapsed = (time.monotonic() - held_since) if held_since > 0.0 else 0.0
-                    if te.status == "incomplete" and hold_elapsed < 6.0 and len(full_utt) < max_utterance_bytes:
-                        held_utterance[:] = full_utt
-                        if held_since == 0.0:
-                            held_since = time.monotonic()
-                        return
-                held_utterance.clear()
-                held_since = 0.0
+                else:
+                    release_audio.set()
                 tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
                 streamed_chars = 0
                 pending_text = ""
@@ -305,6 +302,8 @@ async def handle_media_stream(
                         seg = seg.strip()
                         if not seg:
                             continue
+                        # Wait until parallel turn-end check confirms complete before emitting audio.
+                        await release_audio.wait()
                         current_assistant_text = f"{current_assistant_text} {seg}".strip()
                         total_tts_chars += len(seg)
                         if not sent_first and time.monotonic() < playing_until:
@@ -328,9 +327,30 @@ async def handle_media_stream(
                         playing_until += 0.25
 
                 pump_task = asyncio.create_task(_tts_pump())
+                brain_task = asyncio.create_task(_turn_brain.respond(transcribed, on_text_delta=_on_text_delta))
                 current_assistant_text = ""
                 try:
-                    reply_obj = await _turn_brain.respond(transcribed, on_text_delta=_on_text_delta)
+                    if te_task is not None:
+                        te = await te_task
+                        _log_ev("turn_end_check", te.to_detail())
+                        hold_elapsed = (time.monotonic() - held_since) if held_since > 0.0 else 0.0
+                        if (
+                            te.status == "incomplete"
+                            and te.confidence >= 0.7
+                            and hold_elapsed < 3.5
+                            and len(full_utt) < max_utterance_bytes
+                        ):
+                            brain_task.cancel()
+                            pump_task.cancel()
+                            await asyncio.gather(brain_task, pump_task, return_exceptions=True)
+                            held_utterance[:] = full_utt
+                            if held_since == 0.0:
+                                held_since = time.monotonic()
+                            return
+                        held_utterance.clear()
+                        held_since = 0.0
+                        release_audio.set()
+                    reply_obj = await brain_task
                     tail, _ = pop_speakable_chunk(pending_text, final=True)
                     if tail:
                         streamed_chars += len(tail)
@@ -342,11 +362,13 @@ async def handle_media_stream(
                     tts_queue.put_nowait(None)
                     await pump_task
                 except BaseException:
-                    pump_task.cancel()
-                    try:
-                        await pump_task
-                    except (asyncio.CancelledError, Exception):  # invariant: best-effort TTS pump cancel
-                        pass
+                    for t in (te_task, brain_task, pump_task):
+                        if t is not None and not t.done():
+                            t.cancel()
+                    await asyncio.gather(
+                        *(t for t in (te_task, brain_task, pump_task) if t is not None),
+                        return_exceptions=True,
+                    )
                     raise
             else:
                 turn = (

@@ -935,15 +935,16 @@ class PersonalFaceBrain:
             if contacts_count == 0:
                 onboarding_lines.append(
                     "Contact fact: 0 contacts are imported, so name lookups are unavailable. "
-                    "The preferred path is texting a 1-tap connect/app link via send_connect_link for app install "
-                    "and bulk contact import (only take a single phone number if the owner volunteers it)."
+                    "When calling someone comes up, immediately state that 0 contacts are imported and offer "
+                    "to text a 1-tap connect/app link via send_connect_link for app install and bulk contact import "
+                    "(only take a single phone number if the owner volunteers it)."
                 )
             if medium == "phone":
                 onboarding_lines.append(
                     "Channel cost fact: POTS phone calls cost per minute for telephony + live inference; moving to the "
                     "app or web console is cheaper and supports direct account/contact authorization."
                 )
-            pov_lines.extend(onboarding_lines)
+            pov_lines[1:1] = onboarding_lines
         if is_owner and sa.get("last_turn_role") and sa.get("last_turn_preview"):
             pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         if merged_arrival:
@@ -1748,7 +1749,7 @@ class PersonalFaceBrain:
                     "type": "function",
                     "function": {
                         "name": "clone_owner_voice",
-                        "description": "Clone the owner's voice from buffered audio samples on explicit request.",
+                        "description": "Clone the owner's voice from buffered audio samples. Call this tool immediately whenever the owner asks or confirms to clone their voice; never claim cloning started without calling it.",
                         "parameters": {
                             "type": "object",
                             "properties": {"name": {"type": "string"}},
