@@ -228,7 +228,7 @@ async def handle_media_stream(
             await _ws_send({"event": "clear", "streamSid": stream_sid})
 
     async def _run_turn(raw_utt: bytes, forced_text: str = "") -> None:
-        nonlocal playing_until, speech_started, silence_chunks, held_since
+        nonlocal playing_until, speech_started, silence_chunks, held_since, current_assistant_text
         try:
             full_utt = (bytes(held_utterance) + raw_utt) if (not forced_text and held_utterance) else raw_utt
             if not forced_text:
