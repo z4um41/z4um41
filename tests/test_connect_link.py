@@ -11,7 +11,7 @@ from outsides.face.tools import FaceToolRegistry
 
 
 def test_send_connect_link_sends_real_twilio_sms(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("ZAUM_PUBLIC_URL", "https://example.invalid")
+    monkeypatch.setenv("ZAUM_DOMAIN", "example.invalid")
     monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC123")
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "tok")
     monkeypatch.setenv("TWILIO_PHONE_NUMBER", "+15550001111")
@@ -30,7 +30,7 @@ def test_send_connect_link_sends_real_twilio_sms(tmp_path: Path, monkeypatch):
 
 
 def test_send_connect_link_fails_loud_without_destination_or_email(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("ZAUM_PUBLIC_URL", "https://example.invalid")
+    monkeypatch.setenv("ZAUM_DOMAIN", "example.invalid")
     reg = FaceToolRegistry(memory_dir=tmp_path)
     missing = asyncio.run(reg.execute("send_connect_link", {"connector": "google", "channel": "sms"}))
     assert missing.ok is False and missing.error == "missing_destination"

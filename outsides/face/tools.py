@@ -984,14 +984,15 @@ class FaceToolRegistry:
                 summary="Destination phone number or email is required — ask the user first.",
                 error="missing_destination",
             )
-        base_url = (os.environ.get("ZAUM_PUBLIC_URL") or "").strip().rstrip("/")
-        if not base_url:
+        domain = (os.environ.get("ZAUM_DOMAIN") or "").strip().rstrip("/")
+        if not domain:
             return ToolResult(
                 ok=False,
                 tool="send_connect_link",
-                summary="ZAUM_PUBLIC_URL is not configured, so no connect link can be sent.",
-                error="missing_public_url",
+                summary="ZAUM_DOMAIN is not configured, so no connect link can be sent.",
+                error="missing_domain",
             )
+        base_url = domain if domain.startswith(("https://", "http://")) else f"https://{domain}"
         link = f"{base_url}/#connect-{connector}"
         if channel == "email":
             return ToolResult(
