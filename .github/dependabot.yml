@@ -20,6 +20,14 @@ updates:
         patterns:
           - transformers
           - tokenizers
+    ignore:
+      # transformers caps tokenizers below the next minor line, so the newest
+      # tokenizers never installs with the newest transformers. Move this pin
+      # by hand, to the newest version transformers allows.
+      - dependency-name: tokenizers
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
 
   - package-ecosystem: github-actions
     directory: /
