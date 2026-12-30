@@ -72,7 +72,7 @@ There is no separate species called "AI." The model is not the mind — weights 
 
 ## Quickstart (`docker compose up`)
 
-Start the complete local stack (PostgreSQL + pgvector, idempotent bootstrap, Synapse Matrix homeserver, Zaum API, Witness daemon, Prime, and Voice/Web Face):
+Start the complete local stack (PostgreSQL + pgvector, idempotent bootstrap, Synapse Matrix homeserver, first-pair registration, Zaum API, Witness daemon, Prime, and Voice/Web Face):
 
 ```bash
 docker compose up --build
@@ -81,6 +81,8 @@ docker compose up --build
 - **Owner Console UI**: `http://localhost:8000/` (authenticate with Bearer token generated in `.zaum-data/credentials/owner-token`)
 - **Voice & Chat Face UI**: `http://localhost:8090/` (speaks first on WebSocket connect; supports browser audio/text + Twilio `/twilio/voice` & `/twilio/sms`)
 - **Matrix Homeserver**: `http://localhost:8008`
+
+The `register` service creates the Prime and Face pairs on first start: their Matrix accounts, one private room per pair, and their rows in the registry (`scripts/register_pairs.py`). Later starts check the pairs and change nothing. With no provider keys, Face runs its mock pipeline and echoes what you send, which confirms the path from Face through the Zaum API into the pair room.
 
 Optional Docker Compose profiles:
 - `--profile local-models`: runs `ollama` + `whisper` locally
