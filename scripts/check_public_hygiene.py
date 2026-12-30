@@ -13,6 +13,7 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("github_pat", re.compile(r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,})\b")),
     ("huggingface_token", re.compile(r"\bhf_[A-Za-z0-9]{24,}\b")),
     ("private_key_block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+    ("us_phone_number", re.compile(r"(?<!\d)(?:\+1(?!(?:555|800|888|877|866|855|844|833|999|000))[2-9]\d{2}(?!555)[2-9]\d{6}|\((?!(?:555|800|888|877|866|855|844|833|999|000))[2-9]\d{2}\)\s*(?!555)[2-9]\d{2}-\d{4})(?!\d)")),
 )
 
 SKIP_SUFFIXES = frozenset({
