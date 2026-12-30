@@ -157,11 +157,12 @@ def test_elevenlabs_ws_voice_and_twilio_media_stream_ulaw():
             assert greet["streamSid"] == "MZ-EL-1"
             assert base64.b64decode(greet["media"]["payload"]) == fake_ulaw
 
-            for _ in range(5):
-                tws.send_json({"event": "media", "media": {"payload": loud_b64}})
+            tws.send_json({"event": "barge_in"})
             clear = tws.receive_json()
             assert clear["event"] == "clear"
-            for _ in range(46):
+            for _ in range(12):
+                tws.send_json({"event": "media", "media": {"payload": loud_b64}})
+            for _ in range(52):
                 tws.send_json({"event": "media", "media": {"payload": quiet_b64}})
             out = tws.receive_json()
             assert out["event"] == "media"
