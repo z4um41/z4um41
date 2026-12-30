@@ -919,6 +919,31 @@ class PersonalFaceBrain:
         ]
         if medium == "phone":
             pov_lines.append("Channel fact: this reply is converted directly to speech over a phone call; there is no screen for markdown or bullet lists, and listeners hear every word linearly.")
+        if is_owner:
+            contacts_list = getattr(self.tools, "contacts", None) or []
+            contacts_count = len(contacts_list) if isinstance(contacts_list, list) else 0
+            pending_onboarding: list[str] = []
+            if contacts_count == 0:
+                pending_onboarding.append("contacts_import (0 contacts saved — cannot look up anyone by name yet)")
+            for req_conn in ("app_install", "google_contacts", "apple_contacts", "email", "calendar", "vault_archive"):
+                if prefs.get(req_conn) not in ("connected", "declined"):
+                    pending_onboarding.append(req_conn)
+            onboarding_lines = [
+                f"Onboarding status (live facts): contacts_saved={contacts_count}.",
+                "Not yet onboarded: " + (", ".join(pending_onboarding) if pending_onboarding else "none") + ".",
+            ]
+            if contacts_count == 0:
+                onboarding_lines.append(
+                    "Contact fact: 0 contacts are imported, so name lookups are unavailable. "
+                    "The preferred path is texting a 1-tap connect/app link via send_connect_link for app install "
+                    "and bulk contact import (only take a single phone number if the owner volunteers it)."
+                )
+            if medium == "phone":
+                onboarding_lines.append(
+                    "Channel cost fact: POTS phone calls cost per minute for telephony + live inference; moving to the "
+                    "app or web console is cheaper and supports direct account/contact authorization."
+                )
+            pov_lines.extend(onboarding_lines)
         if is_owner and sa.get("last_turn_role") and sa.get("last_turn_preview"):
             pov_lines.append(f"Latest turn ({sa['last_turn_role']}): \"{sa['last_turn_preview']}\"")
         if merged_arrival:

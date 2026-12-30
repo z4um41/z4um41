@@ -26,7 +26,7 @@ log = logging.getLogger("zaum.face.overlap_gate")
 OverlapAction = Literal["ignore", "shush", "interrupt"]
 VALID_ACTIONS: frozenset[str] = frozenset({"ignore", "shush", "interrupt"})
 
-DEFAULT_OVERLAP_MODEL = "gpt-4.1-nano"
+DEFAULT_OVERLAP_MODEL = "gpt-4o-mini"
 DEFAULT_OVERLAP_BASE_URL = "https://api.openai.com/v1/chat/completions"
 
 _OVERLAP_SYSTEM_PROMPT = (
