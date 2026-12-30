@@ -270,6 +270,7 @@ class BrainReply:
     recalled: tuple[str, ...] = ()
     facts_extracted: tuple[dict[str, str], ...] = ()
     meta: dict[str, Any] = field(default_factory=dict)
+    tool_notes: tuple[str, ...] = ()
 
 
 def detect_configured_provider(
@@ -2457,6 +2458,7 @@ class PersonalFaceBrain:
             rung=rung,
             recalled=tuple(recalled),
             facts_extracted=tuple(added_facts),
+            tool_notes=tool_notes,
             meta={
                 "provider": used_provider,
                 "model": used_model,
