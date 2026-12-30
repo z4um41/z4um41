@@ -25,8 +25,57 @@ def test_send_connect_link_sends_real_twilio_sms(tmp_path: Path, monkeypatch):
     res = asyncio.run(reg.execute("send_connect_link", {"connector": "google", "channel": "sms", "destination": "+15552223333"}))
     assert res.ok is True
     assert res.data["message_sid"] == "SM-TEST-1"
+    assert res.data["delivery_confirmed"] is False
+    assert "queued" in res.summary
     assert len(seen) == 1
     assert "Messages.json" in str(seen[0].url)
+    assert "StatusCallback=" in seen[0].content.decode("utf-8")
+
+
+def test_twilio_sms_status_callback_records_delivery_failure(tmp_path: Path, monkeypatch):
+    from urllib.parse import urlencode
+    from fastapi.testclient import TestClient
+    from outsides.face import compute_twilio_signature, create_face_app
+    from outsides.face.db import FaceDB
+
+    monkeypatch.setenv("ZAUM_FACE_MEMORY_DIR", str(tmp_path))
+    auth_token = "test-sms-status-tok"
+    app = create_face_app(twilio_auth_token=auth_token)
+    url = "https://app.example.test/twilio/sms-status"
+    params = {
+        "MessageSid": "SM-STATUS-1",
+        "MessageStatus": "undelivered",
+        "ErrorCode": "30034",
+    }
+    sig = compute_twilio_signature(url, params, auth_token)
+    with TestClient(app, base_url="http://app.example.test") as tc:
+        resp = tc.post(
+            "/twilio/sms-status",
+            content=urlencode(params),
+            headers={
+                "Host": "app.example.test",
+                "X-Forwarded-Proto": "https",
+                "X-Twilio-Signature": sig,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+        )
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "undelivered"
+    events = FaceDB(memory_dir=tmp_path).list_call_events("SM-STATUS-1")
+    assert len(events) == 1
+    assert events[0]["event_type"] == "sms_status"
+    assert events[0]["detail"]["message_status"] == "undelivered"
+    assert events[0]["detail"]["error_code"] == "30034"
+
+
+def test_console_ui_escapes_toggle_experiment_and_activates_connect_tab():
+    from api.ui import render_console_html
+
+    resp = render_console_html() if callable(render_console_html) else None
+    assert resp is not None
+    html = resp.body.decode("utf-8")
+    assert "toggleExperiment(\\'" in html
+    assert "activatePendingConnectTab" in html
 
 
 def test_send_connect_link_fails_loud_without_destination_or_email(tmp_path: Path, monkeypatch):
