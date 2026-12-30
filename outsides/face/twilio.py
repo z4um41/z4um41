@@ -282,10 +282,16 @@ async def handle_media_stream(
                         speaker_res.status,
                         speaker_res.similarity,
                     )
+            else:
+                speaker_res = None
             wav_bytes = mulaw_to_wav(full_utt) if full_utt else b""
             _turn_brain = getattr(pipeline, "brain", None)
-            if _turn_brain is not None:
-                _turn_brain.last_arrival_context = dict(call_metadata or {"From": caller_number or ""})
+            per_call_meta = dict(call_metadata or {"From": caller_number or ""})
+            per_call_auth = (
+                _turn_brain._resolve_turn_auth_level(per_call_meta)
+                if (_turn_brain is not None and hasattr(_turn_brain, "_resolve_turn_auth_level"))
+                else "unknown"
+            )
             if (
                 is_elevenlabs
                 and hasattr(pipeline, "stream_synthesize")
@@ -294,7 +300,13 @@ async def handle_media_stream(
             ):
                 from outsides.face.brain import transcribe_audio_openai
 
-                if not forced_text and hasattr(pipeline, "record_owner_audio_sample"):
+                # Only buffer voice samples from verified owner calls with no speaker change (#157).
+                if (
+                    not forced_text
+                    and per_call_auth == "owner_verified"
+                    and (speaker_res is None or not speaker_res.speaker_changed)
+                    and hasattr(pipeline, "record_owner_audio_sample")
+                ):
                     pipeline.record_owner_audio_sample(wav_bytes, mime_type="audio/wav")
                 transcribed = forced_text or await transcribe_audio_openai(
                     wav_bytes,
@@ -399,7 +411,12 @@ async def handle_media_stream(
 
                 pump_task = asyncio.create_task(_tts_pump())
                 brain_task = asyncio.create_task(
-                    _turn_brain.respond(transcribed, on_text_delta=_on_text_delta, commit_gate=release_audio)
+                    _turn_brain.respond(
+                        transcribed,
+                        on_text_delta=_on_text_delta,
+                        commit_gate=release_audio,
+                        call_metadata=per_call_meta,
+                    )
                 )
                 current_assistant_text = ""
                 try:
