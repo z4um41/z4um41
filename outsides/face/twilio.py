@@ -244,13 +244,15 @@ async def handle_media_stream(
     active_responder: asyncio.Task[None] | None = None
     bg_tasks: set[asyncio.Task[None]] = set()
     presence_cue_seq = 0
+    turn_gen = 0
 
     async def _ws_send(payload: dict[str, Any]) -> None:
         async with send_lock:
             await websocket.send_json(payload)
 
     async def _cancel_responder(*, send_clear: bool = True) -> None:
-        nonlocal active_responder, playing_until
+        nonlocal active_responder, playing_until, turn_gen
+        turn_gen += 1
         task = active_responder
         active_responder = None
         if task is not None and not task.done():
@@ -267,7 +269,7 @@ async def handle_media_stream(
             _log_ev("barge_in_clear")
             await _ws_send({"event": "clear", "streamSid": stream_sid})
 
-    async def _run_turn(raw_utt: bytes, forced_text: str = "") -> None:
+    async def _run_turn(raw_utt: bytes, forced_text: str = "", *, gen: int = 0) -> None:
         nonlocal playing_until, speech_started, silence_chunks, held_since, current_assistant_text
         try:
             full_utt = (bytes(held_utterance) + raw_utt) if (not forced_text and held_utterance) else raw_utt
@@ -344,6 +346,8 @@ async def handle_media_stream(
                             continue
                         # Wait until parallel turn-end check confirms complete before emitting audio.
                         await release_audio.wait()
+                        if gen != turn_gen or speech_started:
+                            return
                         current_assistant_text = f"{current_assistant_text} {seg}".strip()
                         total_tts_chars += len(seg)
                         if not sent_first and time.monotonic() < playing_until:
@@ -351,9 +355,13 @@ async def handle_media_stream(
                             playing_until = 0.0
                         playing_until = max(playing_until, time.monotonic())
                         async for chunk, _ in pipeline.stream_synthesize(seg, output_format="ulaw_8000"):
+                            if gen != turn_gen:
+                                return
                             if not chunk:
                                 continue
                             if not sent_first:
+                                if speech_started or gen != turn_gen:
+                                    return
                                 sent_first = True
                                 if cue_task is not None and not cue_task.done():
                                     cue_task.cancel()
@@ -373,7 +381,7 @@ async def handle_media_stream(
                 async def _maybe_send_presence_cue() -> None:
                     nonlocal playing_until, presence_cue_seq
                     await asyncio.sleep(0.38)
-                    if sent_first or not stream_sid:
+                    if gen != turn_gen or speech_started or sent_first or not stream_sid:
                         return
                     vid = str(getattr(pipeline, "voice_id", "") or "").strip()
                     cue = get_cached_presence_cue(vid, presence_cue_seq)
@@ -390,11 +398,18 @@ async def handle_media_stream(
                     })
 
                 pump_task = asyncio.create_task(_tts_pump())
-                brain_task = asyncio.create_task(_turn_brain.respond(transcribed, on_text_delta=_on_text_delta))
+                brain_task = asyncio.create_task(
+                    _turn_brain.respond(transcribed, on_text_delta=_on_text_delta, commit_gate=release_audio)
+                )
                 current_assistant_text = ""
                 try:
                     if te_task is not None:
                         te = await te_task
+                        if gen != turn_gen or speech_started:
+                            brain_task.cancel()
+                            pump_task.cancel()
+                            await asyncio.gather(brain_task, pump_task, return_exceptions=True)
+                            return
                         _log_ev("turn_end_check", te.to_detail())
                         hold_elapsed = (time.monotonic() - held_since) if held_since > 0.0 else 0.0
                         if (
@@ -458,10 +473,12 @@ async def handle_media_stream(
             log.warning("twilio utterance failed (%s): %s", type(exc).__name__, exc)
 
     def _spawn_responder(raw_utt: bytes, forced_text: str = "") -> None:
-        nonlocal active_responder
+        nonlocal active_responder, turn_gen
+        turn_gen += 1
+        my_gen = turn_gen
         if active_responder is not None and not active_responder.done():
             active_responder.cancel()
-        task = asyncio.create_task(_run_turn(raw_utt, forced_text=forced_text))
+        task = asyncio.create_task(_run_turn(raw_utt, forced_text=forced_text, gen=my_gen))
         active_responder = task
         bg_tasks.add(task)
         task.add_done_callback(bg_tasks.discard)
@@ -659,6 +676,12 @@ async def handle_media_stream(
                 # is never transcribed as a phantom user turn.
                 if not is_playing and rms >= speech_rms_threshold:
                     if not speech_started:
+                        # Caller resumed speaking while a prior decision/cue/draft was still pending:
+                        # invalidate and cancel the stale responder immediately (#159).
+                        if active_responder is not None and not active_responder.done():
+                            turn_gen += 1
+                            active_responder.cancel()
+                            active_responder = None
                         _log_ev("speech_start")
                     speech_started = True
                     silence_chunks = 0

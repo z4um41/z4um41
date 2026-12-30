@@ -393,6 +393,7 @@ class PersonalFaceBrain:
         self._computer_daemon: Any = None
         self._last_turn_tool_notes: list[str] = []
         self._stream_text_cb: Any = None
+        self._commit_gate: Any = None
         self._traces_path: Path | None = (self.memory_dir / "traces.jsonl") if self.memory_dir is not None else None
         self._otlp_endpoint: str | None = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
         self._load_persisted_memory()
@@ -1128,8 +1129,16 @@ class PersonalFaceBrain:
             meta={"opening": True, "situational_awareness": sa},
         )
 
-    def _recent_messages(self, current_turn_id: str, *, is_owner: bool = True) -> list[dict[str, str]]:
+    def _recent_messages(
+        self,
+        current_turn_id: str,
+        *,
+        is_owner: bool = True,
+        pending_user_text: str | None = None,
+    ) -> list[dict[str, str]]:
         if not is_owner:
+            if pending_user_text is not None:
+                return [{"role": "user", "content": pending_user_text}]
             if not self.turns:
                 return []
             target = next((t for t in reversed(self.turns) if t.turn_id == current_turn_id), self.turns[-1])
@@ -1143,7 +1152,9 @@ class PersonalFaceBrain:
                 notes_str = "; ".join(t.tool_notes)
                 content = f"{content}\n[Tool actions performed on that turn: {notes_str}]".strip()
             messages.append({"role": role, "content": content})
-        if not messages or self.turns[-1].turn_id != current_turn_id:
+        if pending_user_text is not None:
+            messages.append({"role": "user", "content": pending_user_text})
+        elif not messages or self.turns[-1].turn_id != current_turn_id:
             messages.append({"role": "user", "content": self.turns[-1].text})
         return messages
 
@@ -1858,6 +1869,10 @@ class PersonalFaceBrain:
                     final_text = str(msg.get("content") or "").strip()
                     return final_text
                 convo.append(msg)
+                # Hold all external tool executions until the caller's turn is confirmed complete (#156).
+                commit_gate = self._commit_gate
+                if commit_gate is not None and not commit_gate.is_set():
+                    await commit_gate.wait()
                 for call in tool_calls:
                     fn = call.get("function") or {}
                     tname = str(fn.get("name") or "").strip()
@@ -2007,7 +2022,8 @@ class PersonalFaceBrain:
             system = f"{system}\n\nAuth event (code-verified this turn): {auth_event}"
         is_owner = auth_level == "owner_verified"
         oai_tools = self._openai_tool_schemas(is_owner=is_owner)
-        recent = self._recent_messages(user_turn_id, is_owner=is_owner)
+        pending_user = user_text if (self._commit_gate is not None and not self._commit_gate.is_set()) else None
+        recent = self._recent_messages(user_turn_id, is_owner=is_owner, pending_user_text=pending_user)
         if self.provider == "anthropic":
             return await self._call_anthropic(system, recent, is_owner=is_owner)
         if self.provider == "openai":
@@ -2244,12 +2260,29 @@ class PersonalFaceBrain:
                 print(f"zaum.alibi warning: 3d witness submit failed: {type(exc).__name__}: {exc}", flush=True)
         return entry
 
-    async def respond(self, user_text: str, *, on_text_delta: Any = None) -> BrainReply:
-        """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply."""
+    async def respond(
+        self,
+        user_text: str,
+        *,
+        on_text_delta: Any = None,
+        commit_gate: Any = None,
+    ) -> BrainReply:
+        """Persist user turn, recall passive memory, run dual-loop CostFloorDial, and persist reply.
+
+        When `commit_gate` (an `asyncio.Event`) is provided, speculative drafting may proceed
+        concurrently with end-of-turn evaluation, while ALL side effects (external tool calls,
+        durable facts, conversation history, experiments, and 3d alibi receipts) are held
+        strictly until `commit_gate` is set (#156).
+        """
         self._maybe_reload_model_config()
         just_unlocked = False
         auth_event = ""
-        if not self._owner_unlocked and self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file():
+        if (
+            (commit_gate is None or commit_gate.is_set())
+            and not self._owner_unlocked
+            and self.memory_dir is not None
+            and (self.memory_dir / "passphrase.json").is_file()
+        ):
             just_unlocked = self._try_bootstrap_unlock(user_text)
             if just_unlocked:
                 auth_event = "phrase_check=verified. Owner passphrase matched; the system is now unlocked (owner_verified)."
@@ -2257,36 +2290,58 @@ class PersonalFaceBrain:
                 auth_event = "phrase_check=mismatch. The spoken text did NOT match the stored passphrase hash; the system remains locked."
         turn_started = time.monotonic()
         now = datetime.now(timezone.utc).isoformat()
+        speculative = commit_gate is not None and not commit_gate.is_set()
         user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
         extracted = extract_user_facts(user_text)
-        added_facts = self._merge_facts(extracted, now)
-        # Dossier updates are handled deliberately via the update_owner_dossier tool
-        # rather than brittle regex auto-extraction on live speech transcripts.
+        added_facts: list[dict[str, str]] = []
         dossier_updates: list[dict[str, Any]] = []
-
         user_turn = BrainTurn(
             turn_id=user_turn_id,
             role="user",
             text=user_text,
             timestamp=now,
         )
-        self._append_turn(user_turn)
-        recalled = self.recall(user_turn_id, limit=5)
+        if not speculative:
+            added_facts = self._merge_facts(extracted, now)
+            self._append_turn(user_turn)
+            recalled = self.recall(user_turn_id, limit=5)
+        else:
+            recalled = []
 
         self._last_turn_tool_notes = []
         prev_stream_cb = self._stream_text_cb
+        prev_commit_gate = self._commit_gate
         self._stream_text_cb = on_text_delta
+        self._commit_gate = commit_gate
         try:
             resolution = await self.inside.process_turn(
                 user_text,
-                turns_count=len(self.turns),
+                turns_count=len(self.turns) + (1 if speculative else 0),
                 facts_count=len(self.facts),
                 facts=self.facts,
                 recalled=recalled,
                 extra_context={"user_turn_id": user_turn_id, "auth_event": auth_event},
             )
+            if speculative and commit_gate is not None and not commit_gate.is_set():
+                await commit_gate.wait()
         finally:
             self._stream_text_cb = prev_stream_cb
+            self._commit_gate = prev_commit_gate
+
+        if speculative:
+            # Re-compute turn ID against committed history so ordering stays strictly monotonic.
+            if not self._owner_unlocked and self.memory_dir is not None and (self.memory_dir / "passphrase.json").is_file():
+                just_unlocked = self._try_bootstrap_unlock(user_text)
+            user_turn_id = f"turn-{len(self.turns) + 1:06d}-u"
+            user_turn = BrainTurn(
+                turn_id=user_turn_id,
+                role="user",
+                text=user_text,
+                timestamp=now,
+            )
+            added_facts = self._merge_facts(extracted, now)
+            self._append_turn(user_turn)
+
         reply_text = resolution.text.strip() or "I caught that, go ahead."
         used_provider = resolution.provider
         used_model = resolution.model
