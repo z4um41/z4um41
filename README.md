@@ -86,7 +86,8 @@ The `register` service creates the Prime and Face pairs on first start: their Ma
 
 Optional Docker Compose profiles:
 - `--profile local-models`: runs `ollama` + `whisper` locally
-- `--profile google`: custody-backed Gmail/Calendar outside
+- `--profile google`: custody-backed Gmail/Calendar pair (`google-inside` + `google-outside`)
+- `--profile gemel`: GitHub issue-triage pair (`gemel-inside` + `gemel-outside`); needs `APP_GITHUB_REPO` and GitHub App credentials
 - `--profile imap`: read-only IMAP mail watcher (passes mail inward unjudged)
 - `--profile mock`: local mock chat server for offline testing
 - `--profile harness`: coding-harness outside for local repositories (`docs/HARNESS.md`)
