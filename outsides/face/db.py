@@ -178,6 +178,8 @@ def shared_scope_id(person_a: str, person_b: str) -> str:
     b = str(person_b or "").strip()
     if not a or not b:
         raise ValueError("both participant IDs are required")
+    if ":" in a or ":" in b:
+        raise ValueError("participant IDs must not contain ':'")
     first, second = sorted((a, b))
     return f"shared:{first}:{second}"
 
