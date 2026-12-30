@@ -93,6 +93,19 @@ CREATE TABLE IF NOT EXISTS onboarding_invites (
     redeemed_at TEXT,
     key_binding_id TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS person_quotas (
+    person_id TEXT PRIMARY KEY,
+    max_turns_per_day INTEGER,
+    max_seconds_per_day REAL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS person_usage (
+    person_id TEXT NOT NULL,
+    usage_day TEXT NOT NULL,
+    turns_used INTEGER NOT NULL DEFAULT 0,
+    seconds_used REAL NOT NULL DEFAULT 0.0,
+    PRIMARY KEY (person_id, usage_day)
+);
 """
 
 _SCHEMA_PG = """
@@ -171,6 +184,19 @@ CREATE TABLE IF NOT EXISTS onboarding_invites (
     expires_at TIMESTAMPTZ NOT NULL,
     redeemed_at TIMESTAMPTZ,
     key_binding_id TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS person_quotas (
+    person_id TEXT PRIMARY KEY,
+    max_turns_per_day INTEGER,
+    max_seconds_per_day DOUBLE PRECISION,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS person_usage (
+    person_id TEXT NOT NULL,
+    usage_day TEXT NOT NULL,
+    turns_used INTEGER NOT NULL DEFAULT 0,
+    seconds_used DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    PRIMARY KEY (person_id, usage_day)
 );
 """
 
@@ -805,6 +831,208 @@ class FaceDB:
             conn.commit()
             person_id = str(row["person_id"])
         return self.claim_person(person_id, key_binding_id=kbid, claim_status="claimed")
+
+    def set_person_quota(
+        self,
+        person_id: str,
+        *,
+        max_turns_per_day: int | None = None,
+        max_seconds_per_day: float | None = None,
+    ) -> dict[str, Any]:
+        """Configure daily host-sponsored compute quota limits for one person."""
+        pid = str(person_id or "").strip()
+        if not pid:
+            raise ValueError("person_id is required")
+        if max_turns_per_day is not None and int(max_turns_per_day) < 0:
+            raise ValueError("max_turns_per_day must be non-negative")
+        if max_seconds_per_day is not None and float(max_seconds_per_day) < 0.0:
+            raise ValueError("max_seconds_per_day must be non-negative")
+        now = _now_iso()
+        self._ensure_sqlite()
+        with self._connect_sqlite() as conn:
+            conn.execute(
+                """INSERT INTO person_quotas (person_id, max_turns_per_day, max_seconds_per_day, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(person_id) DO UPDATE SET
+                       max_turns_per_day = excluded.max_turns_per_day,
+                       max_seconds_per_day = excluded.max_seconds_per_day,
+                       updated_at = excluded.updated_at""",
+                (
+                    pid,
+                    int(max_turns_per_day) if max_turns_per_day is not None else None,
+                    float(max_seconds_per_day) if max_seconds_per_day is not None else None,
+                    now,
+                ),
+            )
+            conn.commit()
+        return self.check_person_quota(pid)
+
+    def record_person_usage(
+        self,
+        person_id: str,
+        *,
+        turns: int = 1,
+        seconds: float = 0.0,
+        day: str | None = None,
+    ) -> dict[str, Any]:
+        """Accumulate daily compute usage for one person and return updated quota status."""
+        pid = str(person_id or "").strip()
+        if not pid:
+            raise ValueError("person_id is required")
+        usage_day = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        t_inc = max(0, int(turns))
+        s_inc = max(0.0, float(seconds))
+        self._ensure_sqlite()
+        with self._connect_sqlite() as conn:
+            conn.execute(
+                """INSERT INTO person_usage (person_id, usage_day, turns_used, seconds_used)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(person_id, usage_day) DO UPDATE SET
+                       turns_used = person_usage.turns_used + excluded.turns_used,
+                       seconds_used = person_usage.seconds_used + excluded.seconds_used""",
+                (pid, usage_day, t_inc, s_inc),
+            )
+            conn.commit()
+        return self.check_person_quota(pid, day=usage_day)
+
+    def check_person_quota(self, person_id: str, *, day: str | None = None) -> dict[str, Any]:
+        """Check whether a person is within their configured daily compute quota."""
+        pid = str(person_id or "").strip()
+        if not pid:
+            raise ValueError("person_id is required")
+        usage_day = day or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        max_turns: int | None = None
+        max_secs: float | None = None
+        turns_used = 0
+        secs_used = 0.0
+        if self.sqlite_path.is_file():
+            with self._connect_sqlite() as conn:
+                qrow = conn.execute(
+                    "SELECT max_turns_per_day, max_seconds_per_day FROM person_quotas WHERE person_id = ?",
+                    (pid,),
+                ).fetchone()
+                if qrow is not None:
+                    max_turns = int(qrow["max_turns_per_day"]) if qrow["max_turns_per_day"] is not None else None
+                    max_secs = float(qrow["max_seconds_per_day"]) if qrow["max_seconds_per_day"] is not None else None
+                urow = conn.execute(
+                    "SELECT turns_used, seconds_used FROM person_usage WHERE person_id = ? AND usage_day = ?",
+                    (pid, usage_day),
+                ).fetchone()
+                if urow is not None:
+                    turns_used = int(urow["turns_used"])
+                    secs_used = float(urow["seconds_used"])
+        allowed = True
+        if max_turns is not None and turns_used >= max_turns:
+            allowed = False
+        if max_secs is not None and secs_used >= max_secs:
+            allowed = False
+        return {
+            "person_id": pid,
+            "day": usage_day,
+            "allowed": allowed,
+            "turns_used": turns_used,
+            "seconds_used": secs_used,
+            "max_turns_per_day": max_turns,
+            "max_seconds_per_day": max_secs,
+        }
+
+    def export_person_partition(self, person_id: str) -> dict[str, Any]:
+        """Export only the scopes and turns authorized for `person_id` for independent hosting."""
+        pid = str(person_id or "").strip()
+        person = self.get_person(pid)
+        if person is None:
+            raise KeyError(f"Unknown person_id: {pid}")
+        authorized_turns: list[dict[str, Any]] = []
+        scopes: set[str] = set()
+        if self.sqlite_path.is_file():
+            with self._connect_sqlite() as conn:
+                rows = conn.execute(
+                    """SELECT turn_id, scope_id, author_person_id, role, text, tool_notes_json, timestamp
+                       FROM participant_turns
+                       ORDER BY timestamp ASC, turn_id ASC"""
+                ).fetchall()
+            for r in rows:
+                sid = str(r["scope_id"])
+                if not scope_allows_viewer(sid, pid):
+                    continue
+                scopes.add(sid)
+                authorized_turns.append(
+                    {
+                        "turn_id": str(r["turn_id"]),
+                        "scope_id": sid,
+                        "author_person_id": str(r["author_person_id"]),
+                        "role": str(r["role"]),
+                        "text": str(r["text"]),
+                        "tool_notes": json.loads(r["tool_notes_json"] or "[]"),
+                        "timestamp": str(r["timestamp"]),
+                    }
+                )
+        quota = self.check_person_quota(pid)
+        return {
+            "schema_version": 1,
+            "exported_at": _now_iso(),
+            "person": person,
+            "scopes": sorted(scopes),
+            "turns": authorized_turns,
+            "quota": {
+                "max_turns_per_day": quota["max_turns_per_day"],
+                "max_seconds_per_day": quota["max_seconds_per_day"],
+            },
+        }
+
+    def import_person_partition(
+        self,
+        bundle: dict[str, Any],
+        *,
+        target_status: str = "independent",
+    ) -> dict[str, Any]:
+        """Import a portable person partition onto an independent host, enforcing scope membership."""
+        if int(bundle.get("schema_version") or 0) != 1:
+            raise ValueError("Unsupported partition bundle schema_version")
+        person = bundle.get("person")
+        if not isinstance(person, dict) or not str(person.get("person_id") or "").strip():
+            raise ValueError("Partition bundle missing valid 'person' object")
+        pid = str(person["person_id"]).strip()
+        status = str(target_status or "independent").strip().lower()
+        if status not in VALID_CLAIM_STATUSES:
+            raise ValueError(f"Unsupported target_status: {status!r}")
+        self.upsert_person(
+            pid,
+            str(person.get("display_name") or pid),
+            phone_norm=str(person.get("phone_norm") or ""),
+            claim_status=status,
+            preferred_language=str(person.get("preferred_language") or ""),
+            key_binding_id=str(person.get("key_binding_id") or ""),
+            meta=person.get("meta") if isinstance(person.get("meta"), dict) else {},
+        )
+        imported = 0
+        for turn in bundle.get("turns") or []:
+            sid = str(turn.get("scope_id") or "").strip()
+            if not scope_allows_viewer(sid, pid):
+                raise PermissionError(f"bundle contains unauthorized scope {sid!r} for {pid!r}")
+            self._ensure_sqlite()
+            with self._connect_sqlite() as conn:
+                conn.execute(
+                    """INSERT OR REPLACE INTO participant_turns
+                       (turn_id, scope_id, author_person_id, role, text, tool_notes_json, timestamp)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        str(turn["turn_id"]),
+                        sid,
+                        str(turn["author_person_id"]),
+                        str(turn["role"]),
+                        str(turn["text"]),
+                        json.dumps(list(turn.get("tool_notes") or []), ensure_ascii=False),
+                        str(turn.get("timestamp") or _now_iso()),
+                    ),
+                )
+                conn.commit()
+            imported += 1
+        return {
+            "person_id": pid,
+            "claim_status": status,
+            "turns_imported": imported,
+        }
 
     async def async_close(self) -> None:
         if self._pg_pool is not None:
