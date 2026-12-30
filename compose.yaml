@@ -228,6 +228,7 @@ services:
 
   google-inside:
     build: .
+    profiles: ["google"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -247,6 +248,7 @@ services:
 
   google-outside:
     build: .
+    profiles: ["google"]
     depends_on:
       zaum-api:
         condition: service_started
@@ -260,6 +262,7 @@ services:
 
   gemel-inside:
     build: .
+    profiles: ["gemel"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -279,6 +282,7 @@ services:
 
   gemel-outside:
     build: .
+    profiles: ["gemel"]
     depends_on:
       zaum-api:
         condition: service_started
