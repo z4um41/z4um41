@@ -264,23 +264,33 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
         else:
             preview_payload["auto_generate_text"] = True
 
+        step = "design"
         try:
             async with httpx.AsyncClient(transport=self._transport, timeout=max(self._timeout_s, 45.0)) as http:
                 prev_resp = await http.post(
-                    f"{ELEVENLABS_API_BASE}/text-to-voice/create-previews",
+                    f"{ELEVENLABS_API_BASE}/text-to-voice/design",
                     headers=headers,
                     json=preview_payload,
                 )
                 prev_resp.raise_for_status()
                 previews = (prev_resp.json() or {}).get("previews") or []
                 if not previews:
-                    return {"status": "error", "message": "ElevenLabs Voice Design returned no previews."}
+                    return {
+                        "status": "error",
+                        "step": "design",
+                        "message": "ElevenLabs Voice Design returned no previews.",
+                    }
                 generated_voice_id = str(previews[0].get("generated_voice_id") or "").strip()
                 if not generated_voice_id:
-                    return {"status": "error", "message": "Voice Design preview missing generated_voice_id."}
+                    return {
+                        "status": "error",
+                        "step": "design",
+                        "message": "Voice Design preview missing generated_voice_id.",
+                    }
 
+                step = "create"
                 create_resp = await http.post(
-                    f"{ELEVENLABS_API_BASE}/text-to-voice/create",
+                    f"{ELEVENLABS_API_BASE}/text-to-voice",
                     headers=headers,
                     json={
                         "voice_name": name[:80],
@@ -290,31 +300,48 @@ class ElevenLabsVoicePipeline(BaseVoicePipeline):
                 )
                 create_resp.raise_for_status()
                 created = create_resp.json() or {}
+        except httpx.TimeoutException:
+            return {
+                "status": "error",
+                "step": step,
+                "message": f"ElevenLabs Voice Design timed out during '{step}' step; active voice preserved.",
+            }
         except httpx.HTTPStatusError as exc:
             status_code = exc.response.status_code
             if status_code == 403:
                 return {
                     "status": "error",
+                    "step": step,
                     "http_status": 403,
                     "message": (
-                        "ElevenLabs rejected Voice Design (HTTP 403). The API key likely lacks "
-                        "voices_write / Voice Design permission, or the account tier does not include "
-                        "Voice Design. Offer to switch among existing voices instead."
+                        f"ElevenLabs rejected Voice Design during '{step}' step (HTTP 403). "
+                        "The API key likely lacks voices_write / Voice Design permission, or the account tier "
+                        "does not include Voice Design. Active voice preserved."
                     ),
                 }
             return {
                 "status": "error",
+                "step": step,
                 "http_status": status_code,
-                "message": f"ElevenLabs Voice Design failed (HTTP {status_code}): {exc.response.text[:200]}",
+                "message": f"ElevenLabs Voice Design failed during '{step}' step (HTTP {status_code}); active voice preserved.",
             }
-        new_voice_id = str(created.get("voice_id") or generated_voice_id).strip()
-        if switch_to and new_voice_id:
+        new_voice_id = str(created.get("voice_id") or "").strip()
+        if not new_voice_id:
+            return {
+                "status": "error",
+                "step": "create",
+                "message": "ElevenLabs Voice Design create step returned no voice_id; active voice preserved.",
+            }
+        activated = False
+        if switch_to:
             self.configure_voice(voice_id=new_voice_id, voice_name=name)
+            activated = True
         return {
             "status": "designed",
+            "step": "activated" if activated else "created",
             "voice_id": new_voice_id,
             "voice_name": name,
-            "switched": switch_to,
+            "switched": activated,
         }
 
     async def clone_owner_voice(
