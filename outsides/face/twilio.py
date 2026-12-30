@@ -377,7 +377,7 @@ async def handle_media_stream(
                                 sent_first = True
                                 if cue_task is not None and not cue_task.done():
                                     cue_task.cancel()
-                                _log_ev("tts_first_byte", {"chars": len(seg), "streamed": True})
+                                _log_ev("tts_first_byte", {"chars": len(seg), "streamed": True, "gen": gen})
                             await _ws_send({
                                 "event": "media",
                                 "streamSid": stream_sid,
@@ -385,7 +385,7 @@ async def handle_media_stream(
                             })
                             playing_until = max(playing_until, time.monotonic()) + (len(chunk) / 8000.0)
                     if sent_first:
-                        _log_ev("tts_end", {"chars": total_tts_chars})
+                        _log_ev("tts_end", {"chars": total_tts_chars, "gen": gen})
                         playing_until += 0.25
 
                 cue_task: asyncio.Task[None] | None = None
@@ -402,7 +402,7 @@ async def handle_media_stream(
                     phrase, cue_bytes = cue
                     presence_cue_seq += 1
                     playing_until = max(playing_until, time.monotonic()) + (len(cue_bytes) / 8000.0)
-                    _log_ev("presence_cue", {"phrase": phrase, "bytes": len(cue_bytes), "voice_id": vid, "cached": True})
+                    _log_ev("presence_cue", {"phrase": phrase, "bytes": len(cue_bytes), "voice_id": vid, "cached": True, "gen": gen})
                     await _ws_send({
                         "event": "media",
                         "streamSid": stream_sid,
@@ -427,7 +427,9 @@ async def handle_media_stream(
                             pump_task.cancel()
                             await asyncio.gather(brain_task, pump_task, return_exceptions=True)
                             return
-                        _log_ev("turn_end_check", te.to_detail())
+                        te_detail = te.to_detail()
+                        te_detail["gen"] = gen
+                        _log_ev("turn_end_check", te_detail)
                         hold_elapsed = (time.monotonic() - held_since) if held_since > 0.0 else 0.0
                         if (
                             te.status == "incomplete"
@@ -521,7 +523,10 @@ async def handle_media_stream(
                 assistant_text=current_assistant_text,
             )
             detail = decision.to_detail()
+            gate_ms = float(detail["timings_ms"].get("total_ms") or 0.0)
             detail["timings_ms"]["stt_ms"] = round(stt_ms, 1)
+            detail["timings_ms"]["gate_ms"] = round(gate_ms, 1)
+            detail["timings_ms"]["total_ms"] = round(stt_ms + gate_ms, 1)
             _log_ev("overlap_detected", detail)
             if decision.action == "shush":
                 await _cancel_responder(send_clear=True)
