@@ -1,7 +1,7 @@
 # Prime and Skywatch offline readiness
 
 > **Historical.** This document records an earlier state of ZAUM. Where it disagrees with
-> [`ARCHITECTURE.md`](ARCHITECTURE.md), the architecture holds. See [`README.md`](README.md) for what is current.
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), the architecture holds. See [`README.md`](../README.md) for what is current.
 
 This evidence map is current as of 2026-11-18. The offline integration
 candidate is [PR #146](https://github.com/z4um41/zaum/pull/146). Its code head
@@ -9,7 +9,7 @@ candidate is [PR #146](https://github.com/z4um41/zaum/pull/146). Its code head
 head; this documentation update is part of the candidate and awaits exact-head
 review. This document does not authorize a merge, deployment or agent start. The
 controlling requirements are issue #92 and
-[the reconciled plan](../openspec/changes/assemble-four-field-context/reconciliation.md).
+[the reconciled plan](../../openspec/changes/assemble-four-field-context/reconciliation.md).
 
 ## Current milestone snapshot
 

@@ -19,7 +19,7 @@ authenticated owner recovery must inspect the record, repair/re-authorize the
 relationship and explicitly clear it. `lifecycle.dialogue_stop` now supplies the
 inspect/clear/history helper. Clear requires the configured owner's sender, a
 reason, and the exact four-field inspected record (room, account, time, reason).
-The [owner command surface](OWNER_CONTROL.md) now binds the installation owner
+The [owner command surface](archive/OWNER_CONTROL.md) now binds the installation owner
 and parses authenticated Matrix events or explicit host invocations. Its Matrix
 runtime listener is still pending; callers must not treat an arbitrary sender
 argument as proof of identity. There is no model tool or

@@ -1,5 +1,5 @@
 -- Apply as postgres to prime after backup, from the reviewed export.
--- Same propose-tool -> grant-tool operations as PRIME_BIRTH.md section 10.
+-- Same propose-tool -> grant-tool operations as docs/archive/PRIME_BIRTH.md section 10.
 BEGIN;
 SET LOCAL ROLE prime_owner;
 SELECT being.owner_grant('ЗАУМ',
