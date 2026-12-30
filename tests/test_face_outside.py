@@ -372,11 +372,11 @@ def test_face_conversational_voice_tools_design_clone_and_v3_tags(tmp_path):
                     ]
                 },
             )
-        if request.method == "POST" and path.endswith("/v1/text-to-voice/create-previews"):
+        if request.method == "POST" and path.endswith("/v1/text-to-voice/design"):
             body = json.loads(request.content.decode("utf-8"))
             seen_requests.append(("POST", path, body))
             return httpx.Response(200, json={"previews": [{"generated_voice_id": "gen_preview_1", "audio_base_64": "AAAA"}]})
-        if request.method == "POST" and path.endswith("/v1/text-to-voice/create"):
+        if request.method == "POST" and path.endswith("/v1/text-to-voice"):
             body = json.loads(request.content.decode("utf-8"))
             seen_requests.append(("POST", path, body))
             return httpx.Response(200, json={"voice_id": "v_designed_99"})
