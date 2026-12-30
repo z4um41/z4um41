@@ -148,6 +148,15 @@ CONNECTORS: dict[str, ConnectorSpec] = {
         credential_name="twilio-credentials",
         provider="twilio",
     ),
+    "1password": ConnectorSpec(
+        id="1password",
+        name="1Password Vault",
+        description="Scoped credential broker (1Password Connect token in encrypted custody; raw secrets never enter LLM context)",
+        kind="credentials",
+        being="prime",
+        credential_name="1password-vault",
+        provider="1password",
+    ),
     "openrouter": ConnectorSpec(
         id="openrouter",
         name="OpenRouter (OAuth PKCE)",
