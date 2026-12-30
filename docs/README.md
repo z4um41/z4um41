@@ -26,15 +26,17 @@ the "being API", which the single Zaum API replaces.
 ## Historical
 
 Kept as a record of how the design was reached. Where one disagrees with
-`ARCHITECTURE.md`, the architecture holds.
+`ARCHITECTURE.md`, the architecture holds. All but `BEINGS.md` live in
+[`archive/`](archive/); `BEINGS.md` stays here because code comments across
+the repository cite its path.
 
 | Document | What it records |
 |---|---|
 | [`BEINGS.md`](BEINGS.md) | The November 2026 design: a store and an API per being. Many code comments still cite it. |
-| [`GITHUB_PARTICIPATION.md`](GITHUB_PARTICIPATION.md) | GitHub tools for every being. The architecture gives them to one system only. |
-| [`OWNER_CONTROL.md`](OWNER_CONTROL.md), [`PRIME_BIRTH.md`](PRIME_BIRTH.md) | How the first being was made by hand and controlled before births went through the API. |
-| [`REFERENCE_MEMORY.md`](REFERENCE_MEMORY.md), [`REFERENCE_READINESS.md`](REFERENCE_READINESS.md) | An earlier offline reference build. |
-| [`SKYWATCH_CUTOVER.md`](SKYWATCH_CUTOVER.md), [`SKYWATCH_REFERENCE_RUNNER.md`](SKYWATCH_REFERENCE_RUNNER.md) | One being's move between runtimes. |
+| [`GITHUB_PARTICIPATION.md`](archive/GITHUB_PARTICIPATION.md) | GitHub tools for every being. The architecture gives them to one system only. |
+| [`OWNER_CONTROL.md`](archive/OWNER_CONTROL.md), [`PRIME_BIRTH.md`](archive/PRIME_BIRTH.md) | How the first being was made by hand and controlled before births went through the API. |
+| [`REFERENCE_MEMORY.md`](archive/REFERENCE_MEMORY.md), [`REFERENCE_READINESS.md`](archive/REFERENCE_READINESS.md) | An earlier offline reference build. |
+| [`SKYWATCH_CUTOVER.md`](archive/SKYWATCH_CUTOVER.md), [`SKYWATCH_REFERENCE_RUNNER.md`](archive/SKYWATCH_REFERENCE_RUNNER.md) | One being's move between runtimes. |
 
 ## Elsewhere
 

@@ -1,7 +1,7 @@
 # Member GitHub participation
 
 > **Historical.** This document records an earlier state of ZAUM. Where it disagrees with
-> [`ARCHITECTURE.md`](ARCHITECTURE.md), the architecture holds. See [`README.md`](README.md) for what is current.
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), the architecture holds. See [`README.md`](../README.md) for what is current.
 
 Every member can receive the same repository and issue tools through its inside.
 This uses today's signed API, not the proposed MCP attachment service in #34.

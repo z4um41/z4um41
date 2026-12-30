@@ -1,7 +1,7 @@
 # Prime's birth and the #99 trial, on primary-host
 
 > **Historical.** This document records an earlier state of ZAUM. Where it disagrees with
-> [`ARCHITECTURE.md`](ARCHITECTURE.md), the architecture holds. See [`README.md`](README.md) for what is current.
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), the architecture holds. See [`README.md`](../README.md) for what is current.
 
 You use this runbook to birth Prime and run the #99 trial. Owner approved the
 trial bounds in chat on 2026-11-17 ("re the proposal, yeah i'm good to approve

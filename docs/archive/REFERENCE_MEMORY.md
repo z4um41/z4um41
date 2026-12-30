@@ -1,7 +1,7 @@
 # Reference context memory
 
 > **Historical.** This document records an earlier state of ZAUM. Where it disagrees with
-> [`ARCHITECTURE.md`](ARCHITECTURE.md), the architecture holds. See [`README.md`](README.md) for what is current.
+> [`ARCHITECTURE.md`](../ARCHITECTURE.md), the architecture holds. See [`README.md`](../README.md) for what is current.
 
 The integration draft for #95/#98 uses `history.recall.retrieve` on both owned
 reference sides. This is implementation evidence for the active four-field context
