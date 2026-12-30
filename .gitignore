@@ -23,6 +23,7 @@ xcuserdata/
 /applications/
 /spine/data/
 /.zaum/
+/.zaum-data/
 /data/
 *.vcf
 *.log

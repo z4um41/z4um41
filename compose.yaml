@@ -42,6 +42,23 @@ services:
     volumes:
       - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
 
+  # Registers the first pairs (Matrix accounts, pair rooms, registry rows). Idempotent.
+  register:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      synapse:
+        condition: service_healthy
+    entrypoint: ["python", "-m", "scripts.register_pairs", "--data-dir", "/data", "prime", "face"]
+    environment:
+      ZAUM_POSTGRES_HOST: postgres
+      ZAUM_POSTGRES_PORT: "5432"
+      ZAUM_DB_NAME: zaum
+      ZAUM_POSTGRES_ADMIN_USER: postgres
+    volumes:
+      - ${ZAUM_DATA_DIR:-./.zaum-data}:/data
+
   synapse:
     image: matrixdotorg/synapse:latest
     depends_on:
@@ -67,6 +84,8 @@ services:
       postgres:
         condition: service_healthy
       migrate:
+        condition: service_completed_successfully
+      register:
         condition: service_completed_successfully
       synapse:
         condition: service_started
