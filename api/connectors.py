@@ -36,6 +36,7 @@ class ConnectorSpec:
     client_secret_env: str = ""
     extra_auth_params: tuple[tuple[str, str], ...] = ()
     use_pkce: bool = True
+    wired: bool = True
 
 
 CONNECTORS: dict[str, ConnectorSpec] = {
@@ -151,20 +152,22 @@ CONNECTORS: dict[str, ConnectorSpec] = {
     "1password": ConnectorSpec(
         id="1password",
         name="1Password Vault",
-        description="Scoped credential broker (1Password Connect token in encrypted custody; raw secrets never enter LLM context)",
+        description="Scoped credential broker (not yet wired to a live route; raw secrets never enter LLM context)",
         kind="credentials",
         being="prime",
         credential_name="1password-vault",
         provider="1password",
+        wired=False,
     ),
     "bitwarden": ConnectorSpec(
         id="bitwarden",
-        name="Bitwarden / Vaultwarden Vault",
-        description="Self-hoster-friendly scoped credential broker (raw secrets never enter LLM context)",
+        name="Bitwarden CLI (bw serve)",
+        description="Scoped credential broker for a local `bw serve` API (not yet wired to a live route; raw secrets never enter LLM context)",
         kind="credentials",
         being="prime",
         credential_name="bitwarden-vault",
         provider="bitwarden",
+        wired=False,
     ),
     "openrouter": ConnectorSpec(
         id="openrouter",
@@ -249,7 +252,7 @@ async def list_connectors(
             "name": spec.name,
             "description": spec.description,
             "kind": spec.kind,
-            "configured": (spec.kind != "oauth") or (len(missing) == 0),
+            "configured": spec.wired and ((spec.kind != "oauth") or (len(missing) == 0)),
             "missing_env": missing,
             "connected": cred is not None,
             "version": cred["version"] if cred else None,
