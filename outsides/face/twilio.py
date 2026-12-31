@@ -377,6 +377,7 @@ async def handle_media_stream(
                 if forced_text:
                     transcribed = forced_text
                 else:
+                    t_stt_start = time.monotonic()
                     transcribed, detected_lang = await transcribe_audio_openai_with_meta(
                         wav_bytes,
                         mime_type="audio/wav",
@@ -384,7 +385,18 @@ async def handle_media_stream(
                         language=lang_tracker.hint_for_clip(len(full_utt)),
                         transport=getattr(pipeline, "_stt_transport", None),
                     )
+                    stt_ms = (time.monotonic() - t_stt_start) * 1000.0
                     lang_tracker.observe(detected_lang, transcribed)
+                    _log_ev(
+                        "stt_done",
+                        {
+                            "stt_ms": round(stt_ms, 1),
+                            "bytes": len(full_utt),
+                            "chars": len(transcribed),
+                            "lang": lang_tracker.current,
+                            "gen": gen,
+                        },
+                    )
                 if lang_tracker.current:
                     per_call_meta["detected_language"] = lang_tracker.current
                 if not transcribed:
@@ -482,6 +494,7 @@ async def handle_media_stream(
                         "media": {"payload": base64.b64encode(cue_bytes).decode("ascii")},
                     })
 
+                cue_task = asyncio.create_task(_maybe_send_presence_cue())
                 pump_task = asyncio.create_task(_tts_pump())
                 brain_task = asyncio.create_task(
                     _turn_brain.respond(
@@ -496,9 +509,13 @@ async def handle_media_stream(
                     if te_task is not None:
                         te = await te_task
                         if gen != turn_gen or speech_started:
-                            brain_task.cancel()
-                            pump_task.cancel()
-                            await asyncio.gather(brain_task, pump_task, return_exceptions=True)
+                            for t in (cue_task, brain_task, pump_task):
+                                if t is not None and not t.done():
+                                    t.cancel()
+                            await asyncio.gather(
+                                *(t for t in (cue_task, brain_task, pump_task) if t is not None),
+                                return_exceptions=True,
+                            )
                             return
                         te_detail = te.to_detail()
                         te_detail["gen"] = gen
@@ -510,9 +527,13 @@ async def handle_media_stream(
                             and hold_elapsed < 3.5
                             and len(full_utt) < max_utterance_bytes
                         ):
-                            brain_task.cancel()
-                            pump_task.cancel()
-                            await asyncio.gather(brain_task, pump_task, return_exceptions=True)
+                            for t in (cue_task, brain_task, pump_task):
+                                if t is not None and not t.done():
+                                    t.cancel()
+                            await asyncio.gather(
+                                *(t for t in (cue_task, brain_task, pump_task) if t is not None),
+                                return_exceptions=True,
+                            )
                             held_utterance[:] = full_utt
                             if held_since == 0.0:
                                 held_since = time.monotonic()
@@ -520,7 +541,6 @@ async def handle_media_stream(
                         held_utterance.clear()
                         held_since = 0.0
                         release_audio.set()
-                    cue_task = asyncio.create_task(_maybe_send_presence_cue())
                     reply_obj = await brain_task
                     tail, _ = pop_speakable_chunk(pending_text, final=True)
                     if tail:
