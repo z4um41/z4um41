@@ -107,5 +107,37 @@ def test_call_language_tracker_is_sticky_and_ignores_short_clips():
     assert tracker.hint_for_clip(4000) == "french"
 
 
+def test_whisper_normalizes_full_language_name_to_iso639_1(monkeypatch):
+    monkeypatch.delenv("ZAUM_STT_LANGUAGE", raising=False)
+    captured: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request.content)
+        return httpx.Response(200, json={"language": "english", "text": "Yes"})
+
+    asyncio.run(
+        transcribe_audio_openai_with_meta(
+            b"RIFFWAVE",
+            api_key="sk-test-fake-key",  # hygiene: allow
+            language="english",
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert b'name="language"' in captured[0]
+    assert b"\r\n\r\nen\r\n" in captured[0]
+    assert b"english" not in captured[0]
+
+    # Unknown non-ISO names are omitted instead of sending an invalid value (HTTP 400).
+    asyncio.run(
+        transcribe_audio_openai_with_meta(
+            b"RIFFWAVE",
+            api_key="sk-test-fake-key",  # hygiene: allow
+            language="klingon",
+            transport=httpx.MockTransport(handler),
+        )
+    )
+    assert b'name="language"' not in captured[1]
+
+
 def test_presence_cues_are_language_neutral():
     assert twilio._PRESENCE_PHRASES == ("Mm.", "Hmm.")
