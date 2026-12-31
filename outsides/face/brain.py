@@ -154,6 +154,68 @@ def _extract_confident_transcript(payload: Mapping[str, Any]) -> str:
     return " ".join(kept).strip()
 
 
+_WHISPER_LANG_TO_ISO639_1: dict[str, str] = {
+    "english": "en",
+    "french": "fr",
+    "spanish": "es",
+    "german": "de",
+    "italian": "it",
+    "portuguese": "pt",
+    "japanese": "ja",
+    "korean": "ko",
+    "chinese": "zh",
+    "mandarin": "zh",
+    "cantonese": "zh",
+    "russian": "ru",
+    "arabic": "ar",
+    "hindi": "hi",
+    "dutch": "nl",
+    "polish": "pl",
+    "turkish": "tr",
+    "swedish": "sv",
+    "norwegian": "no",
+    "danish": "da",
+    "finnish": "fi",
+    "greek": "el",
+    "hebrew": "he",
+    "vietnamese": "vi",
+    "thai": "th",
+    "ukrainian": "uk",
+    "czech": "cs",
+    "hungarian": "hu",
+    "romanian": "ro",
+    "indonesian": "id",
+    "malay": "ms",
+    "tagalog": "tl",
+    "catalan": "ca",
+    "welsh": "cy",
+    "urdu": "ur",
+    "persian": "fa",
+    "farsi": "fa",
+    "bengali": "bn",
+    "tamil": "ta",
+    "telugu": "te",
+    "swahili": "sw",
+}
+
+
+def normalize_whisper_language_code(lang: str | None) -> str:
+    """Convert Whisper verbose_json language names (e.g. 'english') to ISO-639-1 ('en').
+
+    Returns '' when unknown so callers omit the `language` parameter instead of
+    triggering OpenAI HTTP 400 Bad Request on non-ISO values.
+    """
+    raw = (lang or "").strip().lower()
+    if not raw:
+        return ""
+    if len(raw) == 2 and raw.isascii() and raw.isalpha():
+        return raw
+    base = raw.split("-", 1)[0].split("_", 1)[0]
+    if len(base) == 2 and base.isascii() and base.isalpha():
+        return base
+    return _WHISPER_LANG_TO_ISO639_1.get(raw, "")
+
+
 async def transcribe_audio_openai_with_meta(
     audio_bytes: bytes,
     *,
@@ -167,7 +229,8 @@ async def transcribe_audio_openai_with_meta(
     """Transcribe audio bytes via OpenAI Whisper and return (confident_text, detected_language).
 
     Omits `language` unless explicitly passed or set via `ZAUM_STT_LANGUAGE` so Whisper
-    auto-detects the caller's language natively instead of forcing English.
+    auto-detects the caller's language natively instead of forcing English. Converts full
+    language names (like 'english') to ISO-639-1 ('en') before sending.
     """
     resolved_key = (
         api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
@@ -180,9 +243,9 @@ async def transcribe_audio_openai_with_meta(
     headers = {"Authorization": f"Bearer {resolved_key}"}
     files = {"file": (filename, audio_bytes, mime_type)}
     data: dict[str, str] = {"model": model, "response_format": "verbose_json"}
-    resolved_lang = (
+    resolved_lang = normalize_whisper_language_code(
         language if language is not None else os.environ.get("ZAUM_STT_LANGUAGE", "")
-    ).strip()
+    )
     if resolved_lang:
         data["language"] = resolved_lang
     async with httpx.AsyncClient(transport=transport, timeout=timeout_s) as http:

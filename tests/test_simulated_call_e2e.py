@@ -172,9 +172,10 @@ def test_simulated_call_sticky_language_and_gen_telemetry(monkeypatch, tmp_path)
         "english",
         "french",
     ]
-    # Turn 2 is short (< 1.5s / 12000 bytes mu-law), so Whisper receives sticky hint 'english'.
+    # Turn 2 is short (< 1.5s / 12000 bytes mu-law), so Whisper receives ISO-639-1 hint 'en' (never 'english').
     assert b'name="language"' in stt_requests[1]
-    assert b"english" in stt_requests[1]
+    assert b"\r\n\r\nen\r\n" in stt_requests[1]
+    assert b"english" not in stt_requests[1]
     # Longer turns (Turn 1, 3, 4) omit language so Whisper can detect switches.
     assert b'name="language"' not in stt_requests[0]
     assert b'name="language"' not in stt_requests[2]
