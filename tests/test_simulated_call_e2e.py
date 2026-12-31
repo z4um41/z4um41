@@ -185,6 +185,9 @@ def test_simulated_call_sticky_language_and_gen_telemetry(monkeypatch, tmp_path)
 
     face_db = FaceDB(memory_dir=tmp_path)
     events = face_db.list_call_events("CA_SIM_LANG")
+    stt_done = [e for e in events if e["event_type"] == "stt_done"]
+    assert len(stt_done) == 4
+    assert all("stt_ms" in e["detail"] and "gen" in e["detail"] for e in stt_done)
     tts_first = [e for e in events if e["event_type"] == "tts_first_byte"]
     assert len(tts_first) == 4
     gens = [e["detail"]["gen"] for e in tts_first]
