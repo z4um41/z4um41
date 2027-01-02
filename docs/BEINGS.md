@@ -1,4 +1,20 @@
-# Canonical Being Topology
+# Being Topology (Design Sketch)
+
+> **Status: a sketch, not a description of what runs.** Of the nine beings
+> below, two exist as pairs in this repository: `prime` and `face`
+> (`beings/prime/`, `beings/face/`). `soma` exists as an API surface and a
+> signing library (`api/soma.py`, `witness/device.py`), not as a pair. The
+> other six are names for work not yet started. Mail and calendar run today
+> as the `google` and `imap` outsides, not as `comms` or `chronicle`.
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) is the approved shape; where this
+> table disagrees with it, the architecture holds.
+>
+> **About citations.** Code comments across the repository cite sections of
+> this file by name: "The internal dialogue", "A session", "The queue",
+> "Turn records", "Models" and "Memory". Those sections belonged to an
+> earlier version of this document, a design with a store and an API for
+> each being. That text is not in this repository. Read such a comment as
+> history, and take the behavior from the code beside it.
 
 Each capability domain runs as an isolated **Inside / Outside pair** with its own Matrix room, memory grants, spend envelope share, exact-action gate, and independent `awake`/`asleep` switch.
 
